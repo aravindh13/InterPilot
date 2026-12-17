@@ -32,7 +32,9 @@ Pydantic models are in `AGENT_SPECS.md`; reasons are in `CONTEXT.md`.
 ## 2. High-level design
 
 One Python package, one SQLite file, one command per step. No queue, no worker,
-no web server. The `stage` column in the database is the queue.
+no cloud server. The `stage` column in the database is the queue. The only web
+server is the local dashboard (3.9), on 127.0.0.1, which calls the same functions
+as the commands.
 
 ```
                  UNTRUSTED                     |            TRUSTED
@@ -80,7 +82,8 @@ Capitals = AI. Everything else is plain code. `run.py` calls the steps in order.
 | `send.py` | the only sender. Guards, limits, gaps, follow-ups |
 | `inbox.py` | read-only Gmail: mark bounces and replies |
 | `status.py` | counts per stage, held reasons, stop checks |
-| `run.py` | run steps in order; rerun = continue |
+| `run.py` | run steps in order; rerun = continue. `run_today()` is shared with the dashboard |
+| `dashboard/` | local web dashboard (3.9): FastAPI app, Jinja templates, `static/htmx.min.js`, `static/style.css` |
 
 ## 3. Deep dive
 
@@ -226,6 +229,9 @@ drafted ─> passed ─> approved ─> sending ─> sent ─> (follow-up mail cr
 ```
 - `review` mode: only `approve.py` moves `passed` to `approved`.
 - `semi` and `auto`: `passed` becomes `approved` by itself.
+- An edit, from the terminal or the dashboard, sends a `passed` or `approved` mail
+  back to `drafted`. Code checks and Checker run again: pass = `passed` (needs a new
+  approval), fail = `held`. The mail is counted as fixed by hand.
 - Any `reply` or `no` event: every not-yet-sent mail for that company becomes
   `cancelled`. Rank 2 contact is never written.
 
@@ -244,6 +250,9 @@ for row in db.rows_at_stage("read"):
 - AI calls are cached in `llm_calls`, so a rerun does not pay twice.
 - Scout batches 5 companies per call. One bad item in the batch holds that company
   only; the other 4 continue.
+- From Phase 4 on, each step's main work is a function that takes a connection and
+  returns results (counts, rows, reasons). Only `main()` prints or asks for input.
+  The commands and the dashboard (3.9) call the same functions.
 
 ### 3.4 The AI call (`llm.py`)
 ```
@@ -266,7 +275,8 @@ Order of guards, cheapest first. Any "no" stops the run, not just the mail.
 5. bounce rate > 5%?  50 sent and 0 replies?           set flags.pause, exit
 6. today's budget = min(DAILY_NEW_LIMIT, ramp by week since first send, 25) - sent today
 for each approved mail, best score first, while budget > 0:
-   7. recheck: company has no reply/no event; contact not mailed before
+   7. recheck: PAUSE and flags.pause still off; company has no reply/no event;
+      contact not mailed before
    8. UPDATE mails SET status='sending' WHERE id=? AND status='approved'
       (rowcount must be 1; otherwise skip)
    9. Gmail send (follow-ups use thread_id)
@@ -337,6 +347,102 @@ one company. It cannot add a recipient, a link or a send.
 | Bounce, warning, 50 sent 0 replies | set `flags.pause` with reason |
 | Crash anywhere | rerun the same command |
 
+### 3.9 Dashboard (`outreach/dashboard/`, Phase 7B)
+A local web page for the work the commands already do. It adds screens, not rules.
+
+**Stack**
+- FastAPI, Jinja templates and HTMX. No React, no Node and no build step.
+- `htmx.min.js` is a saved file in `static/`, with no CDN, so it works offline. There
+  is one plain CSS file.
+- New packages: `fastapi`, `uvicorn`, `jinja2`, `python-multipart`.
+- Start: `python -m outreach.dashboard` serves http://127.0.0.1:8765. The host is fixed
+  in code, not read from settings, so it can never listen on the network by mistake.
+
+**Screens.** Every screen's header shows the mode, the pause state and a PAUSE button.
+
+| Screen | Shows | Can do |
+|---|---|---|
+| Home | companies per stage, held reasons, mails ready, sent today / limit, `stuck` mails, keys set / missing, "Run today" progress | Run today, Stop |
+| Review mails | one `passed` mail at a time: text, each fact with its quote and URL, the contact and its source, the score | A approve, E edit, R reject (R8) |
+| Companies | list by stage with search; held reason; pages and sentences | release a held company with a note (`db.release`) |
+| My profile | `profile.yaml`, read-only; TODO fields highlighted; `target_not_achieved` marked "not achieved, never used in mails" | nothing: edit the file in the editor |
+| Results | the `status.py` numbers: bounce rate, reply rate, fixed by hand in first 20, tokens | nothing |
+
+**One set of rules**
+- Every button calls the same function as the command: approve / edit / reject from
+  `approve.py`, `db.release`, the `status.py` summary and `run.run_today()`.
+- The dashboard has no checks, limits or filters of its own.
+- Dashboard files write nothing to the database themselves. A test searches
+  `outreach/dashboard/` for `INSERT`, `UPDATE` and `DELETE`, and finds none.
+
+**Approve, never send**
+- The dashboard can move a mail to `approved`. It never imports `send.py` or the
+  Gmail client: the import test in 4.3 covers `outreach/dashboard/` too.
+- Sending stays `python -m outreach.send` in the terminal, with every guard in 3.5.
+- "Run today" ends at mails ready for review. It does not send.
+
+**Edit.** Saving an edited mail removes its approval. The mail goes back to `drafted`,
+and code checks and Checker run again (3.2). It needs a new A before it can be sent.
+
+**Run today**
+- It is one background thread in the dashboard process, running `run.run_today()`:
+  clean, read, scout, contact, write and check, on whatever is waiting. Importing new
+  company files stays a terminal command.
+- **Lock.** `out/run.lock` is made with `O_EXCL` and holds the process id and start
+  time. `run.py` in the terminal takes the same lock, so two runs never overlap,
+  whichever side starts them. A lock whose process is gone shows as "old lock" with a
+  button to clear it.
+- **Stop.** This sets a stop flag. The job finishes the company it is on (one commit
+  per company, 3.3), then exits.
+- **Continue.** Press "Run today" again. The stage queue picks up where it stopped,
+  with no duplicates.
+- **Progress.** Home asks for the job status every 2 s: step, done, held, last error.
+
+**PAUSE**
+- The button sets `flags.pause` ("paused from dashboard") at once.
+- The run job checks pause before each company, and `send.py` checks it before each
+  mail (3.5 step 7).
+- Work already started finishes. A mail in `sending` is never cut off halfway.
+- Unpausing asks "are you sure?" and shows why it was paused. `PAUSE=true` in `.env`
+  cannot be cleared from the dashboard.
+
+**Settings: shown, never changed**
+- Each key shows only "set" or "missing". The key value never reaches a template.
+- The mode is shown, and no route changes it (CLAUDE.md rule 2).
+- No route reads or writes `.env`.
+
+**Security**
+- **Host check.** A request whose `Host` is not `127.0.0.1:8765` or `localhost:8765`
+  gets 400. This stops DNS-rebinding pages.
+- **Other websites.**
+  - GET never changes anything. Every change is a POST.
+  - A POST must carry `HX-Request: true`, and `Sec-Fetch-Site: same-origin` or an
+    `Origin` equal to our own. Anything else gets 403.
+  - A form on another website cannot set these headers.
+  - No CORS headers are ever sent.
+- **Escaping.**
+  - Jinja autoescape is on in every template, and `|safe` is never used on stored text.
+  - Headers on every page: `Content-Security-Policy: default-src 'self';
+    frame-ancestors 'none'` and `X-Content-Type-Options: nosniff`.
+  - No inline scripts and no `hx-on`, so the CSP needs no `unsafe-inline`.
+  - Links to company pages are shown as text with `rel="noopener noreferrer"`.
+  - Website text stays data, never instructions (3.7).
+
+**Design**
+- Plain, one main column, system font, no images. It fits a 1366x768 laptop screen.
+- Review keys: A approve, E edit, R reject. They work only when the cursor is not in a
+  text box, and every key also has a button with the key letter on it.
+
+**Tests** (FastAPI TestClient, temporary database, fake step functions)
+- A wrong `Host` gets 400. A POST with no `HX-Request`, or from another site, gets 403.
+- Approve sets `approved` and sends nothing. No dashboard file imports send or Gmail.
+- Editing an approved mail makes it not approved, and the checks run again.
+- A second "Run today" while one runs is refused. Stop, then continue, gives no
+  duplicates.
+- PAUSE stops the job before the next company.
+- No page contains a key value, and there is no route that changes the mode.
+- The sentence `<script>alert(1)</script>` is shown escaped.
+
 ## 4. Scale and reliability
 
 ### 4.1 Load
@@ -355,14 +461,16 @@ No scaling work is needed. Everything is one process, one thread.
 - The only failure that hurts people is a wrong or double mail. 3.5 handles double,
   3.7 and Checker handle wrong.
 
-### 4.3 Monitoring (no dashboards)
+### 4.3 Monitoring
 - `python -m outreach.status` prints: companies per stage, held reasons, mails per
   status, sent today, bounce rate, reply rate, `stuck` mails, pause flag and why,
   and "mails fixed by hand in first 20" (the rule to move on from `review`).
+  The dashboard's Results screen shows the same numbers from the same function.
 - Logs: one line per action in `out/log.jsonl`. Never log keys or mail bodies of
   replies.
 - Tests that guard the rules:
-  - only `send.py` imports the Gmail send call (search the source files)
+  - only `send.py` imports the Gmail send call (search the source files,
+    `outreach/dashboard/` included)
   - `MODE=dry-run` sends nothing even with approved mails
   - a mail stuck in `sending` is never sent again
   - a `reply` event cancels the follow-up
@@ -376,7 +484,8 @@ No scaling work is needed. Everything is one process, one thread.
 | Manager | plain code loop | LangGraph / agent manager | order never changes; easy to test | less "agentic" for the portfolio; say so honestly in the README |
 | Queue | `stage` column | Celery, Redis | resume for free, nothing to run | no parallel work (not needed) |
 | Sending | at most once | retry until sent | double mail is worse than a lost one | rare `stuck` mail to check by hand |
-| Approval | terminal y / n / edit | web page, Gmail drafts | no UI to build | less pretty; Gmail drafts can come later |
+| Approval | terminal y / n / edit, plus the local dashboard (3.9) | hosted web app, Gmail drafts | both call the same functions; nothing to host | more code to test; Gmail drafts can come later |
+| Dashboard | FastAPI + Jinja + HTMX | React app, Streamlit | no build step; the server makes all HTML, escaped | plainer look |
 | Scout batch | 5 per call | 1 per call | fewer tokens | one bad answer can cost a retry of 5 |
 | Contacts | one person at a time | both at once | looks less like spam | slower per company |
 | Pages | requests + trafilatura | Playwright first | fast, light | misses JavaScript-only sites |
@@ -387,5 +496,5 @@ No scaling work is needed. Everything is one process, one thread.
 - **Moving to `semi`/`auto`:** add Windows Task Scheduler for `send.py` at 9:30
   weekdays (Version 3), and a daily summary file.
 - **Reply rate known (about 50 sent):** Coach (Version 2) starts changing one thing.
-- **Other people want to use it:** then, not before, a web UI, per-user data and a
-  real job queue.
+- **Other people want to use it:** then, not before, logins, per-user data, hosting
+  and a real job queue. Until then the dashboard stays on 127.0.0.1.

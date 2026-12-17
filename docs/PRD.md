@@ -32,7 +32,7 @@ bans. Without a tool, he either sends too few mails or sends bad ones.
 | Follow-ups, Reply Reader, Coach | Need sent mails and replies to learn from. They come in Version 2, after about 50 mails. |
 | Applying to job posts, tailored CVs | career-ops already does this. It comes in Version 3. |
 | `semi` / `auto` modes and a daily schedule | Only after the first 20 mails pass review (2 or fewer fixed by hand). |
-| Web UI, other users, cloud hosting | Only one user. The terminal and one SQLite file are enough. |
+| Other users, cloud hosting | Only one user on one laptop. One SQLite file is enough. The dashboard (R14) is local only, on 127.0.0.1. |
 
 ## User stories
 
@@ -83,12 +83,13 @@ bans. Without a tool, he either sends too few mails or sends bad ones.
 | R5 | **Scout** scoring, 5 per call | - [ ] Output passes `ScoutOutput`. - [ ] A fact whose quote is not on the stored page is dropped (test with a fake quote). - [ ] Bad JSON gets 1 retry, then the company is held. - [ ] Final score is out of 10. Below 6 is dropped; 6-7 gets the short mail; 8-10 gets the full mail. |
 | R6 | **Contact finder** | - [ ] The email comes from the company site, a job post or Skrapp, and its source URL is saved. - [ ] The email domain matches the site, or it is held. - [ ] At most 2 contacts per company. - [ ] Role is picked by team size (CONTEXT.md "Who to contact"). |
 | R7 | **Writer + code checks + Checker**, one fix max | - [ ] The mail is under 120 words, has at most 2 links and no `[link]` or `{{name}}` left. - [ ] The LinkedIn note is under 200 characters. - [ ] Every claim is matched to a fact or to the profile. - [ ] Checker finds a claim Writer left off its list (test). - [ ] A second failure means the mail is held. |
-| R8 | **Approve** in the terminal | - [ ] Shows the mail, each fact with its quote and URL, and the contact source. - [ ] y = approved, n = rejected, e = edit then approved, and an edited mail is counted as fixed by hand. |
+| R8 | **Approve** in the terminal | - [ ] Shows the mail, each fact with its quote and URL, and the contact source. - [ ] y = approved, n = rejected, e = edit. An edited mail loses any approval, goes through the code checks and Checker again, and comes back for y / n. It is counted as fixed by hand. |
 | R9 | **Send** (`send.py` only) | - [ ] `dry-run` writes mails to `out/outbox/` and sends nothing, even when mails are approved (test). - [ ] Nothing is sent while `PAUSE` is on, outside Mon-Fri 9:30-11:30 IST, or over the daily limit. - [ ] Sends are 5-10 minutes apart. - [ ] A mail marked `sending` is never sent again (test). - [ ] No other file can send (test). |
 | R10 | **Mark by hand** reply / no / bounce | - [ ] After a mark, nothing more is sent to that company. - [ ] A bounce rate over 5% sets the pause with its reason. |
 | R11 | **Status** command | - [ ] Shows counts per stage, held reasons, sent today, bounce rate, reply rate, stuck mails and the pause reason. - [ ] Shows "mails fixed by hand in first 20". |
 | R12 | **Resume and cache** | - [ ] Killing a run and running it again finishes with no duplicates. - [ ] A rerun makes no new AI calls for inputs it already handled. |
 | R13 | **Tests** with fake companies and no network | - [ ] `pytest` passes offline, with no keys set. |
+| R14 | **Local dashboard** (FastAPI, Jinja, HTMX; design in SYSTEM_DESIGN.md 3.9) | - [ ] Runs only on 127.0.0.1. A request with another Host, or a change sent from another website, is refused (test). - [ ] 5 screens: Home, Review mails, Companies, My profile, Results. - [ ] Every button calls the same function as the command; the dashboard has no rules of its own. - [ ] It can approve a mail but never send one; no dashboard file imports `send.py` or the Gmail client (test). - [ ] Editing an approved mail removes the approval and runs the checks again (test). - [ ] "Run today" cannot run twice at once, and can be stopped and continued with no duplicates (test). - [ ] PAUSE is on every screen and stops work before the next company or mail (test). - [ ] Keys show only "set" or "missing"; the mode is shown but cannot be changed (test). - [ ] Website text such as `<script>` is shown as plain text and never runs (test). - [ ] Usable at 1366x768; A, E, R keys work on Review mails. |
 
 ### P1: nice to have (fast follow)
 
@@ -166,6 +167,7 @@ If 50 mails get 0 replies, stop and change the mail or the list (CONTEXT.md rule
 | Is the cap 25 mails a day in total, new plus follow-ups? | Yes |
 | Mail the 2nd person only after the 1st gets no reply? | Yes |
 | Should the first mail end with "reply no and I won't write again"? | Yes; it counts toward the 120 words |
+| Web UI in Version 1? | Yes: a local dashboard only (R14). Other users and cloud hosting stay out. |
 
 ## Timeline
 

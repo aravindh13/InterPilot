@@ -7,6 +7,11 @@ Add this line to the end of every prompt:
 > Follow CLAUDE.md. Build only this phase. Run the tests, show me the result, then
 > tick the phase in docs/PHASES.md and stop.
 
+From Phase 4 on, put each step's main work in functions that take a database
+connection and return results (counts, rows, reasons). Only `main()` prints or asks
+for input. The dashboard (Phase 7B) calls the same functions, so it has no rules of
+its own.
+
 - [ ] **Phase 0 - Setup** (no pipeline code) - full steps in `PHASE_0.md`
   - Tools: Python 3.11+, Git, Claude Code all answer `--version`
   - Project: `.venv` made, `.env` copied from `.env.example`, `git init`, first commit
@@ -51,8 +56,13 @@ Add this line to the end of every prompt:
   - Done when: dry-run sends nothing; a `sending` mail is never resent; only `send.py` can send
   - Prompt: Build Phase 7 from docs/PHASES.md using SYSTEM_DESIGN.md 3.2 and 3.5. Use a fake Gmail client. Do not connect real Gmail.
 
+- [ ] **Phase 7B - Dashboard** (R14) - needs Phase 7
+  - Build: `outreach/dashboard/` (FastAPI, Jinja, HTMX, no build step) with Home, Review mails, Companies, My profile and Results; `run_today()` in `run.py` with its lock, stop and continue; PAUSE on every screen
+  - Done when: tests pass for each R14 check (other Host or other-site change refused, approve never sends, edit removes approval and rechecks, a second "Run today" refused, PAUSE stops before the next company, keys shown only as set / missing, `<script>` in website text shown as text); Aravind reviews 5 test mails with A, E, R on his laptop
+  - Prompt: Build Phase 7B from docs/PHASES.md using SYSTEM_DESIGN.md 3.9. Reuse the step functions and add no rules in the dashboard. Bind to 127.0.0.1 only. Test with FastAPI's TestClient and a temporary database.
+
 - [ ] **Phase 8 - Full run on 20 real companies**
-  - Build: `run.py`, then run all steps in dry-run
+  - Build: the `run.py` command (its `run_today()` comes from 7B), then run all steps in dry-run
   - Done when: checked by hand: right website 20/20, useful sentences 18+/20, true facts 20/20
   - Prompt: Build run.py for Phase 8, run 20 real companies in dry-run, and make out/review.md showing each company's site, sentences, facts with URLs, score and mail for me to check.
 
