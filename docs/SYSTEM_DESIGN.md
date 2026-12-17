@@ -191,6 +191,12 @@ Two UNIQUE rules do real safety work: `contacts(company_id, rank)` caps a compan
 at 2 people, and `mails(contact_id, kind)` means one person can never get two first
 mails or two follow-ups, even if the code has a bug.
 
+Added in Phase 1, so those UNIQUE rules cannot be got around: `outreach/db.py` adds a
+CHECK on every column whose comment above lists its values. That is
+`contacts.rank IN (1, 2)` (without it, a rank 3 row would be a 3rd contact),
+`mails.kind`, `mails.status`, `companies.stage` and `events.type`. The tables use
+`CREATE TABLE IF NOT EXISTS`. The database file is `out/tracker.db`.
+
 ### 3.2 States
 
 **Company `stage`**

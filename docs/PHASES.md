@@ -16,7 +16,7 @@ Add this line to the end of every prompt:
   - Done when: `git status` does not show `.env` or `private/`, and MODE is `dry-run`
   - Prompt: Check Phase 0 from docs/PHASES.md. List what is missing as a short checklist. Do not print any key and do not write pipeline code.
 
-- [ ] **Phase 1 - Foundation** (R12, R13)
+- [x] **Phase 1 - Foundation** (R12, R13) - done 17 Dec 2026, 32 tests pass
   - Build: `config.py`, `db.py`, `schemas.py`, logging, `pytest` setup
   - Done when: tests pass offline with no keys; `tracker.db` has every table
   - Prompt: Build Phase 1 from docs/PHASES.md using SYSTEM_DESIGN.md 3.1-3.3 and the models in AGENT_SPECS.md.

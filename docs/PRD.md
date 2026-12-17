@@ -143,8 +143,6 @@ If 50 mails get 0 replies, stop and change the mail or the list (CONTEXT.md rule
 | What are the resume PDF link, GitHub link and demo link? | Aravind |
 | Are the Gmail API credentials set up on a personal Gmail? | Aravind |
 | Which 3 sample mails does Aravind like? | Aravind |
-| Region: Chennai first, then Bengaluru and remote. Is that right? | Aravind |
-| Is the cap 25 mails a day in total, new plus follow-ups? | Aravind |
 
 **Blocking for step 5 only**
 
@@ -157,10 +155,17 @@ If 50 mails get 0 replies, stop and change the mail or the list (CONTEXT.md rule
 | Question | Who |
 |---|---|
 | Does the Outscraper free tier include API access, or only CSV export? | engineering (check at sign-up) |
-| Mail the 2nd person only after the 1st gets no reply? (assumed yes) | Aravind |
 | Is the name "InternPilot" free to use? What does career-ops' TRADEMARK.md allow in a public README? | legal / Aravind |
-| Should the first mail have a one-line "reply no and I won't write again"? | Aravind |
 | How many hours a week can he give, alongside WOW AI and NEVAR? | Aravind |
+
+**Settled 17 Dec 2026** (see `CONTEXT.md`, "Decisions")
+
+| Question | Answer |
+|---|---|
+| Region | Chennai, then Bengaluru, then remote |
+| Is the cap 25 mails a day in total, new plus follow-ups? | Yes |
+| Mail the 2nd person only after the 1st gets no reply? | Yes |
+| Should the first mail end with "reply no and I won't write again"? | Yes; it counts toward the 120 words |
 
 ## Timeline
 
