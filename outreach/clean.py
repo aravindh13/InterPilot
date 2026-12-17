@@ -19,10 +19,15 @@ from outreach.find import norm_name, site_key
 
 CITY_ALIASES = {
     "bangalore": "bengaluru", "bengaluru urban": "bengaluru",
-    "madras": "chennai",
+    "whitefield": "bengaluru", "electronic city": "bengaluru",
+    "madras": "chennai", "siruseri": "chennai", "sholinganallur": "chennai",
+    "perungudi": "chennai", "navalur": "chennai", "kelambakkam": "chennai",
+    "guindy": "chennai", "ambattur": "chennai",
     "pondicherry": "puducherry", "pondy": "puducherry", "pondcherry": "puducherry",
     "kovai": "coimbatore", "comibatore": "coimbatore",
 }
+# Words removed from an address part before it is compared to a city name.
+_ADDRESS_NOISE = {"phase", "stage", "sector", "block", "post", "pin", "india"}
 
 # Google Maps categories that mean a training or coaching business. Exact match only.
 TRAINING_CATEGORIES = {
@@ -50,6 +55,17 @@ class Rules:
 def norm_city(city: str | None) -> str:
     c = " ".join(str(city or "").lower().replace(".", " ").split())
     return CITY_ALIASES.get(c, c)
+
+
+def address_city(address: str | None, region) -> str | None:
+    """Region city named by a whole address part. 'Chennai - 600119' and
+    'Electronic City Phase 1' count; 'Bangalore Road, Mumbai' does not."""
+    for part in str(address or "").split(","):
+        words = re.sub(r"[^a-z ]", " ", part.lower()).split()
+        city = norm_city(" ".join(w for w in words if w not in _ADDRESS_NOISE))
+        if city in region:
+            return city
+    return None
 
 
 def _split(entries) -> tuple[set[str], set[str]]:
@@ -114,64 +130,64 @@ def code_score(hiring, can_pay, team_size) -> int | None:
     return score
 
 
+def _training_category(c) -> bool:
+    return " ".join(str(c or "").lower().split()) in TRAINING_CATEGORIES
+
+
 def round1(row, rules: Rules) -> dict:
-    """Return fields to save, or raise Drop / Hold. First rule that matches wins."""
+    """Return fields to save, or raise Drop / Hold.
+
+    Every drop rule runs before any hold rule, so a held company has passed all drops
+    and a person's release to 'cleaned' cannot skip one."""
     info = json.loads(row["import_json"]) if row["import_json"] else {}
     name = norm_name(row["name"])
     domain = row["domain"]
+    stipend = str(info.get("stipend", "")).strip().lower()
+    remote = bool(row["remote"])
+    fields = {}
 
-    # 1. no website
+    # Region facts, used by a drop (outside) and a hold (unknown).
+    city = norm_city(row["city"])
+    if not city or city not in rules.region:
+        from_address = address_city(info.get("address"), rules.region)
+        if from_address:
+            city = from_address
+            fields["city"] = from_address.title()
+
+    # ---- drops (final) ----
     if not domain:
         raise Drop("no website")
-    # 2. own employers and their clients
     if name in rules.block_names or domain in rules.block_domains:
         raise Drop("do not contact (profile.yaml)")
-    # 3. already contacted
     if name in rules.contacted_names or domain in rules.contacted_domains:
         raise Drop("already contacted (contacted.csv)")
-    # 4. training institute: a Maps category or a clear name phrase, never one word
-    cats = [row["category"] or "", *info.get("categories", [])]
-    cat_hit = next((c for c in cats if " ".join(str(c).lower().split()) in TRAINING_CATEGORIES),
-                   None)
-    if cat_hit:
-        raise Drop(f"training institute (category: {cat_hit})")
+    if _training_category(row["category"]):
+        raise Drop(f"training institute (category: {row['category']})")
     if TRAINING_NAME.search(row["name"].lower()):
         raise Drop("training institute (name)")
-    # 5-6. pay: our own stipend column is proof; free text only holds for a person to check
-    stipend = str(info.get("stipend", "")).strip().lower()
     if stipend in {"fee", "pay-to-intern", "pay to intern"}:
         raise Drop("pay-to-intern")
     if stipend in {"unpaid", "none", "no"}:
         raise Drop("unpaid")
+    if city and city not in rules.region and not remote:
+        raise Drop(f"outside region ({row['city']}), not remote")
+    score = code_score(row["hiring"], row["can_pay"], row["team_size"])
+    known = all(x is not None for x in (row["hiring"], row["can_pay"], row["team_size"]))
+    if known and score == 0:
+        raise Drop("code score 0: not hiring, cannot pay, team size outside 5-100")
+
+    # ---- holds (a person checks, then may release) ----
+    extra = next((c for c in info.get("categories", []) if _training_category(c)), None)
+    if extra:
+        raise Hold(f"extra category is training ({extra}): check")
     text = f"{info.get('description', '')} {info.get('notes', '')}"
     if phrase := _has_phrase(text, FEE_PHRASES):
         raise Hold(f"text says '{phrase}': check if pay-to-intern")
     if phrase := _has_phrase(text, UNPAID_PHRASES):
         raise Hold(f"text says '{phrase}': check if unpaid")
-    # 7. region
-    fields = {}
-    city = norm_city(row["city"])
-    remote = bool(row["remote"])
-    if not city:
-        address = " ".join(str(info.get("address", "")).lower().split())
-        found = next((c for c in rules.region if re.search(rf"\b{re.escape(c)}\b", address)),
-                     None)
-        if found is None:
-            found = next((alias_to for alias, alias_to in CITY_ALIASES.items()
-                          if alias_to in rules.region
-                          and re.search(rf"\b{re.escape(alias)}\b", address)), None)
-        if found:
-            city = found
-            fields["city"] = found.title()
-        elif not remote:
-            raise Hold("city unknown")
-    if city and city not in rules.region and not remote:
-        raise Drop(f"outside region ({row['city']}), not remote")
-    # 8. code score
-    score = code_score(row["hiring"], row["can_pay"], row["team_size"])
-    known = all(x is not None for x in (row["hiring"], row["can_pay"], row["team_size"]))
-    if known and score == 0:
-        raise Drop("code score 0: not hiring, cannot pay, team size outside 5-100")
+    if not city and not remote:
+        raise Hold("city unknown")
+
     fields["code_score"] = score
     return fields
 

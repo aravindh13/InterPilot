@@ -141,6 +141,11 @@ class Hold(Exception):
         self.reason = reason
 
 
+class Stop(Exception):
+    """Raise inside a run_step work function to end the whole run (e.g. internet down).
+    The current row is left exactly as it was."""
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     """Path is required on purpose: tests can never open the real tracker.db by accident."""
     path = Path(path)
@@ -234,14 +239,18 @@ def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str)
 
 
 def run_step(conn: sqlite3.Connection, stage: str, next_stage: str,
-             work: Callable[[sqlite3.Row], dict | None]) -> dict[str, int]:
-    """SYSTEM_DESIGN.md 3.3. work returns fields to save, or raises Drop / Hold.
-    Any other error holds that row only. Ctrl+C (KeyboardInterrupt) stops the run;
-    finished rows have moved, so a rerun skips them."""
+             work: Callable[[sqlite3.Row], dict | None],
+             limit: int | None = None) -> dict[str, int]:
+    """SYSTEM_DESIGN.md 3.3. work returns fields to save, or raises Drop / Hold / Stop.
+    Any other error holds that row only. Stop and Ctrl+C (KeyboardInterrupt) end the run
+    without touching the current row; finished rows have moved, so a rerun skips them."""
     counts = {"moved": 0, "dropped": 0, "held": 0}
-    for row in rows_at_stage(conn, stage):
+    rows = rows_at_stage(conn, stage)
+    for row in rows if limit is None else rows[:limit]:
         try:
             fields = work(row) or {}
+        except Stop:
+            raise
         except Drop as d:
             drop(conn, row["id"], d.reason)
             counts["dropped"] += 1

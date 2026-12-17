@@ -80,10 +80,46 @@ def test_training_category_dropped(conn):
     assert stage == "dropped" and "training" in reason
 
 
-def test_training_subtype_dropped(conn):
-    stage, _ = clean_one(conn, category="Software company",
-                         info={"categories": ["Software company", "Coaching center"]})
-    assert stage == "dropped"
+def test_training_extra_category_held(conn):
+    stage, reason = clean_one(conn, category="Software company",
+                              info={"categories": ["Software company", "Coaching center"]})
+    assert stage == "held" and "extra category is training" in reason
+
+
+@pytest.mark.parametrize("city", ["Sholinganallur", "Siruseri", "Whitefield",
+                                  "Electronic City", "Guindy"])
+def test_suburb_city_kept(conn, city):
+    assert clean_one(conn, city=city)[0] == "cleaned"
+
+
+@pytest.mark.parametrize("address", [
+    "Plot 4, SIPCOT IT Park, Siruseri, Kanchipuram 603103",
+    "12, 2nd Main, Electronic City Phase 1, Bengaluru Urban 560100",
+    "No 5, OMR, Chennai - 600119",
+])
+def test_outside_city_but_region_address_kept(conn, address):
+    assert clean_one(conn, city="Kanchipuram", info={"address": address})[0] == "cleaned"
+
+
+def test_street_named_after_city_does_not_count(conn):
+    stage, reason = clean_one(conn, city="Mumbai",
+                              info={"address": "14, Bangalore Road, Andheri, Mumbai 400053"})
+    assert stage == "dropped" and "outside region" in reason
+    assert clean_one(conn, name="B", domain="b.example", city=None,
+                     info={"address": "Chennai Street, Pune"}) == ("held", "city unknown")
+
+
+def test_drop_rules_run_before_hold_rules(conn):
+    # city unknown (a hold) + training main category (a drop) -> dropped
+    assert clean_one(conn, city=None, category="Coaching center")[0] == "dropped"
+    # extra training category (a hold) + outside region (a drop) -> dropped
+    stage, reason = clean_one(conn, name="Far Co", domain="far.example", city="Delhi",
+                              info={"categories": ["Coaching center"]})
+    assert stage == "dropped" and "outside region" in reason
+    # fee text (a hold) + unpaid stipend (a drop) -> dropped
+    assert clean_one(conn, name="Fee Co", domain="fee.example",
+                     info={"description": "internship fee applies", "stipend": "unpaid"}) == \
+        ("dropped", "unpaid")
 
 
 def test_training_name_dropped(conn):

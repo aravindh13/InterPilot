@@ -26,7 +26,7 @@ Add this line to the end of every prompt:
   - Done when: all 3 files import, no duplicate domains, every drop has a reason
   - Prompt: Build Phase 2 from docs/PHASES.md. Use fake companies for the samples and test every Round 1 rule in CONTEXT.md.
 
-- [ ] **Phase 3 - Read websites** (R3, R4)
+- [x] **Phase 3 - Read websites** (R3, R4) - done 17 Dec 2026, 155 tests pass, live check 5/5
   - Build: `read.py`: robots.txt, slow requests, page checks, sentence picker
   - Done when: tests pass on saved HTML; 5 real sites give useful sentences
   - Prompt: Build Phase 3 from docs/PHASES.md using SYSTEM_DESIGN.md 3.6. Test with saved HTML pages, no network.

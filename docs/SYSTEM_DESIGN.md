@@ -293,6 +293,25 @@ client. A test checks this (see 4.3).
   real sites come back empty (not in Version 1).
 - A plain, honest User-Agent. No login, no LinkedIn, no Naukri.
 
+As built in Phase 3:
+- **robots.txt:** 404 or 410 means everything is allowed. 401, 403, other 4xx, 5xx or a timeout
+  means do not read now (hold). Crawl-delay is respected. The check runs before every URL,
+  including every redirect hop.
+- **Safety:** only http and https, HTML only, at most 2 MB. Private and localhost addresses are
+  refused at every hop. A home page that redirects to another site is held for a person.
+  Only same-site about and careers links found by our own rules are followed, and only from a
+  home page that loaded.
+- **Cache:** pages read in the last 30 days (with at least one ok page) are used again, with no
+  fetch. A crash after the pages were saved never fetches them again. Sentences are replaced,
+  never doubled.
+- **Internet down:** if a site fails and our own connection is down, `Stop` ends the run and
+  the current company is not changed. A site that does not answer is held, not dropped. Only a
+  clear parked or for-sale page is dropped.
+- **Holds with sentences saved:** for "name not on website" and "review list", check by hand,
+  then `python -m outreach.db release ID read "note"`.
+- `hiring` is set to 1 only from a careers page that clearly shows a role or internship. It is
+  never set to 0.
+
 ### 3.7 Trust boundaries (prompt injection)
 Website and email text is data. It is stopped from acting as instructions in 4 layers:
 1. Scout sees only short picked sentences, has no tools, and must answer in a fixed
