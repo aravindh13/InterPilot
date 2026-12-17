@@ -1,4 +1,6 @@
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -115,6 +117,62 @@ def test_stopped_run_does_not_redo_finished_rows(conn):
     db.run_step(conn, "new", "cleaned", work_again)  # rerun
     assert sorted(done) == ids  # each row exactly once
     assert len(db.rows_at_stage(conn, "cleaned")) == 5
+
+
+def test_drop_and_hold_inside_run_step(conn):
+    ids = [db.add_company(conn, f"C{i}", f"c{i}.ai", "manual") for i in range(3)]
+
+    def work(row):
+        if row["id"] == ids[0]:
+            raise db.Drop("training institute")
+        if row["id"] == ids[1]:
+            raise db.Hold("city unknown")
+        return {"code_score": 2}
+
+    assert db.run_step(conn, "new", "cleaned", work) == {"moved": 1, "dropped": 1, "held": 1}
+    stages = [tuple(r) for r in conn.execute("SELECT stage, reason FROM companies ORDER BY id")]
+    assert stages == [("dropped", "training institute"), ("held", "city unknown"),
+                      ("cleaned", None)]
+
+
+def test_release_only_from_held(conn):
+    cid = db.add_company(conn, "Acme", "acme.ai", "manual")
+    with pytest.raises(ValueError, match="only held"):
+        db.release(conn, cid, "new", "check")  # still new
+    db.hold(conn, cid, "city unknown")
+    with pytest.raises(ValueError, match="only to"):
+        db.release(conn, cid, "written", "skip ahead")
+    with pytest.raises(ValueError, match="note"):
+        db.release(conn, cid, "new", "  ")
+    db.release(conn, cid, "cleaned", "city is Chennai, checked by hand")
+    row = conn.execute("SELECT stage, reason FROM companies WHERE id = ?", (cid,)).fetchone()
+    assert row["stage"] == "cleaned" and "was: city unknown" in row["reason"]
+
+
+def test_dropped_stays_final(conn):
+    cid = db.add_company(conn, "Acme", "acme.ai", "manual")
+    db.drop(conn, cid, "unpaid")
+    with pytest.raises(ValueError, match="only held"):
+        db.release(conn, cid, "new", "changed my mind")
+
+
+def test_release_not_used_by_pipeline_steps():
+    pkg = Path(db.__file__).parent
+    callers = [p.name for p in pkg.glob("*.py")
+               if p.name != "db.py" and re.search(r"\brelease\s*\(", p.read_text("utf-8"))]
+    assert callers == []
+
+
+def test_old_database_gets_import_json(tmp_path):
+    path = tmp_path / "old.db"
+    c = sqlite3.connect(path)
+    c.executescript(re.sub(r",\s*import_json TEXT[^\n]*", "", db.SCHEMA))  # Phase 1 schema
+    assert "import_json" not in {r[1] for r in c.execute("PRAGMA table_info(companies)")}
+    c.close()
+    c = db.connect(path)
+    db.init_db(c)
+    assert "import_json" in {r[1] for r in c.execute("PRAGMA table_info(companies)")}
+    db.init_db(c)  # third time is still fine
 
 
 def test_error_holds_only_that_row(conn):

@@ -1,6 +1,6 @@
 import pytest
 
-from outreach.config import ConfigError, load_profile, load_settings
+from outreach.config import ROOT, ConfigError, load_profile, load_settings
 
 FAKE_KEY = "sk-ant-FAKE-0123456789"
 
@@ -52,6 +52,20 @@ def test_key_value_never_shown(tmp_path, capsys):
 def test_real_env_overrides_file(tmp_path):
     s = load_settings(_env(tmp_path, "MODE=review\n"), environ={"MODE": "dry-run"})
     assert s.mode == "dry-run"
+
+
+def test_relative_paths_start_from_project_root(tmp_path):
+    s = load_settings(_env(tmp_path, "DB_PATH=out/x.db\nLOG_PATH=\n"), environ={})
+    assert s.db_path == ROOT / "out" / "x.db"
+    absolute = tmp_path / "abs.db"
+    assert load_settings(_env(tmp_path, f"DB_PATH={absolute}\n"), environ={}).db_path == absolute
+
+
+def test_region_comma_list(tmp_path):
+    s = load_settings(_env(tmp_path, "REGION= chennai , bengaluru ,, Coimbatore\n"), environ={})
+    assert s.region == ["chennai", "bengaluru", "Coimbatore"]
+    with pytest.raises(ConfigError, match="REGION"):
+        load_settings(_env(tmp_path, "REGION= , \n"), environ={})
 
 
 def test_load_profile(tmp_path):

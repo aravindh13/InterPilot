@@ -10,7 +10,7 @@ Decisions from the planning chat on 17 Dec 2026.
 ## Decisions (confirmed by Aravind, 17 Dec 2026)
 | Question | Choice |
 |---|---|
-| Region | Chennai, then Bengaluru, then remote. Still a setting (`REGION` in `.env`). |
+| Region | Chennai, Bengaluru, Puducherry, Coimbatore, then remote (changed 17 Dec 2026). Still a setting (`REGION` in `.env`). |
 | Roles | Agentic AI Intern, Full Stack Intern, ML / Research Intern |
 | Pay, only if asked | Rs 5,000-40,000 a month |
 | Daily limit | 5 new mails a day in week 1; never over 25 a day in total (new + follow-ups) |

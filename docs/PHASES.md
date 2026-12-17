@@ -21,7 +21,7 @@ Add this line to the end of every prompt:
   - Done when: tests pass offline with no keys; `tracker.db` has every table
   - Prompt: Build Phase 1 from docs/PHASES.md using SYSTEM_DESIGN.md 3.1-3.3 and the models in AGENT_SPECS.md.
 
-- [ ] **Phase 2 - Find and clean** (R1, R2)
+- [x] **Phase 2 - Find and clean** (R1, R2) - done 17 Dec 2026, 104 tests pass
   - Build: `find.py`, `clean.py`, 3 small sample files, one per source
   - Done when: all 3 files import, no duplicate domains, every drop has a reason
   - Prompt: Build Phase 2 from docs/PHASES.md. Use fake companies for the samples and test every Round 1 rule in CONTEXT.md.

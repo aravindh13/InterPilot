@@ -1,0 +1,7 @@
+name,website,city,remote,category,team_size,hiring,can_pay,stipend,notes
+Cloudnine Agents,https://cloudnine.example,Pune,yes,Software company,11-50,yes,yes,paid,Remote-first agent startup
+Unpaid Labs,https://unpaidlabs.example,Chennai,no,Software company,10,yes,,unpaid,
+Payme Interns,https://paymeinterns.example,Chennai,no,Software company,,,,fee,
+Quiet Corp,https://quietcorp.example,Chennai,no,Software company,500,no,no,,
+Halfknown AI,https://halfknown.example,Chennai,no,Software company,,yes,,,
+,https://blank.example,Chennai,no,,,,,,

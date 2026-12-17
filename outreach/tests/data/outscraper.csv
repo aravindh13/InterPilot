@@ -1,0 +1,8 @@
+name,website,phone,email_1,city,address,category,subtypes,description,business_status
+Agentloop AI,https://agentloop.example,+91 00000 00001,founder@agentloop.example,Chennai,"12 Anna Salai, Chennai 600002",Software company,"Software company, Artificial intelligence company",We build AI agents that answer clinic calls,OPERATIONAL
+Brightpath Training Institute,https://brightpath.example,,,Chennai,"4 Mount Road, Chennai",Computer training school,"Computer training school, Software training institute",Courses in Java and Python,OPERATIONAL
+Datawise,https://www.Datawise.example/,,,Chennai,"8 OMR, Chennai",Software company,Software company,AI training data platform for LLM teams,OPERATIONAL
+Kovai Stack,https://kovaistack.example,,,Coimbatore,"3 Avinashi Road, Coimbatore",Software company,,Full stack product studio,OPERATIONAL
+Mumbai Bots,https://mumbaibots.example,,,Mumbai,"1 Marine Drive, Mumbai",Software company,,Chatbots for banks,OPERATIONAL
+,https://noname.example,,,Chennai,,Software company,,,OPERATIONAL
+Linkonly Labs,https://www.linkedin.com/company/linkonly-labs,,,Chennai,,Software company,,,OPERATIONAL

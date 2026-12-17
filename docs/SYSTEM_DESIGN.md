@@ -197,6 +197,10 @@ CHECK on every column whose comment above lists its values. That is
 `mails.kind`, `mails.status`, `companies.stage` and `events.type`. The tables use
 `CREATE TABLE IF NOT EXISTS`. The database file is `out/tracker.db`.
 
+Added in Phase 2: `companies.import_json TEXT` keeps what the import file said
+(address, categories, description, stipend, notes). Emails and phone numbers are never
+stored there. `init_db` adds the column to an older database.
+
 ### 3.2 States
 
 **Company `stage`**
@@ -208,6 +212,11 @@ new ─> cleaned ─> read ─> scouted ─> has_contact ─> written ─> done
 - `dropped` = will never be mailed (training institute, unpaid, score < 6 ...).
 - `held` = could be mailed if Aravind fixes something (no verified contact, no fact,
   bad JSON twice). `status.py` lists held companies with the reason.
+- Only a person takes a company out of `held`:
+  `python -m outreach.db release ID STAGE "note"`, back to new, cleaned, read or
+  scouted. No pipeline step calls `release` (a test checks this). `dropped` stays final.
+- A step drops or holds a company by raising `Drop(reason)` or `Hold(reason)` in
+  `run_step`. One row never stops the others.
 
 **Mail `status`**
 ```

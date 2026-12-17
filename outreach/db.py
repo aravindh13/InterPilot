@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS companies (
   stage       TEXT NOT NULL DEFAULT 'new' CHECK (stage IN
                 ('new','cleaned','read','scouted','has_contact','written','done','dropped','held')),
   reason      TEXT,
-  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  import_json TEXT                      -- what the import file said; never emails or phones
 );
 
 CREATE TABLE IF NOT EXISTS pages (
@@ -116,9 +117,28 @@ MOVES: dict[str, set[str]] = {s: {nxt} for s, nxt in zip(_PIPELINE, _PIPELINE[1:
 for _s in _PIPELINE[:5]:  # new .. has_contact
     MOVES[_s] |= {"dropped", "held"}
 
+# Only a person's command may take a company out of held (release), and only to these.
+RELEASE_TO = {"new", "cleaned", "read", "scouted"}
+
 # Columns a step may set while moving a company. Names are checked, never pasted in raw.
 _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring",
-           "can_pay", "code_score", "scout_json", "score", "reason"}
+           "can_pay", "code_score", "scout_json", "score", "reason", "import_json"}
+
+
+class Drop(Exception):
+    """Raise inside a run_step work function: drop this company for good, with a reason."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class Hold(Exception):
+    """Raise inside a run_step work function: hold this company for a person to look at."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def connect(path: Path | str) -> sqlite3.Connection:
@@ -133,14 +153,22 @@ def connect(path: Path | str) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    # Phase 2 added import_json; upgrade a database made before that.
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(companies)")}
+    if "import_json" not in cols:
+        with conn:
+            conn.execute("ALTER TABLE companies ADD COLUMN import_json TEXT")
 
 
-def clean_domain(domain: str) -> str:
+def clean_domain(domain: str | None) -> str | None:
+    if domain is None:
+        return None
     d = domain.strip().lower()
-    return d.removeprefix("www.")
+    return d.removeprefix("www.") or None
 
 
-def add_company(conn: sqlite3.Connection, name: str, domain: str, source: str, **fields) -> int:
+def add_company(conn: sqlite3.Connection, name: str, domain: str | None, source: str,
+                **fields) -> int:
     """Raises sqlite3.IntegrityError if the domain is already stored."""
     bad = set(fields) - _FIELDS
     if bad:
@@ -184,22 +212,78 @@ def drop(conn: sqlite3.Connection, company_id: int, reason: str) -> None:
     move(conn, company_id, "dropped", reason=reason)
 
 
+def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str) -> None:
+    """Take a held company back into the pipeline. ONLY for a person's command
+    (python -m outreach.db release ...), never for a pipeline step. Dropped stays final."""
+    if to_stage not in RELEASE_TO:
+        raise ValueError(f"release can go only to {sorted(RELEASE_TO)}, not {to_stage!r}")
+    if not note.strip():
+        raise ValueError("release needs a note saying why")
+    row = conn.execute("SELECT stage, reason FROM companies WHERE id = ?",
+                       (company_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"no company with id {company_id}")
+    if row["stage"] != "held":
+        raise ValueError(f"company {company_id} is {row['stage']}, only held can be released")
+    with conn:
+        conn.execute(
+            "UPDATE companies SET stage = ?, reason = ?, updated_at = datetime('now') "
+            "WHERE id = ? AND stage = 'held'",
+            (to_stage, f"released by hand: {note} (was: {row['reason']})", company_id),
+        )
+
+
 def run_step(conn: sqlite3.Connection, stage: str, next_stage: str,
-             work: Callable[[sqlite3.Row], dict | None]) -> None:
-    """SYSTEM_DESIGN.md 3.3. work returns fields to save. An error holds that row only.
-    Ctrl+C (KeyboardInterrupt) stops the run; finished rows have moved, so a rerun skips them."""
+             work: Callable[[sqlite3.Row], dict | None]) -> dict[str, int]:
+    """SYSTEM_DESIGN.md 3.3. work returns fields to save, or raises Drop / Hold.
+    Any other error holds that row only. Ctrl+C (KeyboardInterrupt) stops the run;
+    finished rows have moved, so a rerun skips them."""
+    counts = {"moved": 0, "dropped": 0, "held": 0}
     for row in rows_at_stage(conn, stage):
         try:
             fields = work(row) or {}
+        except Drop as d:
+            drop(conn, row["id"], d.reason)
+            counts["dropped"] += 1
+            continue
+        except Hold as h:
+            hold(conn, row["id"], h.reason)
+            counts["held"] += 1
+            continue
         except Exception as e:
             hold(conn, row["id"], f"{stage} error: {e}")
+            counts["held"] += 1
             continue
         move(conn, row["id"], next_stage, **fields)
+        counts["moved"] += 1
+    return counts
+
+
+def _main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    from outreach.config import load_settings
+    from outreach.log import log
+
+    p = argparse.ArgumentParser(prog="python -m outreach.db")
+    sub = p.add_subparsers(dest="cmd")
+    r = sub.add_parser("release", help="take a held company back (a person's decision)")
+    r.add_argument("company_id", type=int)
+    r.add_argument("to_stage", choices=sorted(RELEASE_TO))
+    r.add_argument("note")
+    args = p.parse_args(argv)
+
+    settings = load_settings()
+    conn = connect(settings.db_path)
+    init_db(conn)
+    if args.cmd == "release":
+        release(conn, args.company_id, args.to_stage, args.note)
+        log("release", path=settings.log_path, company_id=args.company_id,
+            to_stage=args.to_stage, note=args.note)
+        print(f"company {args.company_id} released to {args.to_stage}")
+    else:
+        print(f"tables ready in {settings.db_path}")
 
 
 if __name__ == "__main__":
-    from outreach.config import load_settings
-
-    settings = load_settings()
-    init_db(connect(settings.db_path))
-    print(f"tables ready in {settings.db_path}")
+    _main()

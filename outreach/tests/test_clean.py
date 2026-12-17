@@ -1,0 +1,191 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from outreach import db
+from outreach.clean import code_score, load_rules, make_rules, run
+from outreach.find import import_file
+
+DATA = Path(__file__).parent / "data"
+REGION = ["Chennai", "Bengaluru", "Puducherry", "Coimbatore"]
+DNC = ["EQOVE", "WOW AI", "NEVAR Systems", "client-co.example"]
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = db.connect(tmp_path / "test.db")
+    db.init_db(c)
+    yield c
+    c.close()
+
+
+def rules(contacted=()):
+    return make_rules(REGION, DNC, list(contacted))
+
+
+def add(conn, name="Acme AI", domain="acme.example", city="Chennai", **fields):
+    info = fields.pop("info", None)
+    if info is not None:
+        fields["import_json"] = json.dumps(info)
+    return db.add_company(conn, name, domain, "manual", city=city, **fields)
+
+
+def result(conn, cid):
+    row = conn.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
+    return row["stage"], row["reason"]
+
+
+def clean_one(conn, contacted=(), **kw):
+    cid = add(conn, **kw)
+    run(conn, rules(contacted))
+    return result(conn, cid)
+
+
+def test_kept_plain_company(conn):
+    assert clean_one(conn) == ("cleaned", None)
+
+
+def test_no_website_dropped(conn):
+    assert clean_one(conn, domain=None) == ("dropped", "no website")
+
+
+def test_wrong_region_not_remote_dropped(conn):
+    stage, reason = clean_one(conn, city="Mumbai")
+    assert stage == "dropped" and "outside region" in reason
+
+
+def test_wrong_region_but_remote_kept(conn):
+    assert clean_one(conn, city="Pune", remote=1)[0] == "cleaned"
+
+
+@pytest.mark.parametrize("city", ["Bangalore", "BENGALURU", "Pondicherry", "Kovai", "Madras"])
+def test_city_aliases_kept(conn, city):
+    assert clean_one(conn, city=city)[0] == "cleaned"
+
+
+def test_city_unknown_held(conn):
+    assert clean_one(conn, city=None) == ("held", "city unknown")
+
+
+def test_city_found_in_address(conn):
+    cid = add(conn, city=None, info={"address": "5 Beach Road, Pondicherry 605001"})
+    run(conn, rules())
+    row = conn.execute("SELECT stage, city FROM companies WHERE id = ?", (cid,)).fetchone()
+    assert (row["stage"], row["city"]) == ("cleaned", "Puducherry")
+
+
+def test_training_category_dropped(conn):
+    stage, reason = clean_one(conn, category="Computer training school")
+    assert stage == "dropped" and "training" in reason
+
+
+def test_training_subtype_dropped(conn):
+    stage, _ = clean_one(conn, category="Software company",
+                         info={"categories": ["Software company", "Coaching center"]})
+    assert stage == "dropped"
+
+
+def test_training_name_dropped(conn):
+    assert clean_one(conn, name="Brightpath Training Institute")[0] == "dropped"
+
+
+@pytest.mark.parametrize("name,desc", [
+    ("Datawise", "AI training data platform for LLM teams"),
+    ("Model Training Co", "We train custom models"),
+    ("Trainwise AI", "Training data and evals"),
+])
+def test_training_words_alone_kept(conn, name, desc):
+    stage, _ = clean_one(conn, name=name, category="Software company",
+                         info={"description": desc})
+    assert stage == "cleaned"
+
+
+def test_pay_to_intern_dropped(conn):
+    assert clean_one(conn, info={"stipend": "fee"}) == ("dropped", "pay-to-intern")
+
+
+def test_unpaid_dropped(conn):
+    assert clean_one(conn, info={"stipend": "unpaid"}) == ("dropped", "unpaid")
+
+
+def test_fee_text_only_holds(conn):
+    stage, reason = clean_one(conn, info={"description": "We charge no internship fee"})
+    assert stage == "held" and "internship fee" in reason  # negation: a person decides
+
+
+def test_pay_unknown_kept(conn):
+    assert clean_one(conn, info={"description": "We build agents"})[0] == "cleaned"
+
+
+@pytest.mark.parametrize("name", ["NEVAR Systems", "Nevar Systems Pvt. Ltd.", "WOW AI", "eqove"])
+def test_do_not_contact_name_dropped(conn, name):
+    assert clean_one(conn, name=name) == ("dropped", "do not contact (profile.yaml)")
+
+
+def test_do_not_contact_domain_dropped(conn):
+    assert clean_one(conn, name="Someone Else", domain="www.client-co.example")[0] == "dropped"
+
+
+@pytest.mark.parametrize("name", ["Nevara Systems", "WOW AIR Travels", "EQOVE Labs",
+                                  "Wow Airlines"])
+def test_look_alike_names_kept(conn, name):
+    assert clean_one(conn, name=name)[0] == "cleaned"
+
+
+def test_already_contacted_by_name_dropped(conn):
+    contacted = [{"company": "Acme AI Pvt Ltd", "domain": ""}]
+    assert clean_one(conn, contacted=contacted)[0] == "dropped"
+
+
+def test_already_contacted_by_domain_dropped(conn):
+    contacted = [{"company": "", "domain": "https://www.acme.example/"}]
+    assert clean_one(conn, name="Renamed AI", contacted=contacted) == \
+        ("dropped", "already contacted (contacted.csv)")
+
+
+def test_code_score_values():
+    assert code_score(None, None, None) is None
+    assert code_score(1, None, None) == 2
+    assert code_score(1, 1, 50) == 5
+    assert code_score(0, 0, 500) == 0
+
+
+def test_code_score_all_unknown_kept_as_null(conn):
+    cid = add(conn)
+    run(conn, rules())
+    row = conn.execute("SELECT stage, code_score FROM companies WHERE id = ?", (cid,)).fetchone()
+    assert (row["stage"], row["code_score"]) == ("cleaned", None)
+
+
+def test_code_score_all_known_and_failing_dropped(conn):
+    stage, reason = clean_one(conn, hiring=0, can_pay=0, team_size=500)
+    assert stage == "dropped" and reason.startswith("code score 0")
+
+
+def test_code_score_partly_known_kept(conn):
+    cid = add(conn, hiring=0, can_pay=None, team_size=500)
+    run(conn, rules())
+    row = conn.execute("SELECT stage, code_score FROM companies WHERE id = ?", (cid,)).fetchone()
+    assert (row["stage"], row["code_score"]) == ("cleaned", 0)
+
+
+def test_missing_files_stop(tmp_path):
+    contacted = tmp_path / "contacted.csv"
+    contacted.write_text("company,domain,contact,channel,date\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="profile"):
+        load_rules(REGION, tmp_path / "profile.yaml", contacted)
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("do_not_contact: [EQOVE]\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="contacted"):
+        load_rules(REGION, profile, tmp_path / "gone" / "contacted.csv")
+    assert "eqove" in load_rules(REGION, profile, contacted).block_names
+
+
+def test_all_samples(conn):
+    for source, file in [("outscraper", "outscraper.csv"), ("apify", "apify.json"),
+                         ("maps", "maps.jsonl"), ("manual", "manual.csv")]:
+        import_file(conn, source, DATA / file)
+    counts = run(conn, rules())
+    assert counts == {"moved": 8, "dropped": 10, "held": 2}
+    assert run(conn, rules()) == {"moved": 0, "dropped": 0, "held": 0}  # rerun does nothing

@@ -23,7 +23,8 @@ class Settings(BaseModel):
 
     mode: Literal["dry-run", "review", "semi", "auto"] = "dry-run"
     pause: bool = False
-    region: str = "Chennai"
+    # REGION in .env is a comma list, e.g. "Chennai,Bengaluru". Remote companies are kept too.
+    region: list[str] = ["Chennai", "Bengaluru", "Puducherry", "Coimbatore"]
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
 
     anthropic_api_key: SecretStr | None = None
@@ -41,6 +42,22 @@ class Settings(BaseModel):
     def _empty_is_none(cls, v):
         return None if v is None or str(v).strip() == "" else v
 
+    @field_validator("region", mode="before")
+    @classmethod
+    def _comma_list(cls, v):
+        if isinstance(v, str):
+            v = [part.strip() for part in v.split(",")]
+        v = [part for part in v if part]
+        if not v:
+            raise ValueError("REGION needs at least one city")
+        return v
+
+    @field_validator("gmail_credentials_file", "gmail_token_file", "db_path", "log_path")
+    @classmethod
+    def _from_root(cls, v: Path) -> Path:
+        # A relative path in .env starts from the project folder, not the current folder.
+        return v if v.is_absolute() else ROOT / v
+
 
 def load_settings(env_file: Path | None = ROOT / ".env",
                   environ: Mapping[str, str] | None = None) -> Settings:
@@ -49,9 +66,9 @@ def load_settings(env_file: Path | None = ROOT / ".env",
     raw = dict(dotenv_values(env_file)) if env_file and Path(env_file).exists() else {}
     names = {name.upper() for name in Settings.model_fields}
     raw.update({k: v for k, v in environ.items() if k.upper() in names})
-    values = {k.lower(): v for k, v in raw.items() if k.upper() in names and v is not None}
-    if not values.get("mode"):
-        values.pop("mode", None)  # missing or empty MODE = dry-run
+    # An empty value means "not set": missing or empty MODE = dry-run, empty key = None.
+    values = {k.lower(): v for k, v in raw.items()
+              if k.upper() in names and v is not None and str(v).strip() != ""}
     try:
         return Settings(**values)
     except ValidationError as e:
