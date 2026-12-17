@@ -13,6 +13,8 @@ Read before coding:
    - `docs/SYSTEM_DESIGN.md` - database, states, sending safety, trust boundaries
    - `docs/PRD.md` - Version 1 goals, requirements with acceptance criteria, metrics
 4. `private/profile.yaml` - the only source of facts about Aravind
+   - `private/strategy.yaml` - target fields made from the profile; never a source of
+     facts, never a place for safety rules
 5. `private/targets-and-drafts.md` - first 4 companies with ready mails
 
 ## Working style

@@ -5,8 +5,9 @@ Code counts words, characters and limits, not AI. The models below are not run y
 
 | Agent | Version | Model | Gets | Must not get |
 |---|---|---|---|---|
-| Scout | 1 | small | 5-8 sentences, scoring rules, skills | full resume |
-| Writer | 1 | strong | facts, one project, goal, samples | whole website |
+| Strategy | 1 (Phase 4) | strong | `strategy.allowed_profile(profile)` only | `code_only`, `target_not_achieved`, any website text |
+| Scout | 1 | small | 5-8 sentences, scoring rules, skills, the fields from `strategy.yaml` (fixed prompt part) | full resume |
+| Writer | 1 | strong | facts, the matched field's mail angle, demo offer and projects, goal, samples (tone only) | whole website |
 | Checker | 1 | small | mail, facts with quotes, resume | Writer's reasoning |
 | Reply Reader | 2 | small | our mail, their reply | other companies |
 | Coach | 2 | strong | results table | full mails |
@@ -16,7 +17,9 @@ Code counts words, characters and limits, not AI. The models below are not run y
    company's own website (not LinkedIn, Justdial or Facebook).
 2. **Page Reader:** home, about, careers. Needs 100+ words, no error, parked or
    "verify you are human" page. Save the read date; re-read after 30 days.
-3. **Sentence Picker:** exact copies with URLs, 30-300 characters, keyword scored.
+3. **Sentence Picker:** exact copies with URLs, 30-300 characters, scored by general
+   keywords in code (hiring, intern, funding, customers ...) plus the `website_keywords`
+   of every field in `private/strategy.yaml`.
    Skip reviews. At least one sentence must say what the company does, else review list.
 
 ## Models
@@ -46,7 +49,8 @@ class Fact(BaseModel):
 class ScoutOutput(BaseModel):
     id: int
     what_they_do: str
-    ai_product: int = Field(ge=0, le=3)
+    field_fit: int = Field(ge=0, le=3)    # fit with the best strategy.yaml field
+    best_field: str | None = None         # field id; checked in code (strategy.valid_field)
     match: int = Field(ge=0, le=2)
     match_reason: str
     best_project: str | None = None
@@ -89,7 +93,7 @@ class WriterOutput(BaseModel):
     body: str
     claims: list[Claim]
     linkedin_note: str
-    cv_version: Literal["agentic_ai", "full_stack", "ml_research"]
+    cv_version: str  # a strategy.yaml field id; checked in code (strategy.valid_field)
 
 
 class CheckerInput(BaseModel):
@@ -154,4 +158,15 @@ Run these code checks on each mail before Checker: under 120 words, LinkedIn not
 A code failure uses up the one allowed fix.
 
 Checker must also look for claims in the body that Writer left off its `claims` list.
+
+**Strategy (`private/strategy.yaml`, `outreach/strategy.py`).** 1-3 target fields made
+from Aravind's profile. Each field names its company types, search words, website
+keywords, strong match, contact roles, best projects, mail angle, demo offer and resume
+link, plus the profile skills and projects that support it. Code refuses a field with no
+supporting skill or no described project, and refuses any file that tries to set a safety
+rule. In Phase 4 an AI step writes it from `allowed_profile` and the same checks apply.
+Scout's `best_field` and Writer's `cv_version` must be a field id from this file.
+
+**Samples guide tone only.** Writer copies the length and voice of the sample mails,
+never their content: every claim comes from verified facts or the profile.
 Reply Reader only drafts. Coach changes one thing at a time, about 50 mails per version.

@@ -75,6 +75,7 @@ Capitals = AI. Everything else is plain code. `run.py` calls the steps in order.
 | `find.py` | import CSV / JSONL files into `companies` |
 | `clean.py` | round 1 filter and code score |
 | `read.py` | fetch pages, pick sentences |
+| `strategy.py` | load and check `private/strategy.yaml` (3.11): fields, support, no safety keys |
 | `scout.py` | batch 5 companies per call, quote check |
 | `contact.py` | find and check emails |
 | `write.py`, `check.py` | Writer, code checks, Checker, one fix |
@@ -257,7 +258,9 @@ for row in db.rows_at_stage("read"):
 ### 3.4 The AI call (`llm.py`)
 ```
 call_agent(agent, model, system, input_model, output_model) -> output | None
-  1. key = sha256(agent, model, PROMPT_VERSION, input json)
+  1. key = sha256(agent, model, PROMPT_VERSION, PROFILE_VERSION, input json)
+     PROFILE_VERSION = sha256(allowed profile + strategy.yaml): a new resume or
+     strategy never reuses an old answer
   2. in cache? return it
   3. call API: fixed rules + samples first, company details last (prompt caching)
   4. parse with Pydantic. Bad? retry once with the error message. Still bad? None
@@ -321,6 +324,12 @@ As built in Phase 3:
   then `python -m outreach.db release ID read "note"`.
 - `hiring` is set to 1 only from a careers page that clearly shows a role or internship. It is
   never set to 0.
+
+Changed before Phase 4 (3.11): sentence keywords are the general words in code (hiring,
+intern, funding, customers ...) plus every field's `website_keywords` from
+`private/strategy.yaml`. No field words (AI, vision, ML ...) are fixed in code.
+`python -m outreach.read --repick` picks sentences again from saved pages of any age,
+with no website visits and no stage change.
 
 ### 3.7 Trust boundaries (prompt injection)
 Website and email text is data. It is stopped from acting as instructions in 4 layers:
@@ -489,7 +498,9 @@ code checks every suggestion, and Aravind approves each one. The work lives in
   targeted, goal, aim, expected), code puts the numbers in that project's
   `target_not_achieved`, never in `result`. Code writes that field; the AI does not.
 
-**6. Review screen**
+**6. Review screen** (one page, one Save button)
+- The page shows the profile changes and, below them, the new strategy made from the
+  changed profile (3.11): fields, keywords, roles, angles, each with its support.
 - New items each have a tick box, unticked by default.
 - Changed items show old, new and the proof line, each with a tick box, unticked
   by default.
@@ -512,7 +523,16 @@ code checks every suggestion, and Aravind approves each one. The work lives in
 - It also shows the estimated tokens: the average per company from `llm_calls`,
   or the 3.4 guess marked "guess" while there is no data yet.
 - Refresh runs only if Aravind presses Yes. It uses the same background job and
-  `out/run.lock` as "Run today".
+  `out/run.lock` as "Run today". Steps, in this order:
+  1. strategy: write and check the new `strategy.yaml` (3.11)
+  2. sentences: `read.repick` from saved pages, no website visits
+  3. scores: Scout again for `scouted` and `has_contact` companies
+  4. unsent mails: code checks and Checker again on `drafted`, `passed`, `approved`
+- **The old version keeps working if a step fails.** Before step 1, code copies
+  `profile.yaml`, `strategy.yaml` and `tracker.db` and sets `flags.pause`
+  ("refresh running"), so nothing is sent from a half-updated state. Any failed step
+  puts all 3 copies back and shows the error. The pause is cleared only after all 4
+  steps succeed.
 
 **Resume link used in mails**
 - `profile.yaml` has `resume_link` (the one mails use) and `resume_links` (every
@@ -536,6 +556,39 @@ code checks every suggestion, and Aravind approves each one. The work lives in
 - Removing a profile item un-approves an unsent mail that used it.
 - Refresh does not start without Yes.
 - An upload never changes `resume_link`.
+
+### 3.11 Strategy (`private/strategy.yaml`, `outreach/strategy.py`)
+Everything that depends on Aravind's skills comes from this file, not from code.
+
+**The file.** 1-3 fields. Each has: `id`, `name`, `company_types`, `search_words`,
+`website_keywords`, `strong_match`, `contact_roles`, `best_projects`,
+`supported_by` (skills, projects, optional experience), `mail_angle`, `demo_offer`,
+`resume_link`. It is made from `allowed_profile(profile)`: no `code_only`, no
+`target_not_achieved`. Written by hand now; Phase 4 adds the AI step that writes it.
+
+**Checks in code** (`load_strategy` / `parse_strategy`; any failure = refused, the old
+file stays):
+- Pydantic with `extra="forbid"`; 1 to 3 fields; unique ids.
+- Every supporting skill is in `profile.skills`; every supporting project is in
+  `profile.projects` and has real details (not TODO); experience names a
+  `profile.experience` company. No support, no field.
+- `best_projects` are supporting projects; `resume_link` is TODO or https.
+- **Safety keys anywhere in the file are refused:** `daily_limit`, `daily_new_limit`,
+  `sending_hours`, `pause`, `approval`, `require_approval`, `mode`, `do_not_contact`,
+  `proof`, `max_contacts`, `follow_ups`.
+
+**Who reads it**
+| Step | Uses |
+|---|---|
+| `read.py` (Phase 3B) | `website_keywords` of all fields, plus general words in code |
+| Scout (Phase 4) | fields in the fixed prompt part; returns `field_fit` and `best_field` |
+| `contact.py` (Phase 5) | the matched field's `contact_roles`, then company size |
+| Writer (Phase 6) | the matched field's `mail_angle`, `demo_offer`, `best_projects`; `cv_version` = field id |
+| Phase 8 search | `search_words` |
+
+**Fixed in code, never in this file or a resume:** proof for every company fact; daily
+limit; sending hours; `PAUSE`; do-not-contact; no second first mail (`UNIQUE` in the
+database); approval in `review` mode. The strategy is never a source of facts.
 
 ## 4. Scale and reliability
 

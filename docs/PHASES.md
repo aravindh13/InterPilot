@@ -36,18 +36,25 @@ its own.
   - Done when: tests pass on saved HTML; 5 real sites give useful sentences
   - Prompt: Build Phase 3 from docs/PHASES.md using SYSTEM_DESIGN.md 3.6. Test with saved HTML pages, no network.
 
+- [x] **Phase 3B - Strategy follows resume** - done 17 Dec 2026, 185 tests pass
+  - Built: `strategy.py`, `private/strategy.yaml` (3 fields, by hand), keywords in `read.py` from the strategy, `read --repick`, `field_fit`, `best_field`, `cv_version` as a field id
+  - Done when: different strategies pick different sentences from the same saved page; a field with no supporting project is refused; a file that sets a safety rule is refused
+
 - [ ] **Phase 4 - Scout** (R5) - needs the AI key for real runs
-  - Build: `llm.py` (cache, retry, token log), `scout.py`, quote check, final score
+  - Build: `llm.py` (cache, retry, token log), `scout.py`, quote check, final score; the Strategy AI step that writes `strategy.yaml` from `allowed_profile` (same checks as `strategy.py`)
+  - Scout scores against the fields in `strategy.yaml` and returns `field_fit` (not `ai_product`) and `best_field`. The cache key uses a profile version that covers both `profile.yaml` and `strategy.yaml`
   - Done when: a fake quote is dropped; bad JSON is held; a rerun makes 0 new AI calls
   - Prompt: Build Phase 4 from docs/PHASES.md using SYSTEM_DESIGN.md 3.4 and AGENT_SPECS.md. Use a fake AI client in tests.
 
 - [ ] **Phase 5 - Contacts** (R6)
   - Build: `contact.py`: site and job post emails, optional Skrapp, source URL, max 2
+  - Roles: the matched field's `contact_roles` from `strategy.yaml`, then company size
   - Done when: each email has a source URL; no verified contact means held
   - Prompt: Build Phase 5 from docs/PHASES.md. Skrapp must be optional and off when its key is empty.
 
 - [ ] **Phase 6 - Writer and Checker** (R7) - needs profile.yaml and 3 samples
   - Build: `write.py`, `check.py`, code checks, one-fix loop
+  - Writer uses the matched field's mail angle, demo offer and projects; `cv_version` must be a field id. Sample mails guide tone only, never content
   - Done when: a false claim is caught; a second failure is held; every mail is under 120 words
   - Prompt: Build Phase 6 from docs/PHASES.md using AGENT_SPECS.md. Test a mail with a false claim and one with a claim missing from the claims list.
 
@@ -57,12 +64,13 @@ its own.
   - Prompt: Build Phase 7 from docs/PHASES.md using SYSTEM_DESIGN.md 3.2 and 3.5. Use a fake Gmail client. Do not connect real Gmail.
 
 - [ ] **Phase 7B - Dashboard** (R14) - needs Phase 7
-  - Build: `outreach/dashboard/` (FastAPI, Jinja, HTMX, no build step) with Home, Review mails, Companies, My profile and Results; `run_today()` in `run.py` with its lock, stop and continue; PAUSE on every screen; `resume.py` and resume upload on Home (SYSTEM_DESIGN.md 3.10)
+  - Build: `outreach/dashboard/` (FastAPI, Jinja, HTMX, no build step) with Home, Review mails, Companies, My profile and Results; `run_today()` in `run.py` with its lock, stop and continue; PAUSE on every screen; `resume.py` and resume upload on Home (SYSTEM_DESIGN.md 3.10): the profile changes and the new strategy on one page with one Save, then strategy, sentences, scores and unsent mails in that order after the token estimate; any failed step puts the old version back
   - Done when: tests pass for each R14 check (other Host or other-site change refused, approve never sends, edit removes approval and rechecks, a second "Run today" refused, PAUSE stops before the next company, keys shown only as set / missing, `<script>` in website text shown as text) and for each 3.10 resume check (no overwrite, no-text PDF refused, no email / phone / address sent to the AI, unproven suggestion dropped, targets only in `target_not_achieved`, backup and Undo, refresh only on Yes, upload never changes the resume link); Aravind reviews 5 test mails with A, E, R on his laptop, and uploads his resume and approves the changes he wants
   - Prompt: Build Phase 7B from docs/PHASES.md using SYSTEM_DESIGN.md 3.9 and 3.10. Use a fake AI client for the resume tests. Reuse the step functions and add no rules in the dashboard. Bind to 127.0.0.1 only. Test with FastAPI's TestClient and a temporary database.
 
 - [ ] **Phase 8 - Full run on 20 real companies**
   - Build: the `run.py` command (its `run_today()` comes from 7B), then run all steps in dry-run
+  - Search words for Outscraper / Apify come from `strategy.yaml`, not from fixed text
   - Done when: checked by hand: right website 20/20, useful sentences 18+/20, true facts 20/20
   - Prompt: Build run.py for Phase 8, run 20 real companies in dry-run, and make out/review.md showing each company's site, sentences, facts with URLs, score and mail for me to check.
 

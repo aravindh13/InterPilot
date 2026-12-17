@@ -1,6 +1,7 @@
 """Read each cleaned company's own website: cleaned -> read, held or dropped.
 
     python -m outreach.read --limit N
+    python -m outreach.read --repick      # pick sentences again from saved pages only
 
 Home, about and careers only (max 3 pages), robots.txt before every URL, one request at a
 time, 3-5 s between requests to a site, public pages only. Website text is DATA: nothing
@@ -373,14 +374,22 @@ _DOES = re.compile(r"\b(we('ve| have)? (build|built|help|make|provide|offer|enab
                    r"create|power|automate|design)|helps|builds|provides|offers|enables|"
                    r"develops|automates|powers|platform (for|that)|solutions? for|"
                    r"(is|are) [^.:]{0,60}?\b(platform|company|startup|tool|software|"
-                   r"product|provider|solution|api|marketplace|engine|agents?|service)s?)\b",
+                   r"product|provider|solution|api|marketplace|engine|service)s?)\b",
                    re.I)
-_KEYWORDS = re.compile(r"\b(ai|artificial intelligence|agents?|agentic|llms?|gpt|generative|"
-                       r"genai|machine learning|ml|nlp|voice|conversational|chatbots?|"
-                       r"automation|automate|platform|api|saas|product|customers|"
-                       r"enterprises?|startup|founded|funding|raised|series [a-d]|seed|"
-                       r"backed|hiring|internships?|interns?|engineers?|python|react|data|"
-                       r"models?|cloud)\b", re.I)
+# Words that matter for any field. Field words (AI, vision, ML ...) come from
+# private/strategy.yaml, so the picker follows the resume, not this file.
+GENERAL_KEYWORDS = ("hiring", "internship", "internships", "intern", "interns", "funding",
+                    "raised", "series a", "series b", "series c", "series d", "seed", "backed",
+                    "customers", "founded", "startup", "product", "platform", "api", "saas",
+                    "enterprise", "enterprises", "engineers", "engineer")
+
+
+def keyword_pattern(words) -> re.Pattern:
+    """General words plus the strategy's website_keywords, as one whole-word regex."""
+    allw = {w.lower().strip() for w in (*GENERAL_KEYWORDS, *words)} - {""}
+    alts = "|".join(re.escape(w).replace(r"\ ", r"\s+")
+                    for w in sorted(allw, key=len, reverse=True))
+    return re.compile(rf"\b({alts})\b", re.I)
 
 
 @dataclass
@@ -400,7 +409,7 @@ def _menu_like(s: str) -> bool:
     return not s.rstrip().endswith((".", "!", "?")) and caps / len(words) >= 0.7
 
 
-def pick_sentences(pages: list[Page]) -> list[Sentence]:
+def pick_sentences(pages: list[Page], keywords: re.Pattern) -> list[Sentence]:
     """Exact copies, 30-300 characters, no repeats, best 8 by keyword score."""
     seen, found, order = set(), [], 0
     for page in pages:
@@ -418,7 +427,7 @@ def pick_sentences(pages: list[Page]) -> list[Sentence]:
                     continue
                 seen.add(key)
                 does = bool(_DOES.search(s))
-                score = len({m.lower() for m in _KEYWORDS.findall(s)}) + (3 if does else 0)
+                score = len({" ".join(m.lower().split()) for m in keywords.findall(s)}) + (3 if does else 0)
                 if score > 0:
                     found.append(Sentence(s, page.url, float(score), does, order))
     best = sorted(found, key=lambda x: (-x.score, x.order))[:MAX_SENTENCES]
@@ -461,10 +470,12 @@ def _kind(url: str) -> str:
     return "careers" if _CAREERS.search(path) else ("home" if path in ("", "/") else "about")
 
 
-def cached_pages(conn: sqlite3.Connection, company_id: int) -> list[Page] | None:
+def cached_pages(conn: sqlite3.Connection, company_id: int,
+                 max_days: int | None = CACHE_DAYS) -> list[Page] | None:
+    """Saved pages of the last max_days days (None = all saved pages, any age)."""
+    age = "" if max_days is None else f"AND read_at >= datetime('now', '-{int(max_days)} days') "
     rows = conn.execute(
-        "SELECT url, text, ok FROM pages WHERE company_id = ? "
-        f"AND read_at >= datetime('now', '-{CACHE_DAYS} days') ORDER BY id",
+        f"SELECT url, text, ok FROM pages WHERE company_id = ? {age}ORDER BY id",
         (company_id,)).fetchall()
     if not any(r["ok"] for r in rows):
         return None
@@ -548,7 +559,7 @@ def fetch_site(row, f: Fetcher, online: Callable[[], bool]) -> list[Page]:
 
 
 def read_company(row, conn: sqlite3.Connection, f: Fetcher,
-                 online: Callable[[], bool]) -> dict:
+                 online: Callable[[], bool], keywords: re.Pattern) -> dict:
     pages = cached_pages(conn, row["id"])
     if pages is None:
         pages = fetch_site(row, f, online)
@@ -558,7 +569,7 @@ def read_company(row, conn: sqlite3.Connection, f: Fetcher,
         problems = "; ".join(f"{p.kind}: {p.problem}" for p in pages)
         raise Hold(f"no readable page ({problems})")
 
-    found = pick_sentences(ok)
+    found = pick_sentences(ok, keywords)
     save_sentences(conn, row["id"], found)
     if not name_on_site(row["name"], row["domain"], ok):
         raise Hold("name not on website")
@@ -571,11 +582,41 @@ def read_company(row, conn: sqlite3.Connection, f: Fetcher,
     return {"hiring": hiring, "code_score": code_score(hiring, row["can_pay"], row["team_size"])}
 
 
-def run(conn: sqlite3.Connection, f: Fetcher | None = None,
+def run(conn: sqlite3.Connection, keywords: re.Pattern, f: Fetcher | None = None,
         online: Callable[[], bool] = real_online, limit: int | None = None) -> dict[str, int]:
     f = f or Fetcher()
-    return db.run_step(conn, "cleaned", "read", lambda row: read_company(row, conn, f, online),
-                       limit=limit)
+    return db.run_step(conn, "cleaned", "read",
+                       lambda row: read_company(row, conn, f, online, keywords), limit=limit)
+
+
+def repick(conn: sqlite3.Connection, keywords: re.Pattern) -> dict[str, int]:
+    """Pick sentences again from saved pages after the strategy changed.
+
+    No network, no stage change: "says what they do" does not depend on keywords,
+    so a held "review list" company cannot become readable (or the other way).
+    """
+    rows = conn.execute("SELECT id FROM companies WHERE stage NOT IN ('dropped', 'done') "
+                        "ORDER BY id").fetchall()
+    n = 0
+    for r in rows:
+        pages = cached_pages(conn, r["id"], max_days=None)
+        if pages is None:
+            continue
+        save_sentences(conn, r["id"], pick_sentences([p for p in pages if p.ok], keywords))
+        n += 1
+    return {"companies": n}
+
+
+def load_keywords() -> re.Pattern:
+    """Profile + strategy from private/; stops if either is missing or bad."""
+    from outreach.config import ROOT, load_profile
+    from outreach.strategy import StrategyError, keywords, load_strategy
+
+    profile_path = ROOT / "private" / "profile.yaml"
+    if not profile_path.exists():
+        raise StrategyError(f"{profile_path} is missing; read.py will not run without it")
+    strategy = load_strategy(ROOT / "private" / "strategy.yaml", load_profile(profile_path))
+    return keyword_pattern(keywords(strategy))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -584,16 +625,31 @@ def main(argv: list[str] | None = None) -> None:
 
     p = argparse.ArgumentParser(prog="python -m outreach.read")
     p.add_argument("--limit", type=int, default=None, help="read at most N companies")
+    p.add_argument("--repick", action="store_true",
+                   help="pick sentences again from saved pages (no website visits)")
     args = p.parse_args(argv)
 
+    from outreach.strategy import StrategyError
+    try:
+        kw = load_keywords()
+    except StrategyError as e:
+        print(f"stopped: {e}")
+        return
     settings = load_settings()
+    if args.repick:
+        conn = db.connect(settings.db_path)
+        db.init_db(conn)
+        counts = repick(conn, kw)
+        print(f"sentences picked again for {counts['companies']} companies (no website visits)")
+        log("read_repick", path=settings.log_path, **counts)
+        return
     if not real_online():
         print("stopped: internet down (nothing changed)")
         return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     try:
-        counts = run(conn, limit=args.limit)
+        counts = run(conn, kw, limit=args.limit)
     except Stop as e:
         print(f"stopped: {e} (the current company was not changed)")
         log("read_stopped", path=settings.log_path, why=str(e))

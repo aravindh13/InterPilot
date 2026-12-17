@@ -2,10 +2,10 @@ import pytest
 from pydantic import ValidationError
 
 from outreach.schemas import (CheckerOutput, ClaimCheck, Fact, ScoutOutput, Sentence,
-                              fact_is_real, final_result)
+                              WriterOutput, fact_is_real, final_result)
 
 GOOD_SCOUT = {
-    "id": 1, "what_they_do": "AI agents for clinics", "ai_product": 3, "match": 2,
+    "id": 1, "what_they_do": "AI agents for clinics", "field_fit": 3, "match": 2,
     "match_reason": "builds agents", "unsure": False,
 }
 
@@ -14,13 +14,26 @@ PAGE = [Sentence(text="Acme builds voice agents that book clinic appointments in
 
 
 def test_good_scout_output_accepted():
-    assert ScoutOutput(**GOOD_SCOUT).ai_product == 3
+    assert ScoutOutput(**GOOD_SCOUT).field_fit == 3
 
 
-@pytest.mark.parametrize("change", [{"ai_product": 5}, {"match": -1}, {"match": 3}])
+@pytest.mark.parametrize("change", [{"field_fit": 5}, {"field_fit": -1}, {"match": -1},
+                                    {"match": 3}])
 def test_wrong_scores_rejected(change):
     with pytest.raises(ValidationError):
         ScoutOutput(**{**GOOD_SCOUT, **change})
+
+
+def test_best_field_optional():
+    assert ScoutOutput(**GOOD_SCOUT).best_field is None
+    assert ScoutOutput(**GOOD_SCOUT, best_field="ai_agents").best_field == "ai_agents"
+
+
+def test_cv_version_is_any_field_name():
+    # Pydantic cannot know strategy.yaml; strategy.valid_field checks it in code.
+    out = WriterOutput(subject="s", body="b", claims=[], linkedin_note="n",
+                       cv_version="computer_vision")
+    assert out.cv_version == "computer_vision"
 
 
 def test_missing_field_rejected():

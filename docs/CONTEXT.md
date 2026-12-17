@@ -79,7 +79,7 @@ pay-to-intern, unpaid, duplicates, already contacted, own employers and their cl
 **Round 2, score out of 10**
 | Check | Points | By |
 |---|---|---|
-| Builds AI agents / LLM products | 3 | Scout |
+| Fits a `strategy.yaml` field (`field_fit`) | 3 | Scout |
 | Matches Aravind's work | 2 | Scout |
 | Hiring now or intern role | 2 | code |
 | Can pay: funding, customers, stipend | 2 | code |
@@ -91,7 +91,9 @@ Code scores first and drops clear misses. If unsure, send to Scout, do not drop.
 Hold if there is no verified contact or no real fact. Unknown pay stays in.
 
 ## Who to contact
-Under 50 people: founder or CTO. 50-200: engineering or AI lead. Over 200: recruiter.
+First the matched field's `contact_roles` in `private/strategy.yaml`, then company size:
+under 50 people: founder or CTO; 50-200: the field's lead (engineering, AI, vision, ML);
+over 200: recruiter.
 Work contacts only; no personal numbers or bought lists.
 With no name: "Hi [Company] team".
 
@@ -113,6 +115,19 @@ With no name: "Hi [Company] team".
 
 Move on only if 2 or fewer of the first 20 mails needed fixing.
 
+## Strategy follows the resume (17 Dec 2026)
+`private/strategy.yaml` holds 1-3 target fields made from `profile.yaml`: which companies
+to find, which website words matter, who to contact and how to pitch. It changes when the
+resume changes. Each field must name the profile skills and projects that support it.
+
+It can never change these safety rules, which are fixed in code:
+- every company fact needs an exact quote and a URL
+- the daily limit and the sending hours (Mon-Fri 9:30-11:30 IST)
+- `PAUSE`
+- the do-not-contact list
+- no second first mail to the same person
+- approval of every mail in `review` mode
+
 ## Engineering ideas used
 - **Context:** each agent sees only what it needs. Fixed rules and samples first,
   company details last, so prompt caching works.
@@ -124,7 +139,8 @@ Move on only if 2 or fewer of the first 20 mails needed fixing.
   (Claude Sonnet 5.5) for Writer and Coach.
 
 ## CV versions
-Agentic AI (EQOVE first), Full Stack (WOW AI first), ML/Research (paper, Kaggle first).
+One per field in `private/strategy.yaml` (`cv_version` = the field id). Today: AI agents,
+Computer vision, Applied ML (17 Dec 2026).
 A fully tailored CV only for real job posts. One column, one page, selectable text.
 
 ## Open items

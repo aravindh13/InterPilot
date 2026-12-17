@@ -33,7 +33,8 @@ class Fact(Model):
 class ScoutOutput(Model):
     id: int
     what_they_do: str
-    ai_product: int = Field(ge=0, le=3)
+    field_fit: int = Field(ge=0, le=3)       # fit with the best strategy.yaml field
+    best_field: str | None = None            # a field id; checked in code (strategy.valid_field)
     match: int = Field(ge=0, le=2)
     match_reason: str
     best_project: str | None = None
@@ -76,7 +77,7 @@ class WriterOutput(Model):
     body: str
     claims: list[Claim]
     linkedin_note: str
-    cv_version: Literal["agentic_ai", "full_stack", "ml_research"]
+    cv_version: str  # a strategy.yaml field id; checked in code (strategy.valid_field)
 
 
 class CheckerInput(Model):
