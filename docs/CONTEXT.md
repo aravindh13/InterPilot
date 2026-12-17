@@ -1,0 +1,135 @@
+# Project context
+
+Decisions from the planning chat on 17 Dec 2026.
+
+## Goal
+- Get a **paid** internship: Agentic AI / Full Stack / ML intern.
+- Region, roles and pay: see "Decisions" below.
+- Second goal: a strong portfolio project for Agentic AI roles.
+
+## Decisions (confirmed by Aravind, 17 Dec 2026)
+| Question | Choice |
+|---|---|
+| Region | Chennai, then Bengaluru, then remote. Still a setting (`REGION` in `.env`). |
+| Roles | Agentic AI Intern, Full Stack Intern, ML / Research Intern |
+| Pay, only if asked | Rs 5,000-40,000 a month |
+| Daily limit | 5 new mails a day in week 1; never over 25 a day in total (new + follow-ups) |
+| Second person at a company | only if the first does not reply |
+| Opt-out line | yes: every first mail ends with "reply no and I won't write again". It counts toward the 120 words. |
+
+## Channels
+| Channel | Pipeline does | Aravind does |
+|---|---|---|
+| Email | find, write, check, send, one follow-up | approve, answer replies |
+| LinkedIn DMs and requests | write note (under 200 characters) and message | send by hand |
+| LinkedIn posts (later) | draft, publish through official "Share on LinkedIn" API | approve each |
+| Naukri / Internshala | read job alert emails, draft answers | apply by hand |
+
+LinkedIn bans automation tools and can restrict accounts. Free accounts get only a few
+connection notes a month (its help pages say 3 in one place, 5 in another).
+Naukri's terms list automated crawling as not allowed.
+
+## Flow
+```
+Finder > Cleaner > Page Reader > Sentence Picker > SCOUT > Contact Finder
+  > WRITER > CHECKER (max 1 fix) > Aravind approves > Sender > Tracker
+Later: REPLY READER, COACH (weekly)
+```
+Capitals = AI agent. Everything else is plain code. The manager is code too, because
+the order of steps never changes.
+
+## Reused projects (both MIT, code was read on 17 Dec 2026, neither was run)
+
+### career-ops - https://github.com/career-ops-hq/career-ops (v2.0.0, Node >=22.19)
+Already has:
+- `company-funded.mjs`: recently funded companies
+- `providers/internshala.mjs`, `providers/wellfound.mjs`: job sources (no Naukri)
+- `modes/email.md`: drafts cold emails, never sends
+- `modes/contacto.md`: LinkedIn message drafts
+- `modes/followup.md`, `modes/reply-watch.md`: for tracked job applications
+- `plugins/gmail`: read-only ingest. `plugins/apify`: job source
+- tailored CV and PDF: `generate-pdf.mjs`, `verify-cv-facts.mjs`, `verify-ats.mjs`
+- user files that survive updates: `cv.md`, `config/profile.yml`, `modes/_custom.md`,
+  `plugins.local/`
+
+Its rules: never submit or send, no mass applications. So sending stays in our folder.
+It has a TRADEMARK.md; read it before using its name publicly.
+
+### google-maps-scraper - https://github.com/gosom/google-maps-scraper
+- `-json -results file.jsonl -email -depth 1 -exit-on-inactivity 3m`
+- Useful output fields: `title`, `category`, `address`, `web_site`, `phone`, `emails`
+- Scraping Maps may break Google's terms and can get the IP blocked. Backup only.
+
+## Data sources (check free limits at sign-up)
+| Need | First choice | Then |
+|---|---|---|
+| Companies | Outscraper Maps (first 500 free) | Apify ($5 monthly credit), then maps-scraper |
+| Funded startups | career-ops, Inc42, Entrackr, YourStory | |
+| Website text | requests + trafilatura | Playwright for JavaScript sites |
+| Emails | company website, job post | Skrapp (50 free credits, founders only) |
+
+Outscraper lists API access clearly only on paid tiers. If the free tier has none,
+export a CSV and import it. Outbound.com was checked and rejected: it is a marketing
+service, not an email tool.
+
+## Filtering
+**Round 1, code:** drop wrong region without remote, dead site, training institutes,
+pay-to-intern, unpaid, duplicates, already contacted, own employers and their clients.
+
+**Round 2, score out of 10**
+| Check | Points | By |
+|---|---|---|
+| Builds AI agents / LLM products | 3 | Scout |
+| Matches Aravind's work | 2 | Scout |
+| Hiring now or intern role | 2 | code |
+| Can pay: funding, customers, stipend | 2 | code |
+| Team of 5-100 | 1 | code |
+
+Code scores first and drops clear misses. If unsure, send to Scout, do not drop.
+
+**Round 3:** 8-10 full tailored mail; 6-7 short mail or careers page; below 6 skip.
+Hold if there is no verified contact or no real fact. Unknown pay stays in.
+
+## Who to contact
+Under 50 people: founder or CTO. 50-200: engineering or AI lead. Over 200: recruiter.
+Work contacts only; no personal numbers or bought lists.
+With no name: "Hi [Company] team".
+
+## Sending
+- Gmail API from a personal Gmail, not an EQOVE, WOW AI or college address.
+- New mails a day: week 1 = 5, week 2 = 10, week 3 on = 15. Max 25 in total.
+- Monday-Friday, 9:30-11:30 IST, random 5-10 minute gaps.
+- One follow-up after 4-5 days in the same thread.
+- First mail: link the resume, do not attach it. Max 2 links. Under 120 words.
+- Stop everything if more than 5% bounce, Gmail warns, or `PAUSE` is on.
+- 50 sent with no replies: fix the mail or list before sending more.
+
+| Mode | Meaning |
+|---|---|
+| `dry-run` | nothing is sent |
+| `review` | Aravind approves each (first 20) |
+| `semi` | sends itself, daily summary (next 30) |
+| `auto` | sends itself, only held mails and replies need him |
+
+Move on only if 2 or fewer of the first 20 mails needed fixing.
+
+## Engineering ideas used
+- **Context:** each agent sees only what it needs. Fixed rules and samples first,
+  company details last, so prompt caching works.
+- **Harness:** limited tools, strict JSON, guards, retries, logs, 20-company test set.
+- **Loop:** every loop has a stop condition. Writer-Checker runs at most one fix.
+- **Tokens:** code first, only 5-8 sentences to Scout, 5 companies per call, cache results.
+  Rough guess for 100 companies: 17k scoring + 60k for 20 mails. Not measured.
+- **Models:** small (Claude Haiku 5.5) for Scout, Checker, Reply Reader; stronger
+  (Claude Sonnet 5.5) for Writer and Coach.
+
+## CV versions
+Agentic AI (EQOVE first), Full Stack (WOW AI first), ML/Research (paper, Kaggle first).
+A fully tailored CV only for real job posts. One column, one page, selectable text.
+
+## Open items
+- Resume PDF, GitHub link, demo link
+- Outscraper, Skrapp and AI keys; Gmail API credentials
+- 3 sample mails Aravind likes
+- Weekly hours available, given WOW AI and NEVAR
+- Is the name InternPilot free? Not checked

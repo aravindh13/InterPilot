@@ -1,0 +1,10 @@
+.env
+private/
+career-ops/
+maps-scraper/
+out/
+*.db
+*.jsonl
+__pycache__/
+.venv/
+.pytest_cache/

@@ -1,0 +1,157 @@
+# Agent specs
+
+All output is validated with Pydantic. Bad JSON: retry once, then hold.
+Code counts words, characters and limits, not AI. The models below are not run yet.
+
+| Agent | Version | Model | Gets | Must not get |
+|---|---|---|---|---|
+| Scout | 1 | small | 5-8 sentences, scoring rules, skills | full resume |
+| Writer | 1 | strong | facts, one project, goal, samples | whole website |
+| Checker | 1 | small | mail, facts with quotes, resume | Writer's reasoning |
+| Reply Reader | 2 | small | our mail, their reply | other companies |
+| Coach | 2 | strong | results table | full mails |
+
+## Before Scout (code)
+1. **Finder:** company name must appear on the site, city must match, and it must be the
+   company's own website (not LinkedIn, Justdial or Facebook).
+2. **Page Reader:** home, about, careers. Needs 100+ words, no error, parked or
+   "verify you are human" page. Save the read date; re-read after 30 days.
+3. **Sentence Picker:** exact copies with URLs, 30-300 characters, keyword scored.
+   Skip reviews. At least one sentence must say what the company does, else review list.
+
+## Models
+```python
+from typing import Literal
+from pydantic import BaseModel, Field
+
+
+class Sentence(BaseModel):
+    text: str
+    url: str
+
+
+class ScoutInput(BaseModel):
+    id: int
+    company: str
+    sentences: list[Sentence]
+    my_skills: list[str]
+
+
+class Fact(BaseModel):
+    text: str
+    quote: str = Field(min_length=20)
+    url: str
+
+
+class ScoutOutput(BaseModel):
+    id: int
+    what_they_do: str
+    ai_product: int = Field(ge=0, le=3)
+    match: int = Field(ge=0, le=2)
+    match_reason: str
+    best_project: str | None = None
+    facts: list[Fact] = Field(default_factory=list, max_length=3)
+    unsure: bool
+
+
+class Person(BaseModel):
+    name: str | None = None
+    role: str | None = None
+
+
+class Project(BaseModel):
+    name: str
+    details: str
+    status: str
+    link: str | None = None
+
+
+class WriterInput(BaseModel):
+    id: int
+    company: str
+    person: Person
+    what_they_do: str
+    facts: list[Fact] = Field(min_length=1)
+    match_reason: str
+    my_project: Project
+    goal: str
+    samples: list[str]
+    fix_notes: str | None = None
+
+
+class Claim(BaseModel):
+    text: str
+    source: str  # "fact_1" or "my_project"
+
+
+class WriterOutput(BaseModel):
+    subject: str
+    body: str
+    claims: list[Claim]
+    linkedin_note: str
+    cv_version: Literal["agentic_ai", "full_stack", "ml_research"]
+
+
+class CheckerInput(BaseModel):
+    id: int
+    subject: str
+    body: str
+    claims: list[Claim]
+    facts: list[Fact]
+    resume: str
+
+
+class ClaimCheck(BaseModel):
+    text: str
+    status: Literal["supported", "not_supported"]
+    proof: str | None = None
+
+
+class CheckerOutput(BaseModel):
+    id: int
+    result: Literal["pass", "fix", "hold"]
+    claims: list[ClaimCheck]
+    problems: list[str] = Field(default_factory=list)
+    fix_notes: str | None = None
+
+
+class ReplyOutput(BaseModel):
+    type: Literal["interested", "question", "not_now", "no"]
+    needs: str
+    draft_reply: str
+    urgent: bool
+
+
+class CoachOutput(BaseModel):
+    finding: str
+    confidence: Literal["low", "medium", "high"]
+    change_to_test: str
+```
+
+## Safety checks in code
+```python
+def clean(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def fact_is_real(fact: Fact, sentences: list[Sentence]) -> bool:
+    quote = clean(fact.quote)
+    return len(quote) >= 20 and any(
+        fact.url == s.url and quote in clean(s.text) for s in sentences
+    )
+
+
+def final_result(out: CheckerOutput, tries: int) -> str:
+    bad = any(c.status == "not_supported" for c in out.claims)
+    if out.result == "hold":
+        return "hold"
+    if bad or out.result == "fix":
+        return "fix" if tries == 0 else "hold"
+    return "pass"
+```
+Run these code checks on each mail before Checker: under 120 words, LinkedIn note under
+200 characters, no `[link]` or `{{name}}` left, right name and company, links work.
+A code failure uses up the one allowed fix.
+
+Checker must also look for claims in the body that Writer left off its `claims` list.
+Reply Reader only drafts. Coach changes one thing at a time, about 50 mails per version.
