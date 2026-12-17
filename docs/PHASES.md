@@ -57,9 +57,9 @@ its own.
   - Prompt: Build Phase 7 from docs/PHASES.md using SYSTEM_DESIGN.md 3.2 and 3.5. Use a fake Gmail client. Do not connect real Gmail.
 
 - [ ] **Phase 7B - Dashboard** (R14) - needs Phase 7
-  - Build: `outreach/dashboard/` (FastAPI, Jinja, HTMX, no build step) with Home, Review mails, Companies, My profile and Results; `run_today()` in `run.py` with its lock, stop and continue; PAUSE on every screen
-  - Done when: tests pass for each R14 check (other Host or other-site change refused, approve never sends, edit removes approval and rechecks, a second "Run today" refused, PAUSE stops before the next company, keys shown only as set / missing, `<script>` in website text shown as text); Aravind reviews 5 test mails with A, E, R on his laptop
-  - Prompt: Build Phase 7B from docs/PHASES.md using SYSTEM_DESIGN.md 3.9. Reuse the step functions and add no rules in the dashboard. Bind to 127.0.0.1 only. Test with FastAPI's TestClient and a temporary database.
+  - Build: `outreach/dashboard/` (FastAPI, Jinja, HTMX, no build step) with Home, Review mails, Companies, My profile and Results; `run_today()` in `run.py` with its lock, stop and continue; PAUSE on every screen; `resume.py` and resume upload on Home (SYSTEM_DESIGN.md 3.10)
+  - Done when: tests pass for each R14 check (other Host or other-site change refused, approve never sends, edit removes approval and rechecks, a second "Run today" refused, PAUSE stops before the next company, keys shown only as set / missing, `<script>` in website text shown as text) and for each 3.10 resume check (no overwrite, no-text PDF refused, no email / phone / address sent to the AI, unproven suggestion dropped, targets only in `target_not_achieved`, backup and Undo, refresh only on Yes, upload never changes the resume link); Aravind reviews 5 test mails with A, E, R on his laptop, and uploads his resume and approves the changes he wants
+  - Prompt: Build Phase 7B from docs/PHASES.md using SYSTEM_DESIGN.md 3.9 and 3.10. Use a fake AI client for the resume tests. Reuse the step functions and add no rules in the dashboard. Bind to 127.0.0.1 only. Test with FastAPI's TestClient and a temporary database.
 
 - [ ] **Phase 8 - Full run on 20 real companies**
   - Build: the `run.py` command (its `run_today()` comes from 7B), then run all steps in dry-run

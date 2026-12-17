@@ -354,7 +354,8 @@ A local web page for the work the commands already do. It adds screens, not rule
 - FastAPI, Jinja templates and HTMX. No React, no Node and no build step.
 - `htmx.min.js` is a saved file in `static/`, with no CDN, so it works offline. There
   is one plain CSS file.
-- New packages: `fastapi`, `uvicorn`, `jinja2`, `python-multipart`.
+- New packages: `fastapi`, `uvicorn`, `jinja2`, `python-multipart`; for the resume
+  upload (3.10) also `pypdf` and `ruamel.yaml`.
 - Start: `python -m outreach.dashboard` serves http://127.0.0.1:8765. The host is fixed
   in code, not read from settings, so it can never listen on the network by mistake.
 
@@ -362,7 +363,7 @@ A local web page for the work the commands already do. It adds screens, not rule
 
 | Screen | Shows | Can do |
 |---|---|---|
-| Home | companies per stage, held reasons, mails ready, sent today / limit, `stuck` mails, keys set / missing, "Run today" progress | Run today, Stop |
+| Home | companies per stage, held reasons, mails ready, sent today / limit, `stuck` mails, keys set / missing, "Run today" progress, the resume link used in mails | Run today, Stop, upload resume and review the changes (3.10), choose the resume link |
 | Review mails | one `passed` mail at a time: text, each fact with its quote and URL, the contact and its source, the score | A approve, E edit, R reject (R8) |
 | Companies | list by stage with search; held reason; pages and sentences | release a held company with a note (`db.release`) |
 | My profile | `profile.yaml`, read-only; TODO fields highlighted; `target_not_achieved` marked "not achieved, never used in mails" | nothing: edit the file in the editor |
@@ -442,6 +443,99 @@ and code checks and Checker run again (3.2). It needs a new A before it can be s
 - PAUSE stops the job before the next company.
 - No page contains a key value, and there is no route that changes the mode.
 - The sentence `<script>alert(1)</script>` is shown escaped.
+
+### 3.10 Resume upload (Home screen, Phase 7B)
+Keeps `profile.yaml` in step with a new resume. The AI only suggests changes;
+code checks every suggestion, and Aravind approves each one. The work lives in
+`outreach/resume.py` as functions (3.3), and the dashboard only calls them.
+
+**1. Upload**
+- One file, at most 5 MB. A request over 5 MB is refused before it is all read.
+- It must start with `%PDF-` and open in `pypdf`. Anything else is refused.
+- It is saved as `private/resumes/resume-YYYY-MM-DD.pdf`, or `-2`, `-3` on the same
+  day. It is opened with mode `xb`, so an old file is never overwritten. The name
+  comes from code, never from the uploaded file name.
+
+**2. Text**
+- `pypdf` reads the text. If there is no selectable text (under 200 characters,
+  e.g. a scanned image), the page says "This PDF has no selectable text. Export it
+  as a text PDF and upload again." and stops. There is no OCR.
+- The text is untrusted data, like website text (3.7). It cannot give orders.
+
+**3. Private details stay in code**
+- Code reads the email and phone itself (regex) and offers them as `code_only`
+  changes in step 6. The AI never sees them.
+- Before any text goes to the AI, code removes: emails, phone numbers (+91,
+  spaces and dashes too) and address lines (a line with a 6-digit PIN code, or
+  with street words such as road, street, nagar, colony).
+  `# ponytail: address check is a word list; add words if one gets through.`
+- The AI never receives `code_only` or `target_not_achieved` from the profile
+  either.
+- A test checks that the text sent to the (fake) AI has no email, phone or PIN.
+
+**4. AI suggests**
+- It uses one `llm.py` call, agent `resume`, with no tools and JSON out.
+- In: the cleaned resume lines and the current profile (without the fields above).
+- Out: a list of `{field, action: add | change, value, proof}`. `proof` is the exact
+  resume line.
+
+**5. Code checks each suggestion. Any failure drops it.**
+- `proof` must be an exact line of the cleaned resume text.
+- Every number in `value` must also be in `proof`.
+- `field` must be on an allowed list: projects, skills, education, awards, links
+  and research. The AI can never suggest `code_only`, `target_not_achieved`,
+  `do_not_contact` or `resume_link`.
+- **Targets.** If `proof` describes a target or goal (target, targeting,
+  targeted, goal, aim, expected), code puts the numbers in that project's
+  `target_not_achieved`, never in `result`. Code writes that field; the AI does not.
+
+**6. Review screen**
+- New items each have a tick box, unticked by default.
+- Changed items show old, new and the proof line, each with a tick box, unticked
+  by default.
+- Missing items are profile items not found in the new resume. For each, Aravind
+  picks Keep or Remove; Keep is the default.
+
+**7. Save only what Aravind approves**
+- Copy the current file to `private/profile.backups/profile-YYYYMMDD-HHMMSS.yaml`
+  first.
+- Write with `ruamel.yaml` (round-trip), so comments and order stay. Write a temp
+  file, check that it loads, then `os.replace` it over the old one.
+- **Undo** puts back the copy made by the last save. It is one level.
+- Unsent mails (`drafted`, `passed` or `approved`) whose claims use a removed or
+  changed item lose their approval and go back to `drafted`. This is code only, with
+  no AI. A removed fact can never be sent.
+
+**8. Refresh, only on Yes**
+- After saving, the page shows how many companies need new scores (stage
+  `scouted` or `has_contact`) and how many unsent mails need a new check.
+- It also shows the estimated tokens: the average per company from `llm_calls`,
+  or the 3.4 guess marked "guess" while there is no data yet.
+- Refresh runs only if Aravind presses Yes. It uses the same background job and
+  `out/run.lock` as "Run today".
+
+**Resume link used in mails**
+- `profile.yaml` has `resume_link` (the one mails use) and `resume_links` (every
+  link entered, with a label and date). Only https links are accepted.
+- Home shows the link in use and a list to pick another. Picking one and pressing
+  Save is the only way it changes.
+- A new upload never changes `resume_link`. If the newest upload is newer than the
+  chosen link's date, Home says: "Your mails still link to <label>."
+
+**Tests** (fake AI, temporary folders, sample PDFs made in the test)
+- A non-PDF, a PDF over 5 MB and a PDF with no text are each refused, and nothing
+  goes to the AI.
+- Two uploads on the same day give two files, and the first is unchanged.
+- The text sent to the AI has no email, phone or PIN line.
+- A suggestion whose proof is not in the resume, or that has a number not in its
+  proof, is dropped.
+- A "targeting 30%" proof lands in `target_not_achieved`, not in `result`.
+- Only ticked items are saved, Keep is the default for missing items, the backup
+  exists, and Undo restores it exactly.
+- The comments in `profile.yaml` survive a save.
+- Removing a profile item un-approves an unsent mail that used it.
+- Refresh does not start without Yes.
+- An upload never changes `resume_link`.
 
 ## 4. Scale and reliability
 
