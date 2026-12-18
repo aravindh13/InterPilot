@@ -7,8 +7,8 @@ Code counts words, characters and limits, not AI. The models below are not run y
 |---|---|---|---|---|
 | Strategy | 1 (Phase 4, `strategy --suggest`) | strong (`STRATEGY_MODEL`) | `strategy.allowed_profile(profile)` (an allow-list) and the current field ids | `code_only`, `target_not_achieved`, anything off the allow-list, any website text |
 | Scout | 1 | small | 5-8 sentences, scoring rules, skills, the fields from `strategy.yaml` (fixed prompt part) | full resume |
-| Writer | 1 | strong | facts, the matched field's mail angle, demo offer and projects, goal, samples (tone only) | whole website |
-| Checker | 1 | small | mail, facts with quotes, resume | Writer's reasoning |
+| Writer | 1 (Phase 6) | strong (`WRITER_MODEL`) | contact's first name and role, company, verified facts with quotes, ONE project or job with its status and verb, degree and year, goal, mail angle, demo offer, Scout's hints (not proof), samples (tone only) | whole website, any email or phone, last name, `code_only`, `private_note`, `target_not_achieved`, any field off the allow-list |
+| Checker | 1 (Phase 6) | small (`CHECKER_MODEL`) | mail, claims list, facts with quotes, the project and its status, `allowed_profile` | Writer's prompt or reasoning; it is never told an AI wrote the mail |
 | Reply Reader | 2 | small | our mail, their reply | other companies |
 | Coach | 2 | strong | results table | full mails |
 
@@ -81,50 +81,75 @@ class ScoutBatchOutput(BaseModel):
 
 
 class Person(BaseModel):
-    name: str | None = None
+    first_name: str | None = None   # never the last name, never the email
     role: str | None = None
 
 
 class Project(BaseModel):
+    """The ONE project or job the mail talks about, with its status and the verb it allows."""
     name: str
     details: str
     status: str
-    link: str | None = None
+    verb: str                        # "I built" | "I'm building" | "I designed" | "I work on"
+    result: str | None = None
+
+
+class AboutMe(BaseModel):
+    degree: str | None = None
+    year: str | None = None
+
+
+class Hints(BaseModel):
+    """Scout's guesses: hints for the angle, never proof, never stated as facts."""
+    what_they_do: str
+    match_reason: str
+
+
+class Draft(BaseModel):
+    subject: str
+    body: str
+    linkedin_note: str
 
 
 class WriterInput(BaseModel):
     id: int
     company: str
     person: Person
-    what_they_do: str
-    facts: list[Fact] = Field(min_length=1)
-    match_reason: str
+    facts: list[Fact] = Field(min_length=1)   # fact_1, fact_2, ... in this order
     my_project: Project
+    about_me: AboutMe
     goal: str
-    samples: list[str]
+    mail_angle: str
+    demo_offer: str
+    hints: Hints
+    mail_length: Literal["short", "full"]
     fix_notes: str | None = None
+    previous_draft: Draft | None = None
 
 
 class Claim(BaseModel):
     text: str
-    source: str  # "fact_1" or "my_project"
+    source: str  # "fact_1".."fact_3", "my_project" or "profile"; checked in code
 
 
 class WriterOutput(BaseModel):
+    """Subject and main text only. Code adds the resume link, the opt-out line, the name
+    and the phone, and sets cv_version (the matched field id)."""
     subject: str
     body: str
     claims: list[Claim]
     linkedin_note: str
-    cv_version: str  # a strategy.yaml field id; checked in code (strategy.valid_field)
 
 
 class CheckerInput(BaseModel):
     id: int
     subject: str
     body: str
+    linkedin_note: str
     claims: list[Claim]
     facts: list[Fact]
-    resume: str
+    project: Project                 # the project the mail is about, with its status
+    profile: dict                    # strategy.allowed_profile(): an allow-list
 
 
 class ClaimCheck(BaseModel):
@@ -137,6 +162,7 @@ class CheckerOutput(BaseModel):
     id: int
     result: Literal["pass", "fix", "hold"]
     claims: list[ClaimCheck]
+    missing_claims: list[ClaimCheck] = Field(default_factory=list)  # in the mail, not listed
     problems: list[str] = Field(default_factory=list)
     fix_notes: str | None = None
 
@@ -168,18 +194,28 @@ def fact_is_real(fact: Fact, sentences: list[Sentence]) -> bool:
 
 
 def final_result(out: CheckerOutput, tries: int) -> str:
-    bad = any(c.status == "not_supported" for c in out.claims)
+    bad = any(c.status == "not_supported" for c in out.claims) or bool(out.missing_claims)
     if out.result == "hold":
         return "hold"
     if bad or out.result == "fix":
         return "fix" if tries == 0 else "hold"
     return "pass"
 ```
-Run these code checks on each mail before Checker: under 120 words, LinkedIn note under
-200 characters, no `[link]` or `{{name}}` left, right name and company, links work.
-A code failure uses up the one allowed fix.
+Code checks on each draft before Checker (`check.code_problems`, 0 tokens; SYSTEM_DESIGN.md
+3.14): main text at most 100 words, subject at most 60 characters, LinkedIn note under 200;
+"Hi <first name>," or "Hi <Company> team,"; the company named and no other company; "paid";
+no placeholder; no link or email written by the AI (code adds the only link, at most 2 in
+all); every number in a fact quote, the allowed profile, the demo offer or the goal; every
+claim's source is `fact_N`, `my_project` or `profile`, with at least one fact and one
+my_project claim; the status verb; no other project or job; "in simulation" for simulation
+numbers; no "v1" / "did not sell", pay amounts, promises to build, clichés or buzzwords; one
+question; no 8-word run copied from a sample. A code failure uses up the one allowed fix
+(the Checker is skipped for that draft).
 
-Checker must also look for claims in the body that Writer left off its `claims` list.
+Checker must also look for claims in the body that Writer left off its `claims` list
+(`missing_claims`). Code (`check.judge`) treats a "supported" claim whose proof is not an
+exact piece of a fact quote or profile value as not supported, and a listed problem as
+never a pass.
 
 **Strategy (`private/strategy.yaml`, `outreach/strategy.py`).** 1-3 target fields made
 from Aravind's profile. Each field names its company types, search words, website

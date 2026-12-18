@@ -363,12 +363,13 @@ class Answer:
 def call_agent(client, *, model: str, system: str, context: str, untrusted: str | None,
                output_model: type[BaseModel], budget: Budget, max_tokens: int = 4000,
                effort: str = "low",
-               check: Callable[[BaseModel], str | None] | None = None) -> Answer:
+               check: Callable[[BaseModel], str | None] | None = None,
+               untrusted_note: str = UNTRUSTED_NOTE) -> Answer:
     """Call one agent. Returns Answer(data=None) after one failed retry."""
     provider = as_provider(client)
     blocks = [(f"<context>\n{context}\n</context>", True)]
     if untrusted is not None:  # last, wrapped, and said to be data
-        blocks.append((f"{UNTRUSTED_NOTE}\n<untrusted_company_text>\n{untrusted}\n"
+        blocks.append((f"{untrusted_note}\n<untrusted_company_text>\n{untrusted}\n"
                        "</untrusted_company_text>", False))
     history: list[tuple[str, str]] = []
     chars = len(system) + len(context) + len(untrusted or "")

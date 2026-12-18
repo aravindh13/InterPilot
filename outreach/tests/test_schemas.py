@@ -29,11 +29,11 @@ def test_best_field_optional():
     assert ScoutOutput(**GOOD_SCOUT, best_field="ai_agents").best_field == "ai_agents"
 
 
-def test_cv_version_is_any_field_name():
-    # Pydantic cannot know strategy.yaml; strategy.valid_field checks it in code.
-    out = WriterOutput(subject="s", body="b", claims=[], linkedin_note="n",
-                       cv_version="computer_vision")
-    assert out.cv_version == "computer_vision"
+def test_writer_output_has_no_cv_version():
+    # code sets cv_version (the matched field id); the AI cannot choose it
+    with pytest.raises(ValidationError):
+        WriterOutput(subject="s", body="b", claims=[], linkedin_note="n",
+                     cv_version="computer_vision")
 
 
 def test_missing_field_rejected():
@@ -84,3 +84,12 @@ def test_checker_clean_pass():
     out = CheckerOutput(id=1, result="pass",
                         claims=[ClaimCheck(text="x", status="supported", proof="p")])
     assert final_result(out, tries=0) == "pass"
+
+
+def test_claim_missing_from_list_is_not_pass():
+    out = CheckerOutput(id=1, result="pass",
+                        claims=[ClaimCheck(text="x", status="supported", proof="p")],
+                        missing_claims=[ClaimCheck(text="won a prize", status="supported",
+                                                   proof="p")])
+    assert final_result(out, tries=0) == "fix"
+    assert final_result(out, tries=1) == "hold"

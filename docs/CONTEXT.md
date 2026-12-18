@@ -114,7 +114,10 @@ of 8+, max 5 lookups a run.
 - New mails a day: week 1 = 5, week 2 = 10, week 3 on = 15. Max 25 in total.
 - Monday-Friday, 9:30-11:30 IST, random 5-10 minute gaps.
 - One follow-up after 4-5 days in the same thread.
-- First mail: link the resume, do not attach it. Max 2 links. Under 120 words.
+- First mail: link the resume, do not attach it. Max 2 links. Main text at most 100 words,
+  subject at most 60 characters. Code adds the resume link, "If this isn't for you, reply no
+  and I won't write again", the name and the phone. A mail without a resume link is "not
+  ready to send" and cannot be approved.
 - Stop everything if more than 5% bounce, Gmail warns, or `PAUSE` is on.
 - 50 sent with no replies: fix the mail or list before sending more.
 

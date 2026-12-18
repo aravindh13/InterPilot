@@ -42,8 +42,9 @@ def test_no_change_means_nothing_to_do(conn):
     client = FakeClient(answer_all())
     plan = refresh.plan_refresh(conn, PROFILE, STRATEGY)
     assert plan["ids"] == [] and plan["tokens"] == 0
-    assert refresh.apply_refresh(conn, plan["ids"], client, PROFILE, STRATEGY, KW,
-                                 llm.Budget(100_000)) == {"moved": 0, "dropped": 0, "held": 0}
+    res = refresh.apply_refresh(conn, plan["ids"], client, PROFILE, STRATEGY, KW,
+                                llm.Budget(100_000))
+    assert (res["moved"], res["dropped"], res["held"], res["replaced"]) == (0, 0, 0, [])
     assert client.requests == []
 
 

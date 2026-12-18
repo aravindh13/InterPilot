@@ -593,11 +593,11 @@ def contact_company(row, conn: sqlite3.Connection, f: read.Fetcher, online: Call
 def run(conn: sqlite3.Connection, ctx: Ctx, f: read.Fetcher | None = None,
         online: Callable[[], bool] = read.real_online,
         mx: Callable[[str], list[str]] = real_mx, skrapp: SkrappClient | None = None,
-        limit: int | None = None) -> dict[str, int]:
+        limit: int | None = None, ids: set[int] | None = None) -> dict[str, int]:
     f = f or read.Fetcher()
     return db.run_step(conn, "scouted", "has_contact",
                        lambda row: contact_company(row, conn, f, online, mx, ctx, skrapp),
-                       limit=limit)
+                       limit=limit, ids=ids)
 
 
 # ---------------------------------------------------------------- by hand

@@ -17,8 +17,10 @@ KEY_FIELDS = ("anthropic_api_key", "groq_api_key", "outscraper_api_key", "apify_
 
 # Default model of every agent, per provider (each can be changed in .env).
 DEFAULT_MODELS = {
-    "anthropic": {"scout_model": "claude-haiku-5-5", "strategy_model": "claude-sonnet-5-5"},
-    "groq": {"scout_model": "openai/gpt-oss-120b", "strategy_model": "openai/gpt-oss-120b"},
+    "anthropic": {"scout_model": "claude-haiku-5-5", "strategy_model": "claude-sonnet-5-5",
+                  "writer_model": "claude-sonnet-5-5", "checker_model": "claude-haiku-5-5"},
+    "groq": {"scout_model": "openai/gpt-oss-120b", "strategy_model": "openai/gpt-oss-120b",
+             "writer_model": "openai/gpt-oss-120b", "checker_model": "openai/gpt-oss-120b"},
 }
 
 
@@ -38,6 +40,8 @@ class Settings(BaseModel):
     llm_provider: Literal["anthropic", "groq"] = "anthropic"
     scout_model: str = ""      # empty = the provider's default (DEFAULT_MODELS)
     strategy_model: str = ""
+    writer_model: str = ""
+    checker_model: str = ""
     max_tokens_per_run: int = Field(default=100_000, ge=1_000)  # AI tokens, one command
     skrapp_max_per_run: int = Field(default=5, ge=0, le=50)  # paid lookups, one run
 

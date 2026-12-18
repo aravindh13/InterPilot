@@ -212,6 +212,13 @@ not, hidden-email pages, MX result; never page snippets or phone numbers);
 `contacts.found_by` (`site`, `skrapp` or `hand`) and `contacts.mx` (the MX host that
 passed); table `skrapp_lookups` (every paid lookup, unique per name and domain).
 
+Added in Phase 6 (also added by `init_db` to an older database): `mails.profile_version`
+(the version the mail was written with; refresh replaces unsent mails from an older one),
+`mails.not_ready` (why it may not be sent yet, e.g. "not ready to send: resume link
+missing") and `mails.tokens_json` (Writer and Checker tokens). Two triggers refuse any
+INSERT or UPDATE that makes a mail with `not_ready` set `approved`, `sending` or `sent`, so
+no later code can approve it by mistake.
+
 Added in Phase 4 (also added by `init_db` to an older database):
 - `companies.can_pay_why`: the company's own sentence that set `can_pay = 1`.
 - `companies.decided_by`: `rule` (final) or `score` (Scout's decision, can be scored
@@ -250,6 +257,10 @@ drafted ─> passed ─> approved ─> sending ─> sent ─> (follow-up mail cr
   approval), fail = `held`. The mail is counted as fixed by hand.
 - Any `reply` or `no` event: every not-yet-sent mail for that company becomes
   `cancelled`. Rank 2 contact is never written.
+- Phase 6 (`write.py`) saves a new mail as `passed` (company -> `written`) or `held`
+  (company -> `held`, `decided_by = 'write'`) in one go; `drafted` is the status an edited
+  mail gets (Phase 7). A crash before the save costs nothing on rerun: the AI answers are
+  cached.
 
 ### 3.3 How a step runs (and resumes)
 Every step is the same loop:
@@ -650,7 +661,7 @@ file stays):
 | `read.py` (Phase 3B) | `website_keywords` of all fields, plus general words in code |
 | Scout (Phase 4) | fields in the fixed prompt part; returns `field_fit` and `best_field` |
 | `contact.py` (Phase 5) | the matched field's `contact_roles`, then company size |
-| Writer (Phase 6) | the matched field's `mail_angle`, `demo_offer`, `best_projects`; `cv_version` = field id |
+| Writer (Phase 6) | the matched field's `mail_angle`, `best_projects` and `resume_link`; `demo_offer` only if it names the project the mail is about; `cv_version` = field id (set by code) |
 | Phase 8 search | `search_words` |
 
 **Fixed in code, never in this file or a resume:** proof for every company fact; daily
@@ -704,6 +715,12 @@ decisions, companies in `contacted.csv`, companies with a `sending` / `sent` / `
 mail, or anything past `scouted`. It shows the count and estimated tokens and asks
 y/N; then picks sentences again from saved pages, reopens them to `read`
 (`db.reopen_for_rescore`) and runs Scout on those ids only. No change = 0 tokens.
+Since Phase 6 it also picks companies whose unsent mail (drafted, passed, held, approved)
+was written with an older version, and companies held by write.py. Their unsent mails are
+deleted (logged to log.jsonl first; a `cancelled` row would block the new one through
+`UNIQUE(contact_id, kind)`), contacts are kept, and after Scout the ones with a contact get
+it back with no website visit (`contact.run`) and a new mail (`write.run`). A company with
+any mail that is sending, sent, stuck, rejected or cancelled is never touched.
 
 ### 3.13 Contacts (`contact.py`, Phase 5)
 `python -m outreach.contact [--limit N] [--estimate]`: `scouted` -> `has_contact` or `held`.
@@ -750,6 +767,60 @@ company scored again, finds its contacts, makes no fetches and keeps them.
 
 **Refresh.** `refresh` also scores again companies at `has_contact` that have no mail
 (`db.reopen_for_rescore`); their contact rows are kept.
+
+### 3.14 Writer and Checker (`write.py`, `check.py`, Phase 6)
+`python -m outreach.write [--limit N] [--estimate] [--preview ID ...]`: `has_contact` ->
+`written` or `held`, for the rank 1 contact only. Nothing here sends, approves or uses Gmail.
+Main work in functions that return results (`build_input`, `write_one`, `run`, `preview`,
+`estimate`, `render`); only `main()` prints.
+
+**Which project.** Scout's `best_project`, then the field's `best_projects`, then its other
+supporting projects and experience: the first whose profile status is usable. The status
+sets the only verb allowed:
+
+| Status (start of the text) | Verb |
+|---|---|
+| finished / completed / done | "I built" |
+| in development | "I'm building" |
+| design only | "I designed" |
+| current role | "I work on" |
+
+TODO, empty or anything else: not usable. No usable project: held "project status missing",
+0 tokens. The demo offer is the field's `demo_offer` only if it names that same project,
+else "a 15-minute call to walk through my work on <project>".
+
+**What the Writer sees** (`WriterInput`): first name and role (never the last name or the
+email), company, the saved facts checked again with today's rules (an instruction-like
+quote is dropped), the one project with status and verb, degree and year, goal, mail angle,
+demo offer, Scout's `what_they_do` and `match_reason` as hints (not proof), mail length
+(short or full from Scout), and on a fix the notes and the previous draft. The facts go
+last, inside `<untrusted_company_text>`. The sample mails sit in the fixed prompt (tone
+only); a change to them changes the cache key.
+
+**The loop.** Writer -> code checks (AGENT_SPECS.md; 0 tokens) -> Checker -> `judge` in code.
+A failed code check skips the Checker and uses the one fix; a Checker "fix" (or a claim
+without real proof, a claim missing from the list, a problem) uses it too. A second failure
+holds the mail with the reasons. Every Writer and Checker answer is cached in `llm_calls`
+(key: agent, provider:model, prompt version, profile version, input) and uses the same
+token budget and Groq limits as Scout.
+
+**What code adds.** After the main text: `My resume: <resume_link>` (left out while it is
+TODO), "If this isn't for you, reply no and I won't write again.", the name and the phone
+from `code_only` (plain code only; never sent to an AI). At most 2 links in the whole mail.
+A TODO resume link still lets the mail pass, with `not_ready` = "not ready to send: resume
+link missing"; the database refuses to approve or send it.
+
+**Saved.** `subject`, `body` (the full mail), `linkedin_note`, `cv_version` (field id),
+`claims_json` (each claim with source, Checker status and proof, plus claims found missing),
+`check_json` (each round: draft, code problems, Checker answer, fix notes, result; the hold
+reason), `tries`, `profile_version`, `not_ready`, `tokens_json`.
+
+**Preview.** `--preview ID ...` for a scouted company, or one held for a contact: "Hi
+<Company> team", saved only as `out/previews/<id>.md` under the line "PREVIEW: not in the
+database, can never be approved or sent". No `mails` row, no stage change.
+
+**Models.** `WRITER_MODEL` / `CHECKER_MODEL` (Anthropic: Sonnet 5.5 / Haiku 5.5; Groq:
+`openai/gpt-oss-120b` for both), effort low.
 
 ## 4. Scale and reliability
 

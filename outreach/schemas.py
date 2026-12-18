@@ -67,50 +67,75 @@ class ScoutBatchOutput(Model):
 
 
 class Person(Model):
-    name: str | None = None
+    first_name: str | None = None   # never the last name, never the email
     role: str | None = None
 
 
 class Project(Model):
+    """The ONE project or job the mail talks about, with its status and the verb it allows."""
     name: str
     details: str
     status: str
-    link: str | None = None
+    verb: str                        # "I built" | "I'm building" | "I designed" | "I work on"
+    result: str | None = None
+
+
+class AboutMe(Model):
+    degree: str | None = None
+    year: str | None = None
+
+
+class Hints(Model):
+    """Scout's guesses: hints for the angle, never proof, never stated as facts."""
+    what_they_do: str
+    match_reason: str
+
+
+class Draft(Model):
+    subject: str
+    body: str
+    linkedin_note: str
 
 
 class WriterInput(Model):
     id: int
     company: str
     person: Person
-    what_they_do: str
-    facts: list[Fact] = Field(min_length=1)
-    match_reason: str
+    facts: list[Fact] = Field(min_length=1)   # fact_1, fact_2, ... in this order
     my_project: Project
+    about_me: AboutMe
     goal: str
-    samples: list[str]
+    mail_angle: str
+    demo_offer: str
+    hints: Hints
+    mail_length: Literal["short", "full"]
     fix_notes: str | None = None
+    previous_draft: Draft | None = None
 
 
 class Claim(Model):
     text: str
-    source: str  # "fact_1" or "my_project"
+    source: str  # "fact_1".."fact_3", "my_project" or "profile"; checked in code
 
 
 class WriterOutput(Model):
+    """Subject and main text only. Code adds the resume link, the opt-out line, the name
+    and the phone, and sets cv_version (the matched field id)."""
     subject: str
     body: str
     claims: list[Claim]
     linkedin_note: str
-    cv_version: str  # a strategy.yaml field id; checked in code (strategy.valid_field)
 
 
 class CheckerInput(Model):
     id: int
     subject: str
     body: str
+    linkedin_note: str
     claims: list[Claim]
     facts: list[Fact]
-    resume: str
+    project: Project                 # the project the mail is about, with its status
+    profile: dict                    # strategy.allowed_profile(): an allow-list
 
 
 class ClaimCheck(Model):
@@ -123,6 +148,7 @@ class CheckerOutput(Model):
     id: int
     result: Literal["pass", "fix", "hold"]
     claims: list[ClaimCheck]
+    missing_claims: list[ClaimCheck] = Field(default_factory=list)  # in the mail, not listed
     problems: list[str] = Field(default_factory=list)
     fix_notes: str | None = None
 
@@ -154,7 +180,8 @@ def fact_is_real(fact: Fact, sentences: list[Sentence]) -> bool:
 
 
 def final_result(out: CheckerOutput, tries: int) -> str:
-    bad = any(c.status == "not_supported" for c in out.claims)
+    """A claim left off the list counts as bad even if it is true: every claim needs a source."""
+    bad = any(c.status == "not_supported" for c in out.claims) or bool(out.missing_claims)
     if out.result == "hold":
         return "hold"
     if bad or out.result == "fix":

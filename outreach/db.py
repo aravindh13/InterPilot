@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS mails (
   thread_id     TEXT,
   gmail_id      TEXT,
   sent_at       TEXT,
+  profile_version TEXT,                 -- profile + strategy version the mail was written with
+  not_ready     TEXT,                   -- why it may not be sent yet (e.g. resume link missing)
+  tokens_json   TEXT,                   -- Writer and Checker tokens for this mail
   UNIQUE (contact_id, kind)
 );
 
@@ -153,6 +156,20 @@ _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring
 # Added after Phase 1: init_db adds them to an older tracker.db.
 _LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
                   "contact_json")
+# mails columns added in Phase 6
+_LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json")
+# Phase 6: a mail marked not ready (e.g. resume link missing) can never be approved or sent,
+# whatever code tries. Made after the columns, so an older database gets them too.
+_TRIGGERS = """
+CREATE TRIGGER IF NOT EXISTS mails_not_ready_insert BEFORE INSERT ON mails
+WHEN NEW.status IN ('approved','sending','sent') AND NEW.not_ready IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'mail is not ready to send'); END;
+CREATE TRIGGER IF NOT EXISTS mails_not_ready_update BEFORE UPDATE ON mails
+WHEN NEW.status IN ('approved','sending','sent') AND NEW.not_ready IS NOT NULL
+BEGIN SELECT RAISE(ABORT, 'mail is not ready to send'); END;
+"""
+# Mail statuses that were never sent and that refresh may replace.
+UNSENT = ("drafted", "passed", "held", "approved")
 # contacts columns added in Phase 5 (a CHECK is allowed in ADD COLUMN; old rows are NULL)
 _LATER_CONTACT_COLUMNS = {
     "found_by": "TEXT CHECK (found_by IN ('site','skrapp','hand'))",
@@ -205,6 +222,11 @@ def init_db(conn: sqlite3.Connection) -> None:
         for col, decl in _LATER_CONTACT_COLUMNS.items():
             if col not in ccols:
                 conn.execute(f"ALTER TABLE contacts ADD COLUMN {col} {decl}")
+        mcols = {r[1] for r in conn.execute("PRAGMA table_info(mails)")}
+        for col in _LATER_MAIL_COLUMNS:
+            if col not in mcols:
+                conn.execute(f"ALTER TABLE mails ADD COLUMN {col} TEXT")
+    conn.executescript(_TRIGGERS)
 
 
 def clean_domain(domain: str | None) -> str | None:
@@ -282,27 +304,40 @@ def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str)
         )
 
 
-def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> None:
+def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> list[dict]:
     """Send a Scout decision back to 'read' to be scored again (refresh command only,
-    after Aravind says yes). Only score decisions and 'scouted' rows, never rule ones."""
+    after Aravind says yes). Only score decisions and 'scouted' rows, never rule ones.
+    A written company, or one held by write.py, is reopened only if none of its mails was
+    ever sent: those unsent mails are deleted in the same transaction (UNIQUE(contact_id,
+    kind) would block a new first mail) and returned so the caller can log them.
+    Contacts are always kept."""
     row = conn.execute("SELECT stage, decided_by FROM companies WHERE id = ?",
                        (company_id,)).fetchone()
     if row is None:
         raise ValueError(f"no company with id {company_id}")
-    no_mail = conn.execute(
-        "SELECT NOT EXISTS (SELECT 1 FROM contacts c JOIN mails m ON m.contact_id = c.id "
-        "WHERE c.company_id = ?)", (company_id,)).fetchone()[0]
+    mails = [dict(m) for m in conn.execute(
+        "SELECT m.* FROM mails m JOIN contacts c ON m.contact_id = c.id "
+        "WHERE c.company_id = ?", (company_id,))]
+    all_unsent = all(m["status"] in UNSENT for m in mails)
     ok = (row["stage"] == "scouted"
-          or (row["stage"] == "has_contact" and no_mail)   # contacts rows are kept
-          or (row["stage"] in ("held", "dropped") and row["decided_by"] == "score"))
+          or (row["stage"] == "has_contact" and not mails)   # contacts rows are kept
+          or (row["stage"] in ("held", "dropped") and row["decided_by"] == "score")
+          or ((row["stage"] == "written" or (row["stage"] == "held"
+                                              and row["decided_by"] == "write"))
+              and all_unsent))
     if not ok:
         raise ValueError(f"company {company_id} ({row['stage']}, {row['decided_by']}) "
                          "cannot be scored again")
     with conn:
+        if mails:
+            conn.executemany("DELETE FROM mails WHERE id = ? AND status IN "
+                             f"({','.join('?' * len(UNSENT))})",
+                             [(m["id"], *UNSENT) for m in mails])
         conn.execute(
             "UPDATE companies SET stage = 'read', reason = ?, decided_by = NULL, "
             "updated_at = datetime('now') WHERE id = ? AND stage = ?",
             (note, company_id, row["stage"]))
+    return mails
 
 
 def contact_by_hand(conn: sqlite3.Connection, company_id: int, contact: dict) -> int:
@@ -352,12 +387,12 @@ def step_one(conn: sqlite3.Connection, row: sqlite3.Row, stage: str, next_stage:
 
 def run_step(conn: sqlite3.Connection, stage: str, next_stage: str,
              work: Callable[[sqlite3.Row], dict | None],
-             limit: int | None = None) -> dict[str, int]:
+             limit: int | None = None, ids: set[int] | None = None) -> dict[str, int]:
     """SYSTEM_DESIGN.md 3.3. work returns fields to save, or raises Drop / Hold / Stop.
     Any other error holds that row only. Stop and Ctrl+C (KeyboardInterrupt) end the run
     without touching the current row; finished rows have moved, so a rerun skips them."""
     counts = {"moved": 0, "dropped": 0, "held": 0}
-    rows = rows_at_stage(conn, stage)
+    rows = [r for r in rows_at_stage(conn, stage) if ids is None or r["id"] in ids]
     for row in rows if limit is None else rows[:limit]:
         step_one(conn, row, stage, next_stage, work, counts)
     return counts

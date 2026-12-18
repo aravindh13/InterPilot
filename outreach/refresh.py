@@ -5,16 +5,18 @@
 Picks only Scout decisions made with an older profile version: 'scouted' companies, and
 'held' / 'dropped' ones whose decision came from the score (decided_by = 'score').
 Also 'has_contact' companies that have no mail yet (their contacts are kept; contact.py
-checks them again). Never touches rule drops or rule holds, companies in contacted.csv,
-companies with any mail, or anything past has_contact. Uses saved pages only
-(no website visits), shows the count and tokens, and asks before spending anything.
+checks them again), and companies whose unsent mail (drafted, passed, held, approved) was
+written with an older version: that mail is replaced (deleted, logged) and written again.
+Never touches rule drops or rule holds, companies in contacted.csv, or any company with a
+mail that is sending, sent, stuck, rejected or cancelled. Uses saved pages only (no website
+visits), shows the count and tokens, and asks before spending anything.
 """
 
 import csv
 import sqlite3
 from pathlib import Path
 
-from outreach import db, llm, read, scout
+from outreach import db, llm, read, scout, write
 from outreach.clean import make_rules
 from outreach.find import norm_name, site_key
 from outreach.strategy import Strategy, profile_version
@@ -30,9 +32,22 @@ def _contacted(path: Path | None):
     return rules.contacted_names, rules.contacted_domains
 
 
+def _old_mail(conn: sqlite3.Connection, row, version: str) -> bool:
+    """A written company (or one held by write.py) whose mails were never sent and were made
+    with an older version (no mail: the Scout version decides)."""
+    mails = conn.execute("SELECT m.status, m.profile_version FROM mails m JOIN contacts c "
+                         "ON m.contact_id = c.id WHERE c.company_id = ?", (row["id"],)).fetchall()
+    if any(m["status"] not in db.UNSENT for m in mails):
+        return False
+    if mails:
+        return any(m["profile_version"] != version for m in mails)
+    return row["profile_version"] is not None and row["profile_version"] != version
+
+
 def plan_refresh(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
                  contacted_path: Path | None = None,
-                 model: str = "claude-haiku-5-5", provider: str = "anthropic") -> dict:
+                 model: str = "claude-haiku-5-5", provider: str = "anthropic",
+                 wctx: "write.WriteCtx | None" = None) -> dict:
     """Which companies would be scored again, and about how many tokens. Changes nothing."""
     version = profile_version(profile, strategy)
     rows = conn.execute(
@@ -43,25 +58,45 @@ def plan_refresh(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
         "AND id NOT IN (SELECT c.company_id FROM contacts c JOIN mails m "
         f"ON m.contact_id = c.id WHERE m.status IN ({','.join('?' * len(_SENT))})) "
         "ORDER BY id", (version, *_SENT)).fetchall()
+    rows += [r for r in conn.execute("SELECT * FROM companies WHERE stage = 'written' OR "
+                                     "(stage = 'held' AND decided_by = 'write') ORDER BY id")
+             if _old_mail(conn, r, version)]
+    rows.sort(key=lambda r: r["id"])
     names, domains = _contacted(contacted_path)
     rows = [r for r in rows
             if norm_name(r["name"]) not in names and site_key(r["domain"]) not in domains]
     if not rows:
         return {"ids": [], "tokens": 0, "version": version}
     est = scout.estimate(conn, profile, strategy, model, rows=rows, provider=provider)
-    return {"ids": [r["id"] for r in rows], "tokens": est["tokens"], "version": version}
+    tokens = est["tokens"]
+    if wctx is not None:  # companies with a contact get a new mail too
+        with_contact = [r["id"] for r in rows if write.rank1(conn, r["id"]) is not None]
+        tokens += write.estimate(conn, wctx, provider, preview_ids=with_contact)["typical_tokens"]
+    return {"ids": [r["id"] for r in rows], "tokens": tokens, "version": version}
 
 
 def apply_refresh(conn: sqlite3.Connection, ids: list[int], client, profile: dict,
                   strategy: Strategy, keywords, budget: llm.Budget,
-                  model: str = "claude-haiku-5-5") -> dict[str, int]:
-    """Only after Aravind said yes. Sentences again from saved pages, then Scout."""
+                  model: str = "claude-haiku-5-5", cctx=None,
+                  wctx: "write.WriteCtx | None" = None) -> dict:
+    """Only after Aravind said yes. Sentences again from saved pages, then Scout. With cctx
+    and wctx, companies that already had a contact get it back (no website visit) and a new
+    mail. The replaced unsent mails are returned so main() can log them."""
     if not ids:
-        return {"moved": 0, "dropped": 0, "held": 0}
+        return {"moved": 0, "dropped": 0, "held": 0, "replaced": [], "written": None}
     read.repick(conn, keywords)
+    replaced = []
     for cid in ids:
-        db.reopen_for_rescore(conn, cid, "refresh: resume or strategy changed")
-    return scout.run(conn, client, profile, strategy, budget, model, ids=set(ids))
+        replaced += db.reopen_for_rescore(conn, cid, "refresh: resume or strategy changed")
+    counts = scout.run(conn, client, profile, strategy, budget, model, ids=set(ids))
+    written = None
+    if cctx is not None and wctx is not None:
+        again = {cid for cid in ids if write.rank1(conn, cid) is not None}
+        if again:
+            from outreach import contact
+            contact.run(conn, cctx, ids=again)   # existing contacts: kept, no fetch
+            written = write.run(conn, client, wctx, budget, ids=again)
+    return {**counts, "replaced": replaced, "written": written}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -79,8 +114,11 @@ def main(argv: list[str] | None = None) -> None:
         return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
+    from outreach import contact
+    wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT / "samples"),
+                          settings.writer_model, settings.checker_model)
     plan = plan_refresh(conn, profile, strategy, ROOT / "private" / "contacted.csv",
-                        settings.scout_model, settings.llm_provider)
+                        settings.scout_model, settings.llm_provider, wctx)
     if not plan["ids"]:
         print("nothing to refresh: every score uses the current resume and strategy (0 tokens)")
         return
@@ -94,15 +132,23 @@ def main(argv: list[str] | None = None) -> None:
     try:
         client = llm.make_provider(settings, conn)
         counts = apply_refresh(conn, plan["ids"], client, profile, strategy, keywords, budget,
-                               settings.scout_model)
+                               settings.scout_model, contact.load_ctx(), wctx)
     except db.Stop as e:
         print(f"stopped: {e}. Companies not yet scored wait at 'read'; "
               "run python -m outreach.scout later.")
         log("refresh_stopped", path=settings.log_path, why=str(e), tokens_used=budget.used)
         return
+    for m in counts["replaced"]:
+        log("refresh_replaced_mail", path=settings.log_path, mail_id=m["id"],
+            status=m["status"], subject=m["subject"], body=m["body"],
+            old_version=m["profile_version"])
+    w = counts["written"] or {"moved": 0, "held": 0}
     print(f"scouted {counts['moved']}, held {counts['held']}, dropped {counts['dropped']}; "
-          f"{budget.used} tokens")
-    log("refresh", path=settings.log_path, **counts, tokens_used=budget.used)
+          f"{len(counts['replaced'])} unsent mails replaced; mails passed {w['moved']}, "
+          f"held {w['held']}; {budget.used} tokens")
+    log("refresh", path=settings.log_path, moved=counts["moved"], held=counts["held"],
+        dropped=counts["dropped"], replaced=len(counts["replaced"]),
+        mails_passed=w["moved"], mails_held=w["held"], tokens_used=budget.used)
 
 
 if __name__ == "__main__":

@@ -177,6 +177,29 @@ def test_old_database_gets_later_columns(tmp_path):
     db.init_db(c)  # third time is still fine
 
 
+def test_old_mails_table_gets_phase6_columns_and_trigger(tmp_path):
+    path = tmp_path / "old.db"
+    c = sqlite3.connect(path)
+    old = re.sub(r"\s*profile_version TEXT,\s*--[^\n]*\n\s*not_ready[^\n]*\n\s*tokens_json[^\n]*",
+                 "", db.SCHEMA, count=1)
+    assert "not_ready" not in old
+    c.executescript(old)
+    c.close()
+    c = db.connect(path)
+    db.init_db(c)
+    assert set(db._LATER_MAIL_COLUMNS) <= {r[1] for r in c.execute("PRAGMA table_info(mails)")}
+    cid = db.add_company(c, "A", "a.ai", "manual")
+    with c:
+        c.execute("INSERT INTO contacts (company_id, email, source_url, rank) "
+                  "VALUES (?, 'x@a.ai', 'https://a.ai', 1)", (cid,))
+        c.execute("INSERT INTO mails (contact_id, kind, subject, body, status, not_ready) "
+                  "VALUES (1, 'first', 's', 'b', 'passed', 'resume link missing')")
+    with pytest.raises(sqlite3.DatabaseError, match="not ready"):
+        with c:
+            c.execute("UPDATE mails SET status = 'approved'")
+    db.init_db(c)
+
+
 def test_error_holds_only_that_row(conn):
     a = db.add_company(conn, "A", "a.ai", "manual")
     b = db.add_company(conn, "B", "b.ai", "manual")
