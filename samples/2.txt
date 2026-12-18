@@ -1,0 +1,11 @@
+Subject: Paid intern for your camera analytics team
+
+Hi [Name],
+
+Your site says [Company] tracks vehicles across many cameras. Keeping the same vehicle matched from one camera to the next sounds like the hard part.
+
+I've worked on number plate recognition and on sharpening low-quality thermal images, so messy camera data is familiar to me.
+
+I'm a third-year AI and Data Science student looking for a paid internship, and this is the kind of problem I'd like to work on every day.
+
+Would a 15-minute call work? I'll show you my project and you can decide from there.

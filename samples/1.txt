@@ -1,0 +1,11 @@
+Subject: Paid AI intern: what happens after a user gets stuck?
+
+Hi [Name],
+
+I saw on your site that [Company]'s agent notices when a user is stuck. I'm curious how it tells a confused user from one who has lost interest.
+
+I'm working on a similar problem. At EQOVE I'm building a sales agent that detects buyer intent and keeps context across conversations. It's still in development, so I'm deep in exactly these questions.
+
+I'm a third-year AI and Data Science student, and I'd like to join [Company] as a paid intern.
+
+Could we talk for 15 minutes this week? I can walk you through how my agent handles it.
