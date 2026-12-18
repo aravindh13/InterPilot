@@ -801,6 +801,20 @@ demo offer, Scout's `what_they_do` and `match_reason` as hints (not proof), mail
 last, inside `<untrusted_company_text>`. The sample mails sit in the fixed prompt (tone
 only); a change to them changes the cache key.
 
+**Voice and fit (since the first live check).** The writer is Aravind: "we", "our" and "us"
+never describe the company or him (only a question such as "Could we talk?" may use "we");
+company facts are reworded and told as you / your / the company name, never pasted (no 8
+words in a row from a fact quote). The Writer returns a `fit_line`: one sentence linking one
+company fact to `my_project`, word for word in the body, an opinion at most, never a new
+fact. The subject is about their product or problem with "paid" or "intern", never the
+project's name. Main text 65 to 100 words, in a student's voice; a project in development is
+said to be in development. The Writer runs at medium effort (Groq: 2,000 tokens of reasoning
+room; every call must stay under the 8,000 tokens a minute, `--estimate` shows the biggest
+call); the Checker at low. The Checker also scores 0-2 for specific, reason to fit, natural
+English and easy to answer; code makes any 0, or a total below 6, a fix. Special dashes,
+hyphens, spaces and quotes become plain ones in the draft, facts, profile and proofs before
+every check, and the saved mail is plain.
+
 **The loop.** Writer -> code checks (AGENT_SPECS.md; 0 tokens) -> Checker -> `judge` in code.
 A failed code check skips the Checker and uses the one fix; a Checker "fix" (or a claim
 without real proof, a claim missing from the list, a problem) uses it too. A second failure

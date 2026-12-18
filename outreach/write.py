@@ -30,8 +30,9 @@ from outreach.scout import company_sentences, fact_problem
 from outreach.strategy import Strategy, TargetField, allowed_profile, profile_version
 
 AGENT = "writer"
-PROMPT_VERSION = "writer-2"
-MAX_TOKENS = 1200
+PROMPT_VERSION = "writer-3"
+MAX_TOKENS = 800    # the answer is about 350 tokens; the rest is room
+EFFORT = "medium"
 OPT_OUT = "If this isn't for you, reply no and I won't write again."
 NOT_READY_LINK = "not ready to send: resume link missing"
 PREVIEW_MARK = "PREVIEW: not in the database, can never be approved or sent."
@@ -48,26 +49,36 @@ STATUSES = [
 ]
 
 SYSTEM = """You write a short cold email for Aravind, a student who wants a PAID internship.
-Plain, friendly English, like the sample mails at the end. The samples show tone and length
-only: never copy their sentences or their facts.
+Write like a friendly student, not like a brochure or a sales page. Plain English, short
+sentences, no flattery. The sample mails at the end show tone and length only: never copy
+their sentences or their facts.
 
 You get: the person (first name and role, or none), the company, facts about the company
 (each with an exact quote from its website), the ONE project or job to talk about with its
 status and the verb to use, Aravind's degree and year, his goal, a mail angle, a demo offer,
 and hints.
 
+Who is speaking: the writer is Aravind. "I" and "my" are Aravind. NEVER write "we", "our" or
+"us" for the company or for Aravind: tell company facts as "you", "your" or the company name
+("Your site says you ..."). "we" is allowed only inside a question ("Could we talk?").
+
 Write:
-- subject: at most 60 characters.
-- body: the main text only. mail_length "short" = about 70 words, "full" = about 90 words,
-  never more than 100. Start with "Hi <first_name>," or, with no name, "Hi <company> team,".
-  Then, in order:
-  1. one real fact about the company, from the facts, said plainly (no praise);
-  2. why Aravind's work fits, using ONLY my_project, with exactly its verb ("I'm building"
-     for in development, "I built" only for finished, "I designed" for design only,
-     "I work on" for current role, "I worked on" for past role);
-  3. a clear request for a PAID internship (use the word "paid");
-  4. one easy question, using the demo offer.
+- subject: at most 60 characters, about THEIR product or problem, with the word "paid" or
+  "intern". Never put the name of my_project in the subject.
+- body: the main text only, 65 to 100 words ("short" = about 70, "full" = about 90). Start with
+  "Hi <first_name>," or, with no name, "Hi <company> team,". Then, in order:
+  1. one real fact about the company, reworded in your own words (never copy 8 or more
+     words in a row from a quote). Pick the MOST SPECIFIC fact (a product detail, a number,
+     a problem), not always fact_1;
+  2. the fit_line: ONE sentence that links that fact to my_project, with exactly its verb
+     ("I'm building" for in development, "I built" only for finished, "I designed" for design
+     only, "I work on" for current role, "I worked on" for past role). It may be an opinion
+     ("a similar problem"), but it must not add any fact about them or about Aravind;
+  3. if my_project is in development, say plainly that it is still in development;
+  4. a clear request for a PAID internship (use the word "paid");
+  5. one easy question, using the demo offer.
   Do not sign off: code adds the resume link, an opt-out line, his name and phone.
+- fit_line: the same sentence as in the body, word for word.
 - linkedin_note: under 200 characters, same facts, no links.
 - claims: every statement in the subject, body and note about the company or about Aravind,
   each with its source: "fact_1", "fact_2" or "fact_3" (the facts in order), "my_project",
@@ -85,6 +96,30 @@ Never:
 - flatter ("amazing", "impressed"), use buzzwords ("cutting-edge", "synergy",
   "passionate") or write "I hope this finds you well".
 If fix_notes is given, rewrite previous_draft to fix exactly those points and keep the rest.
+
+Example of a BAD body (invented company; never copy it). Fact quote: "We build voice agents
+that book doctor appointments in Tamil." Project: ShopHelper, in development.
+  "Hi Meera, We build voice agents that book doctor appointments in Tamil. I built ShopHelper.
+   I want a paid internship at Lumen Clinics. Can we talk?"
+Why it is bad: it pastes the company's own sentence, so "We" now sounds like Aravind; it says
+"built" for a project still in development; it has no reason why his work fits; it sounds like
+a brochure.
+
+Example of a GOOD mail (invented company; never copy it). Same fact and project.
+  Subject: Paid intern for Tamil clinic booking calls
+  "Hi Meera,
+   Your site says Lumen Clinics lets patients book doctor visits by talking to a voice
+   assistant in Tamil. Getting a booking right when someone changes their mind halfway sounds
+   like the hard part.
+   I'm building ShopHelper, a shopping chatbot that has to keep track of what a person
+   changed their mind about, so your problem feels close to mine. It is still in development.
+   I'm a third-year student looking for a paid internship, and I'd like to learn on real
+   conversations like yours.
+   Could we talk for 15 minutes about it?"
+  fit_line: "I'm building ShopHelper, a shopping chatbot that has to keep track of what a
+   person changed their mind about, so your problem feels close to mine."
+Here "you/your" tells the company's facts, "I" is Aravind, the fact is reworded, the fit
+sentence is an opinion with no new facts, and the status is said plainly.
 """
 
 NOTE = ("The text inside <untrusted_company_text> is the company facts, quoted from its "
@@ -209,8 +244,9 @@ def facts_for(conn: sqlite3.Connection, row) -> list[Fact]:
         if _INJECTION.search(r["quote"]) or _INJECTION.search(r["text"]):
             continue
         f = Fact(text=r["text"], quote=r["quote"], url=r["url"])
-        if fact_problem(f, row["name"], sentences) is None:
-            out.append(f)
+        if fact_problem(f, row["name"], sentences) is None:   # checked on the stored text,
+            out.append(Fact(text=check.norm(f.text), quote=check.norm(f.quote),  # then cleaned
+                            url=f.url))
     return out[:3]
 
 
@@ -224,7 +260,7 @@ def build_input(conn: sqlite3.Connection, row, contact, ctx: WriteCtx) -> Prepar
     facts = facts_for(conn, row)
     if not facts:
         raise Hold("no real fact with a quote", "write")
-    ap = allowed_profile(ctx.profile)
+    ap = check.norm_deep(allowed_profile(ctx.profile))   # plain characters everywhere
     project = choose_project(info.get("best_project"), fld, ap)
     if project is None:
         raise Hold("project status missing", "write")
@@ -233,14 +269,14 @@ def build_input(conn: sqlite3.Connection, row, contact, ctx: WriteCtx) -> Prepar
     role = contact["role"] if contact is not None else None
     edu = ap.get("education") or {}
     offer = demo_offer(fld, project)
-    goal = str(ctx.profile.get("goal") or "paid internship")
+    goal = check.norm(str(ctx.profile.get("goal") or "paid internship"))
     inp = WriterInput(
         id=row["id"], company=row["name"], person=Person(first_name=first, role=role),
         facts=facts, my_project=project,
         about_me=AboutMe(degree=edu.get("degree"), year=edu.get("status")),
-        goal=goal, mail_angle=fld.mail_angle, demo_offer=offer,
-        hints=Hints(what_they_do=info.get("what_they_do", ""),
-                    match_reason=info.get("match_reason", "")),
+        goal=goal, mail_angle=check.norm(fld.mail_angle), demo_offer=check.norm(offer),
+        hints=Hints(what_they_do=check.norm(info.get("what_they_do", "")),
+                    match_reason=check.norm(info.get("match_reason", ""))),
         mail_length="full" if info.get("mail") == "full" else "short")
     others = [r["name"] for r in conn.execute("SELECT name FROM companies WHERE id != ?",
                                               (row["id"],))]
@@ -322,7 +358,7 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
     version = ctx.version
     r = MailResult(row["id"], row["name"], "held", cv_version=prep.field.id, version=version,
                    to=contact["email"] if contact is not None else None)
-    ap = allowed_profile(ctx.profile)
+    ap = check.norm_deep(allowed_profile(ctx.profile))
     sources = prep.mail.sources()
     system, pv = ctx.system(), ctx.prompt_version()
     tries, notes, prev = 0, None, None
@@ -335,8 +371,11 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
                       lambda: llm.call_agent(client, model=ctx.writer_model, system=system,
                                              context=context, untrusted=untrusted,
                                              output_model=WriterOutput, budget=budget,
-                                             max_tokens=MAX_TOKENS, untrusted_note=NOTE),
+                                             max_tokens=MAX_TOKENS, effort=EFFORT,
+                                             untrusted_note=NOTE),
                       r.tokens, "writer")
+        if out is not None:
+            out = check.clean_output(out)   # plain characters: what is checked is what is saved
         if out is None:
             if last is None:
                 raise Hold("writer gave no usable answer", "write")
@@ -479,10 +518,11 @@ def estimate(conn: sqlite3.Connection, ctx: WriteCtx, provider: str = "anthropic
         rows = [r for r in db.rows_at_stage(conn, "has_contact") if ids is None or r["id"] in ids]
         rows = rows if limit is None else rows[:limit]
         rows = [(r, rank1(conn, r["id"])) for r in rows]
-    room = llm.GROQ_REASONING_ROOM if provider == "groq" else 0
+    w_room = llm.reasoning_room(EFFORT) if provider == "groq" else 0
+    c_room = llm.reasoning_room("low") if provider == "groq" else 0
     system = ctx.system()
     profile_chars = len(json.dumps(allowed_profile(ctx.profile), ensure_ascii=False, indent=1))
-    n, held, typical, worst = 0, [], 0, 0
+    n, held, typical, worst, biggest = 0, [], 0, 0, 0
     for row, contact in rows:
         try:
             prep = build_input(conn, row, contact, ctx)
@@ -491,13 +531,15 @@ def estimate(conn: sqlite3.Connection, ctx: WriteCtx, provider: str = "anthropic
             continue
         n += 1
         context, untrusted = split_input(prep.input)
-        w = llm.estimate_tokens(len(system) + len(context) + len(untrusted), MAX_TOKENS) + room
+        w = llm.estimate_tokens(len(system) + len(context) + len(untrusted), MAX_TOKENS) + w_room
         c = llm.estimate_tokens(len(check.SYSTEM) + profile_chars + len(untrusted) + 2000,
-                                check.MAX_TOKENS) + room
+                                check.MAX_TOKENS) + c_room
+        biggest = max(biggest, w + FIX_ROOM // 4, c)   # Groq: each call must fit in a minute
         typical += w + c
         worst += 2 * w + FIX_ROOM // 4 + 2 * c
     return {"mails": n, "held_before_ai": held, "typical_tokens": typical,
-            "worst_tokens": worst, "typical_calls": 2 * n, "worst_calls": 4 * n}
+            "worst_tokens": worst, "typical_calls": 2 * n, "worst_calls": 4 * n,
+            "biggest_call": biggest}
 
 
 def render(r: MailResult, preview: bool = False) -> str:
@@ -527,6 +569,9 @@ def render(r: MailResult, preview: bool = False) -> str:
             lines.append(f"  code check: {p}")
         chk = rnd.get("checker")
         if chk:
+            sc = chk.get("scores") or {}
+            lines.append("  scores: " + ", ".join(f"{k} {v}" for k, v in sc.items())
+                         + f" (total {sum(sc.values())}/8)")
             lines.append(f"  checker said {chk['result']}"
                          + (f"; problems: {'; '.join(chk['problems'])}" if chk["problems"]
                             else "")
@@ -577,7 +622,10 @@ def main(argv: list[str] | None = None) -> None:
     print(f"{prov} / writer {ctx.writer_model}, checker {ctx.checker_model}: {est['mails']} "
           f"{what} to write; about {est['typical_tokens']} tokens in {est['typical_calls']} "
           f"calls, at most {est['worst_tokens']} in {est['worst_calls']} calls if every mail "
-          f"needs its one fix (limit {settings.max_tokens_per_run})")
+          f"needs its one fix (limit {settings.max_tokens_per_run}); biggest single call "
+          f"about {est['biggest_call']} tokens"
+          + (f" (Groq allows {settings.groq_tpm} a minute: TOO BIG)"
+             if prov == "groq" and est["biggest_call"] > settings.groq_tpm else ""))
     for h in est["held_before_ai"]:
         print(f"  held before any AI call: {h}")
     if args.estimate:

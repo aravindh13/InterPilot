@@ -123,6 +123,8 @@ class WriterOutput(Model):
     and the phone, and sets cv_version (the matched field id)."""
     subject: str
     body: str
+    fit_line: str                    # ONE sentence linking one company fact to my_project;
+    #                                  must appear in the body (checked in code)
     claims: list[Claim]
     linkedin_note: str
 
@@ -144,9 +146,18 @@ class ClaimCheck(Model):
     proof: str | None = None
 
 
+class Scores(Model):
+    """Checker's marks, 0 (bad) to 2 (good). Any 0, or a total below 6, means fix (in code)."""
+    specific: int = Field(ge=0, le=2)           # specific to this company
+    reason_to_fit: int = Field(ge=0, le=2)      # a clear reason Aravind fits
+    natural_english: int = Field(ge=0, le=2)    # sounds like a student, not a brochure
+    easy_to_answer: int = Field(ge=0, le=2)     # one easy question
+
+
 class CheckerOutput(Model):
     id: int
     result: Literal["pass", "fix", "hold"]
+    scores: Scores
     claims: list[ClaimCheck]
     missing_claims: list[ClaimCheck] = Field(default_factory=list)  # in the mail, not listed
     problems: list[str] = Field(default_factory=list)

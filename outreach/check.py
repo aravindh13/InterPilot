@@ -15,9 +15,12 @@ from outreach.schemas import (CheckerInput, CheckerOutput, Claim, Fact, Project,
                               clean, final_result)
 
 AGENT = "checker"
-PROMPT_VERSION = "checker-2"
+PROMPT_VERSION = "checker-3"
 MAX_TOKENS = 1500
+MIN_WORDS = 65
 MAX_WORDS = 100
+MAX_FIT_WORDS = 35
+MIN_SCORE_TOTAL = 6
 MAX_SUBJECT = 60
 MAX_NOTE = 200        # the LinkedIn note must be shorter than this
 COPY_RUN = 8          # this many words in a row from a sample = copied
@@ -28,6 +31,12 @@ claims list the sender made (each with a source), the company facts (each with a
 from the company's own website), the project the mail is about with its status, and
 Aravind's profile.
 
+0. For EVERY sentence in the subject, body and note, ask: "Who is speaking, and is this true
+   for that person?" The writer is Aravind. "I", "my" = Aravind. "We", "our", "us" must never
+   describe the company or Aravind: a company fact must be told as "you", "your" or the
+   company's name; only a question such as "Could we talk?" may use "we". A sentence that
+   puts the company's own words in Aravind's mouth (the company's "We build ..." sentence
+   copied into the mail) is a problem: say so in problems.
 1. Check every claim on the list.
    supported: a fact quote or the profile really says it, without exaggeration. proof = the
    exact words copied character for character from that quote or profile value (a short
@@ -45,6 +54,13 @@ Aravind's profile.
 4. problems: flattery, buzzwords, a pushy or fake tone, a promise to build something new for
    the company, pay amounts, a simulation result not marked "in simulation", anything about
    Aravind that is not in the profile.
+
+scores: give 0, 1 or 2 for each:
+  specific: 2 = clearly about THIS company's product or problem, 0 = could go to any company.
+  reason_to_fit: 2 = a clear, believable reason Aravind's work fits, 0 = none or invented.
+  natural_english: 2 = sounds like a friendly student, 0 = a brochure, stiff or flattering.
+  easy_to_answer: 2 = one easy, specific question, 0 = none or hard to answer.
+Be honest: any 0, or a total below 6, makes the mail a "fix" whatever else is true.
 
 result: "pass" only if every claim is supported, missing_claims is empty and problems is
 empty. "fix" if a rewrite can fix it: fix_notes then says exactly what to change, in one or
@@ -84,8 +100,33 @@ _CLICHE = re.compile(r"hope (this|you|the)[\w ]{0,20}(finds you|doing well)|\bpa
                      r"\blove what you", re.I)
 
 
-def norm(text: str) -> str:
-    return (text or "").replace("’", "'").replace("‘", "'")
+# Special dashes, hyphens, spaces and quotes become plain ones before every check, so a
+# non-breaking hyphen can never make a true proof look false (and the saved mail is plain).
+_FIX = str.maketrans({
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2212": "-", "\u2043": "-",
+    "\u2013": " - ", "\u2014": " - ", "\u2015": " - ",
+    "\u00a0": " ", "\u2002": " ", "\u2003": " ", "\u2004": " ", "\u2005": " ",
+    "\u2006": " ", "\u2007": " ", "\u2008": " ", "\u2009": " ", "\u200a": " ",
+    "\u202f": " ", "\u205f": " ", "\u3000": " ",
+    "\u200b": "", "\u200c": "", "\u200d": "", "\u2060": "", "\ufeff": "", "\u00ad": "",
+    "\u2019": "'", "\u2018": "'", "\u201a": "'", "\u201c": '"', "\u201d": '"',
+    "\u2026": "...",
+})
+
+
+def norm(text: str | None) -> str:
+    return re.sub(r"[ \t]{2,}", " ", (text or "").translate(_FIX))
+
+
+def norm_deep(v):
+    """norm() on every string inside a nested profile or model dump."""
+    if isinstance(v, str):
+        return norm(v)
+    if isinstance(v, dict):
+        return {k: norm_deep(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [norm_deep(x) for x in v]
+    return v
 
 
 def numbers(text: str) -> set[str]:
@@ -130,15 +171,45 @@ def _named(name: str, text: str) -> bool:
     return bool(name) and re.search(rf"(?<![\w]){re.escape(name.lower())}(?![\w])", text) is not None
 
 
+def clean_output(out: WriterOutput) -> WriterOutput:
+    """Plain characters everywhere, before any check: what is checked is what is saved."""
+    return WriterOutput(subject=norm(out.subject).strip(), body=norm(out.body).strip(),
+                        fit_line=norm(out.fit_line).strip(),
+                        claims=[Claim(text=norm(c.text), source=c.source.strip())
+                                for c in out.claims],
+                        linkedin_note=norm(out.linkedin_note).strip())
+
+
+# "we / our / us" never describe the company or Aravind (a question like "Could we talk?"
+# is the only use). Facts are told as you / your / the company name.
+_WE = re.compile(r"\b(we|our|ours|ourselves|us)\b|\bwe(?:'re|'ve|'ll|'d)\b", re.I)
+_DEVELOPING = re.compile(r"in development|not (yet )?live|still (building|being built|in the "
+                         r"works)|work in progress", re.I)
+_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+_STOP_SUBJECT = {"paid", "intern", "internship", "interns", "with", "your", "from", "about"}
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in _SPLIT.split(text) if s.strip()]
+
+
+def _project_names(project: Project) -> set[str]:
+    full = project.name.strip().lower()
+    return {full, full.split("(")[0].strip()} - {""}
+
+
 def code_problems(out: WriterOutput, ctx: MailCtx) -> list[str]:
     """Rules in code, before any Checker call. Empty list = the mail may go to the Checker."""
-    subject, body, note = norm(out.subject), norm(out.body), norm(out.linkedin_note)
+    out = clean_output(out)
+    subject, body, note = out.subject, out.body, out.linkedin_note
     allt = "\n".join((subject, body, note))
     low = allt.lower()
     p: list[str] = []
     n_words = len(body.split())
     if n_words > MAX_WORDS:
         p.append(f"body has {n_words} words (max {MAX_WORDS})")
+    if n_words < MIN_WORDS:
+        p.append(f"body has {n_words} words (min {MIN_WORDS}): say more about why you fit")
     if len(subject) > MAX_SUBJECT:
         p.append(f"subject has {len(subject)} characters (max {MAX_SUBJECT})")
     if not subject.strip():
@@ -212,6 +283,39 @@ def code_problems(out: WriterOutput, ctx: MailCtx) -> list[str]:
     for i, s in enumerate(ctx.samples, 1):
         if mine & _ngrams(words(s), COPY_RUN):
             p.append(f"copies {COPY_RUN}+ words in a row from sample {i}")
+    everything = _ngrams(words(allt), COPY_RUN)
+    for i, f in enumerate(ctx.facts, 1):   # a fact is reworded, never pasted into the mail
+        if everything & (_ngrams(words(f.quote), COPY_RUN) | _ngrams(words(f.text), COPY_RUN)):
+            p.append(f"copies {COPY_RUN}+ words in a row from fact_{i}: reword it")
+
+    for label, text in (("subject", subject), ("body", body), ("note", note)):
+        for sent in _sentences(text):          # who is speaking?
+            if not sent.endswith("?") and _WE.search(sent):
+                p.append(f'"{_WE.search(sent).group(0)}" in the {label} ("{sent[:60]}"): '
+                         'tell company facts as you / your / the company name, and use I for '
+                         'yourself; "we" only in a question')
+    fit = out.fit_line.strip()
+    if not fit:
+        p.append("fit_line is empty")
+    else:
+        if clean(fit) not in clean(body):
+            p.append("fit_line must appear word for word in the body")
+        if len(fit.split()) > MAX_FIT_WORDS or len(_sentences(fit)) > 1:
+            p.append(f"fit_line must be one sentence of at most {MAX_FIT_WORDS} words")
+    sl = subject.lower()
+    if not re.search(r"\bpaid\b|\bintern", sl):
+        p.append('subject needs "paid" or "intern"')
+    for name in _project_names(ctx.project):
+        if _named(name, sl):
+            p.append(f"subject names my project ({name}): write about their product or problem")
+    about = {w for f in ctx.facts for w in words(f.text + " " + f.quote)
+             if len(w) >= 5 and w not in _STOP_SUBJECT} | {w for w in words(ctx.company)
+                                                           if len(w) >= 3}
+    if not about & set(words(subject)):
+        p.append("subject must be about their product or problem (use a word from a fact "
+                 "or their name)")
+    if ctx.project.status.lower().startswith("in development") and not _DEVELOPING.search(body):
+        p.append('say the project is still in development ("still in development")')
     return p
 
 
@@ -268,6 +372,13 @@ def judge(out: CheckerOutput, tries: int, sources: list[str]) -> tuple[str, Chec
     why += list(out.problems)
     out = out.model_copy(update={"claims": claims})
     res = final_result(out, tries)
+    marks = out.scores.model_dump()
+    low = [k for k, v in marks.items() if v == 0]
+    if low or sum(marks.values()) < MIN_SCORE_TOTAL:   # code decides on the scores too
+        why.append(f"scores {sum(marks.values())}/8 ({', '.join(f'{k} {v}' for k, v in marks.items())})"
+                   + (f"; 0 for {', '.join(low)}" if low else ""))
+        if res == "pass":
+            res = "fix" if tries == 0 else "hold"
     if res == "pass" and out.problems:   # a listed problem is never a pass
         res = "fix" if tries == 0 else "hold"
     return res, out, why

@@ -188,6 +188,11 @@ GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 # ponytail: a flat allowance for hidden reasoning tokens at low effort; raise it if a real
 # run stops with finish_reason "length".
 GROQ_REASONING_ROOM = 1500
+_ROOM = {"low": GROQ_REASONING_ROOM, "minimal": GROQ_REASONING_ROOM, "medium": 2000, "high": 4000}
+
+
+def reasoning_room(effort: str) -> int:
+    return _ROOM.get(effort, GROQ_REASONING_ROOM)
 _DAY_WORDS = re.compile(r"per day|\(rpd\)|\(tpd\)", re.I)
 
 
@@ -257,14 +262,14 @@ class GroqProvider(Provider):
         messages += [{"role": r, "content": t} for r, t in history]
         body = {
             "model": model, "messages": messages,
-            "max_completion_tokens": max_tokens + GROQ_REASONING_ROOM,  # room to think
+            "max_completion_tokens": max_tokens + reasoning_room(effort),  # room to think
             "reasoning_effort": "low" if effort in ("low", "minimal") else effort,
             "include_reasoning": False,
             "response_format": {"type": "json_schema", "json_schema": {
                 "name": schema_model.__name__, "strict": True,
                 "schema": strict_schema(schema_model)}},
         }
-        est = estimate + GROQ_REASONING_ROOM
+        est = estimate + reasoning_room(effort)
         headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
         for attempt in range(1, 5):
             if self.limiter:

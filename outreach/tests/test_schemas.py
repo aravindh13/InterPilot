@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from outreach.schemas import (CheckerOutput, ClaimCheck, Fact, ScoutOutput, Sentence,
+from outreach.schemas import (CheckerOutput, Scores, ClaimCheck, Fact, ScoutOutput, Sentence,
                               WriterOutput, fact_is_real, final_result)
 
 GOOD_SCOUT = {
@@ -71,8 +71,11 @@ def test_real_quote_with_wrong_url_fails():
     assert not fact_is_real(fact, PAGE)
 
 
+SC = Scores(specific=2, reason_to_fit=2, natural_english=2, easy_to_answer=2)
+
+
 def test_checker_pass_with_unsupported_claim_is_not_pass():
-    out = CheckerOutput(id=1, result="pass", claims=[
+    out = CheckerOutput(id=1, result="pass", scores=SC, claims=[
         ClaimCheck(text="builds voice agents", status="supported", proof="about page"),
         ClaimCheck(text="raised $10M", status="not_supported"),
     ])
@@ -81,13 +84,13 @@ def test_checker_pass_with_unsupported_claim_is_not_pass():
 
 
 def test_checker_clean_pass():
-    out = CheckerOutput(id=1, result="pass",
+    out = CheckerOutput(id=1, result="pass", scores=SC,
                         claims=[ClaimCheck(text="x", status="supported", proof="p")])
     assert final_result(out, tries=0) == "pass"
 
 
 def test_claim_missing_from_list_is_not_pass():
-    out = CheckerOutput(id=1, result="pass",
+    out = CheckerOutput(id=1, result="pass", scores=SC,
                         claims=[ClaimCheck(text="x", status="supported", proof="p")],
                         missing_claims=[ClaimCheck(text="won a prize", status="supported",
                                                    proof="p")])
