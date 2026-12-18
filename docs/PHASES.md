@@ -40,7 +40,7 @@ its own.
   - Built: `strategy.py`, `private/strategy.yaml` (3 fields, by hand), keywords in `read.py` from the strategy, `read --repick`, `field_fit`, `best_field`, `cv_version` as a field id
   - Done when: different strategies pick different sentences from the same saved page; a field with no supporting project is refused; a file that sets a safety rule is refused
 
-- [ ] **Phase 4 - Scout** (R5) - built 18 Dec 2026 (Anthropic and Groq providers); NOT ticked: live check waits for `ANTHROPIC_API_KEY`
+- [x] **Phase 4 - Scout** (R5) - done 18 Dec 2026, 296 tests pass; live check on Groq `openai/gpt-oss-120b` approved by Aravind (batch 5 and single 5: 4 of 5 decisions agree)
   - Build: `llm.py` (cache, retry, token log), `scout.py`, quote check, final score; the Strategy AI step that writes `strategy.yaml` from `allowed_profile` (same checks as `strategy.py`)
   - Scout scores against the fields in `strategy.yaml` and returns `field_fit` (not `ai_product`) and `best_field`. The cache key uses a profile version that covers both `profile.yaml` and `strategy.yaml`
   - Done when: a fake quote is dropped; bad JSON is held; a rerun makes 0 new AI calls
