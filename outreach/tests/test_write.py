@@ -238,6 +238,18 @@ def test_demo_offer_follows_the_chosen_project():
     assert write.demo_offer(STRATEGY.fields[1], ml) == "a 15-minute call to walk through Signal Lab"
 
 
+def test_past_role_says_worked_on_never_built():
+    p = copy.deepcopy(PROFILE)
+    p["experience"][1]["status"] = "past role, internship finished"
+    from outreach.strategy import allowed_profile
+    s = parse_strategy({"version": 1, "fields": [field(
+        best_projects=["WOW AI"], supported_by={"skills": ["AI Agents"],
+                                                "projects": ["Agent Planner"],
+                                                "experience": ["WOW AI"]})]}, p)
+    proj = write.choose_project("WOW AI", s.fields[0], allowed_profile(p))
+    assert (proj.status, proj.verb) == ("past role, internship finished", "I worked on")
+
+
 def test_todo_best_project_falls_back_to_one_with_a_status(conn):
     cid = add(conn, best_project="Agent Planner")
     prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx())

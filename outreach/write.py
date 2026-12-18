@@ -30,7 +30,7 @@ from outreach.scout import company_sentences, fact_problem
 from outreach.strategy import Strategy, TargetField, allowed_profile, profile_version
 
 AGENT = "writer"
-PROMPT_VERSION = "writer-1"
+PROMPT_VERSION = "writer-2"
 MAX_TOKENS = 1200
 OPT_OUT = "If this isn't for you, reply no and I won't write again."
 NOT_READY_LINK = "not ready to send: resume link missing"
@@ -44,6 +44,7 @@ STATUSES = [
     (("in development",), "in development", "I'm building"),
     (("design only",), "design only", "I designed"),
     (("current role",), "current role", "I work on"),
+    (("past role",), "past role", "I worked on"),      # a finished job or internship
 ]
 
 SYSTEM = """You write a short cold email for Aravind, a student who wants a PAID internship.
@@ -63,7 +64,7 @@ Write:
   1. one real fact about the company, from the facts, said plainly (no praise);
   2. why Aravind's work fits, using ONLY my_project, with exactly its verb ("I'm building"
      for in development, "I built" only for finished, "I designed" for design only,
-     "I work on" for current role);
+     "I work on" for current role, "I worked on" for past role);
   3. a clear request for a PAID internship (use the word "paid");
   4. one easy question, using the demo offer.
   Do not sign off: code adds the resume link, an opt-out line, his name and phone.

@@ -15,7 +15,7 @@ from outreach.schemas import (CheckerInput, CheckerOutput, Claim, Fact, Project,
                               clean, final_result)
 
 AGENT = "checker"
-PROMPT_VERSION = "checker-1"
+PROMPT_VERSION = "checker-2"
 MAX_TOKENS = 1500
 MAX_WORDS = 100
 MAX_SUBJECT = 60
@@ -39,7 +39,8 @@ Aravind's profile.
    way. Greetings, the request for a paid internship, the question and the call offer are
    not claims.
 3. Project status decides the verb: finished = "I built"; in development = "I'm building"
-   (never built, launched or live); design only = "I designed"; current role = "I work on".
+   (never built, launched or live); design only = "I designed"; current role = "I work on";
+   past role (a finished job or internship) = "I worked on".
    A wrong verb makes that claim not_supported.
 4. problems: flattery, buzzwords, a pushy or fake tone, a promise to build something new for
    the company, pay amounts, a simulation result not marked "in simulation", anything about
@@ -60,6 +61,7 @@ _VERB_RE = {
     "I'm building": r"\bi('m| am) (currently |now )?building\b",
     "I designed": r"\bi (have |'ve )?designed\b|\bi've designed\b",
     "I work on": r"\bi (currently |now )?work\b",
+    "I worked on": r"\bi (have |'ve )?worked\b|\bi've worked\b",
 }
 _BUILT = re.compile(r"\b(i|we)( have|'ve)? (built|launched|shipped|deployed|finished|completed)\b"
                     r"|\b(i|we)'ve (built|launched|shipped|deployed)\b|\b(is|went|now|already)"

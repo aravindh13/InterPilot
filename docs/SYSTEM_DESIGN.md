@@ -784,6 +784,7 @@ sets the only verb allowed:
 | in development | "I'm building" |
 | design only | "I designed" |
 | current role | "I work on" |
+| past role (a finished job or internship) | "I worked on" |
 
 TODO, empty or anything else: not usable. No usable project: held "project status missing",
 0 tokens. The demo offer is the field's `demo_offer` only if it names that same project,
