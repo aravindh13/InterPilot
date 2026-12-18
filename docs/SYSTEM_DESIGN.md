@@ -304,7 +304,10 @@ Scout, refresh and strategy do not know which is used. Every rule below applies 
   still checks the limits), `reasoning_effort: low`, `max_completion_tokens` = answer size
   + 1,500 tokens of room for reasoning, no tools.
 - **Free-plan limits** are settings: `GROQ_RPM` 10, `GROQ_RPD` 100, `GROQ_TPM` 8000,
-  `GROQ_TPD` 200000. Every call is stored in table `llm_usage`, so a restart remembers.
+  `GROQ_TPD` 200000. Every call is stored in table `llm_usage` of ONE shared file
+  (`USAGE_DB_PATH`, default `out/llm_usage.db`) used by every database, so a restart, a test
+  copy and a real run all count against the same daily limit. `llm.import_usage` copies
+  earlier rows from other databases into it.
   Before a call the `Limiter` waits (printing "waiting N seconds") to stay under the
   minute limits. At the daily limit it raises `DailyLimit` (an `AccountStop`): the run
   stops, companies stay unchanged, continue tomorrow (rolling 24 hours). A call that is

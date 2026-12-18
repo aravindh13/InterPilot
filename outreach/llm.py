@@ -341,13 +341,54 @@ def make_client(settings) -> "anthropic.Anthropic":
                                max_retries=2)
 
 
+USAGE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS llm_usage (
+  id INTEGER PRIMARY KEY, provider TEXT NOT NULL, at REAL NOT NULL, tokens INTEGER NOT NULL
+);"""
+
+
+def usage_db(path) -> sqlite3.Connection:
+    """The one shared file that counts AI calls for every database (Groq's daily limit is
+    per account, not per database copy)."""
+    from pathlib import Path
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(USAGE_SCHEMA)
+    return conn
+
+
+def import_usage(usage_conn: sqlite3.Connection, paths) -> int:
+    """Copy llm_usage rows from other databases into the shared file. A row already there
+    (same provider, time and tokens: database copies share rows) is skipped. Databases
+    without the table are skipped. Returns how many rows were added."""
+    added = 0
+    for path in paths:
+        try:
+            src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            rows = src.execute("SELECT provider, at, tokens FROM llm_usage").fetchall()
+            src.close()
+        except sqlite3.Error:
+            continue
+        with usage_conn:
+            for provider, at, tokens in rows:
+                if not usage_conn.execute("SELECT 1 FROM llm_usage WHERE provider = ? AND at = ? "
+                                          "AND tokens = ?", (provider, at, tokens)).fetchone():
+                    usage_conn.execute("INSERT INTO llm_usage (provider, at, tokens) "
+                                       "VALUES (?, ?, ?)", (provider, at, tokens))
+                    added += 1
+    return added
+
+
 def make_provider(settings, conn: sqlite3.Connection,
-                  say: Callable[[str], None] = print) -> Provider:
-    """The provider chosen by LLM_PROVIDER. Keys come only from the .env settings."""
+                  say: Callable[[str], None] = print,
+                  usage_conn: sqlite3.Connection | None = None) -> Provider:
+    """The provider chosen by LLM_PROVIDER. Keys come only from the .env settings.
+    Groq calls are counted in the shared usage file, not in the run database."""
     if settings.llm_provider == "groq":
         if settings.groq_api_key is None:
             raise AccountStop("GROQ_API_KEY is not set in .env")
-        limiter = Limiter(conn, "groq", settings.groq_rpm, settings.groq_rpd,
+        limiter = Limiter(usage_conn or usage_db(settings.usage_db_path), "groq", settings.groq_rpm, settings.groq_rpd,
                           settings.groq_tpm, settings.groq_tpd, say=say)
         return GroqProvider(settings.groq_api_key.get_secret_value(), limiter, say=say)
     return AnthropicProvider(make_client(settings))

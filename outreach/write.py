@@ -543,10 +543,13 @@ def load_samples(folder: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> None:
+    import sys
+
     from outreach.config import ROOT, load_profile, load_settings
     from outreach.log import log
     from outreach.strategy import StrategyError, load_strategy
 
+    sys.stdout.reconfigure(errors="replace")  # a console that cannot print a character must not stop the run
     p = argparse.ArgumentParser(prog="python -m outreach.write")
     p.add_argument("--limit", type=int, default=None, help="write at most N mails")
     p.add_argument("--estimate", action="store_true", help="show mails and tokens; no API call")

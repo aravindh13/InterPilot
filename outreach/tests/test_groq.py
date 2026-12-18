@@ -269,6 +269,51 @@ def test_groq_key_missing_stops(tmp_path, conn):
         llm.make_provider(s, conn)
 
 
+def test_usage_is_shared_across_databases(tmp_path):
+    shared = llm.usage_db(tmp_path / "usage.db")
+    a = db.connect(tmp_path / "a.db")
+    b = db.connect(tmp_path / "b.db")
+    for run_db in (a, b):
+        db.init_db(run_db)
+    s = load_settings(env_file=None, environ={"LLM_PROVIDER": "groq", "GROQ_API_KEY": "gsk_X",
+                                              "GROQ_RPD": "2"})
+    pa = llm.make_provider(s, a, usage_conn=shared)
+    pb = llm.make_provider(s, b, usage_conn=shared)
+    pa.limiter.record(100)
+    pa.limiter.record(100)       # two calls made through database a
+    with pytest.raises(llm.DailyLimit):
+        pb.limiter.acquire(100)  # database b sees them
+    assert a.execute("SELECT COUNT(*) FROM llm_usage").fetchone()[0] == 0   # not in the run db
+
+
+def test_make_provider_opens_the_usage_file_from_settings(tmp_path):
+    run_db = db.connect(tmp_path / "run.db")
+    db.init_db(run_db)
+    s = load_settings(env_file=None, environ={"LLM_PROVIDER": "groq", "GROQ_API_KEY": "gsk_X",
+                                              "USAGE_DB_PATH": str(tmp_path / "u.db")})
+    llm.make_provider(s, run_db).limiter.record(50)
+    assert llm.usage_db(tmp_path / "u.db").execute("SELECT SUM(tokens) FROM llm_usage"
+                                                   ).fetchone()[0] == 50
+    assert run_db.execute("SELECT COUNT(*) FROM llm_usage").fetchone()[0] == 0
+
+
+def test_import_usage_skips_duplicates_and_databases_without_the_table(tmp_path):
+    import sqlite3
+    one, two = db.connect(tmp_path / "one.db"), db.connect(tmp_path / "two.db")
+    for c in (one, two):
+        db.init_db(c)
+        c.execute("INSERT INTO llm_usage (provider, at, tokens) VALUES ('groq', 1000.5, 700)")
+        c.commit()
+    two.execute("INSERT INTO llm_usage (provider, at, tokens) VALUES ('groq', 2000.5, 300)")
+    two.commit()
+    sqlite3.connect(tmp_path / "old.db").execute("CREATE TABLE x (a)").connection.close()
+    shared = llm.usage_db(tmp_path / "usage.db")
+    paths = [tmp_path / "one.db", tmp_path / "two.db", tmp_path / "old.db", tmp_path / "none.db"]
+    assert llm.import_usage(shared, paths) == 2
+    assert llm.import_usage(shared, paths) == 0     # a second import adds nothing
+    assert shared.execute("SELECT SUM(tokens) FROM llm_usage").fetchone()[0] == 1000
+
+
 def test_cache_key_includes_provider_and_model(conn):
     item = {"id": 1}
     k = lambda tag: llm.cache_key("scout", tag, "v1", "p1", item)

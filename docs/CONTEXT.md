@@ -151,7 +151,7 @@ It can never change these safety rules, which are fixed in code:
 - **Tokens:** code first, only 5-8 sentences to Scout, 5 companies per call, cache results.
   Rough guess for 100 companies: 17k scoring + 60k for 20 mails. Not measured.
 - **Providers:** `LLM_PROVIDER` = `anthropic` or `groq`. Groq's free plan (10 calls and
-  8K tokens a minute, 100 calls and 200K tokens a day) with `openai/gpt-oss-120b` for every
+  8K tokens a minute, 100 calls and 200K tokens a day, counted in one shared file `out/llm_usage.db`) with `openai/gpt-oss-120b` for every
   agent is the default while there is no Anthropic credit. See SYSTEM_DESIGN.md 3.4.
 - **Models:** small (Claude Haiku 5.5) for Scout, Checker, Reply Reader; stronger
   (Claude Sonnet 5.5) for Writer, Coach and the strategy suggestion. Scout and strategy

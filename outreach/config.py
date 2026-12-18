@@ -61,6 +61,8 @@ class Settings(BaseModel):
     gmail_token_file: Path = ROOT / "private" / "gmail_token.json"
     db_path: Path = ROOT / "out" / "tracker.db"
     log_path: Path = ROOT / "out" / "log.jsonl"
+    # Groq usage for EVERY database in one file, so test copies and real runs share the daily limit
+    usage_db_path: Path = ROOT / "out" / "llm_usage.db"
 
     @model_validator(mode="before")
     @classmethod
@@ -88,7 +90,8 @@ class Settings(BaseModel):
             raise ValueError("REGION needs at least one city")
         return v
 
-    @field_validator("gmail_credentials_file", "gmail_token_file", "db_path", "log_path")
+    @field_validator("gmail_credentials_file", "gmail_token_file", "db_path", "log_path",
+                     "usage_db_path")
     @classmethod
     def _from_root(cls, v: Path) -> Path:
         # A relative path in .env starts from the project folder, not the current folder.
