@@ -275,6 +275,27 @@ call_agent(agent, model, system, input_model, output_model) -> output | None
 ```
 `None` means hold. No agent gets any tool. They only get text in and JSON out.
 
+**Providers (added in Phase 4):** `LLM_PROVIDER` is `anthropic` or `groq` (default
+`anthropic`). Each sits behind one small interface, `Provider.complete(...) -> Reply`, so
+Scout, refresh and strategy do not know which is used. Every rule below applies to both.
+- **Groq** (`GroqProvider`, OpenAI-compatible chat API, `GROQ_API_KEY` in `.env`): default
+  model `openai/gpt-oss-120b` for every agent (`SCOUT_MODEL` / `STRATEGY_MODEL` change it),
+  `response_format` = strict `json_schema` (`llm.strict_schema`: every property required,
+  optional ones nullable, `additionalProperties: false`, only supported keywords; Pydantic
+  still checks the limits), `reasoning_effort: low`, `max_completion_tokens` = answer size
+  + 1,500 tokens of room for reasoning, no tools.
+- **Free-plan limits** are settings: `GROQ_RPM` 10, `GROQ_RPD` 100, `GROQ_TPM` 8000,
+  `GROQ_TPD` 200000. Every call is stored in table `llm_usage`, so a restart remembers.
+  Before a call the `Limiter` waits (printing "waiting N seconds") to stay under the
+  minute limits. At the daily limit it raises `DailyLimit` (an `AccountStop`): the run
+  stops, companies stay unchanged, continue tomorrow (rolling 24 hours). A call that is
+  bigger than the whole minute limit stops with a hint to use `--batch 1`.
+- **A 429** for the minute limit: wait `retry-after` seconds, retry, at most 3 times. A 429
+  that names a daily limit stops at once.
+- The cache key uses `provider:model`, so another provider never reuses an answer.
+- Anthropic: a 400 saying the credit balance is too low shows "no credit: add some in the
+  Console".
+
 As built in Phase 4 (`outreach/llm.py`, Anthropic Python SDK 2.x):
 - `call_agent(client, model, system, context, untrusted, output_model, budget, ...)`
   sends `messages.create` with **no `tools`**, structured output
@@ -637,6 +658,13 @@ database); approval in `review` mode. The strategy is never a source of facts.
   Only the wrong ones are asked again, once; then held "scout gave no usable answer".
 - `--batch N` (1-5, default 5) sets companies per call; `--estimate` shows the tokens
   first. The command prints real `input_tokens` and `output_tokens` and logs them.
+- Customer voice: a quoted sentence with praise words ("easy to use", "integrates
+  smoothly", "love", "great", "recommend" ...) is dropped as "customer quote or praise",
+  e.g. "Bolna's platform is easy to use and integrates smoothly with our products." Plain
+  company sentences such as "We build AI agents for our customers" stay. `ponytail:`
+  heuristic: it also drops a company praising itself.
+- `python -m outreach.scout --recheck` applies the current code rules to answers already in
+  the cache: 0 tokens, and it refuses if any answer is missing from the cache.
 - A fact is kept only if `fact_is_real` passes with **that** company's sentences, every
   number in its text is in its quote, and the quoted sentence names the company or
   says we / our / us (no customer quotes, no news about other companies).

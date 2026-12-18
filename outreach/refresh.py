@@ -31,7 +31,7 @@ def _contacted(path: Path | None):
 
 def plan_refresh(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
                  contacted_path: Path | None = None,
-                 model: str = "claude-haiku-5-5") -> dict:
+                 model: str = "claude-haiku-5-5", provider: str = "anthropic") -> dict:
     """Which companies would be scored again, and about how many tokens. Changes nothing."""
     version = profile_version(profile, strategy)
     rows = conn.execute(
@@ -45,7 +45,7 @@ def plan_refresh(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
             if norm_name(r["name"]) not in names and site_key(r["domain"]) not in domains]
     if not rows:
         return {"ids": [], "tokens": 0, "version": version}
-    est = scout.estimate(conn, profile, strategy, model, rows=rows)
+    est = scout.estimate(conn, profile, strategy, model, rows=rows, provider=provider)
     return {"ids": [r["id"] for r in rows], "tokens": est["tokens"], "version": version}
 
 
@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> None:
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     plan = plan_refresh(conn, profile, strategy, ROOT / "private" / "contacted.csv",
-                        settings.scout_model)
+                        settings.scout_model, settings.llm_provider)
     if not plan["ids"]:
         print("nothing to refresh: every score uses the current resume and strategy (0 tokens)")
         return
@@ -89,7 +89,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
-        client = llm.make_client(settings)
+        client = llm.make_provider(settings, conn)
         counts = apply_refresh(conn, plan["ids"], client, profile, strategy, keywords, budget,
                                settings.scout_model)
     except db.Stop as e:

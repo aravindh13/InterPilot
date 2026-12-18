@@ -109,3 +109,22 @@ def test_cache_roundtrip(tmp_path):
     assert llm.cache_get(conn, k1) is None
     llm.cache_put(conn, k1, "scout", "m", '{"a": 1}', 10, 5)
     assert llm.cache_get(conn, k1) == '{"a": 1}'
+
+
+def test_budget_splits_cached_tokens():
+    from types import SimpleNamespace
+    from outreach.tests.fakes import reply
+
+    class Cached(FakeClient):
+        def create(self, **request):
+            self.requests.append(request)
+            r = reply({"answer": "ok", "n": 1}, input_tokens=40, output_tokens=10)
+            r.usage = SimpleNamespace(input_tokens=40, output_tokens=10,
+                                      cache_read_input_tokens=900,
+                                      cache_creation_input_tokens=60)
+            return r
+    budget = llm.Budget(100_000)
+    call(Cached(), budget=budget)
+    assert (budget.input_used, budget.cached_used, budget.cache_write_used,
+            budget.output_used) == (40, 900, 60, 10)
+    assert budget.used == 1010

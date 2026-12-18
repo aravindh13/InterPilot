@@ -25,7 +25,7 @@ from outreach.strategy import Strategy, allowed_profile, profile_version, valid_
 AGENT = "scout"
 PROMPT_VERSION = "scout-1"
 BATCH = 5
-MAX_TOKENS = 4000
+MAX_TOKENS = 3000   # 5 companies need about 1,500; the rest is room
 
 SYSTEM = """You are Scout. You score companies for Aravind, a student looking for a PAID
 internship. You get Aravind's skills, projects and target fields, then up to 5 companies,
@@ -70,6 +70,13 @@ modular kitchens for homes in Pune", "url": "https://brightside.example/"}],
 """
 
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
+# ponytail: praise words are a heuristic for a customer's voice ("Bolna's platform is easy to
+# use and integrates smoothly with our products"). It also drops a company boasting about
+# itself; a person can add such a fact by hand.
+_PRAISE = re.compile(r"\b(easy to (use|integrate|set up)|integrates? (smoothly|seamlessly)|"
+                     r"works? (great|well) for us|love[sd]?|great|amazing|brilliant|fantastic|"
+                     r"excellent|awesome|highly recommend\w*|recommend\w*|game[- ]?changer|"
+                     r"impressed|happy with|helped us|saved us|thanks to)\b", re.I)
 
 
 @dataclass
@@ -147,9 +154,13 @@ def fact_problem(fact: Fact, name: str, sentences: list[Sentence]) -> str | None
     for s in sentences:
         if s.url == fact.url and quote in clean(s.text):
             # ponytail: self-reference heuristic (name or we/our/us); a person checks later
-            if _SELF.search(s.text) or (word and re.search(rf"\b{re.escape(word)}\b",
-                                                           s.text.lower())):
-                return None
+            about = _SELF.search(s.text) or (word and re.search(rf"\b{re.escape(word)}\b",
+                                                                s.text.lower()))
+            if not about:
+                return "not about the company"
+            if _PRAISE.search(s.text):
+                return "customer quote or praise"
+            return None
     return "not about the company"
 
 
@@ -231,7 +242,8 @@ def score_batch(conn: sqlite3.Connection, client, rows: list, side: Side, strate
     """Cached answers are reused; only the rest are sent. Each id must come back exactly
     once and name a real field/project; only wrong ones are asked again, once."""
     items = {r["id"]: company_item(conn, r) for r in rows}
-    keys = {cid: llm.cache_key(AGENT, model, PROMPT_VERSION, version, it.model_dump())
+    tag = llm.tag(client, model)  # provider:model, so another provider never reuses answers
+    keys = {cid: llm.cache_key(AGENT, tag, PROMPT_VERSION, version, it.model_dump())
             for cid, it in items.items()}
     results: dict[int, ScoutOutput | None] = {}
     todo = []
@@ -250,7 +262,7 @@ def score_batch(conn: sqlite3.Connection, client, rows: list, side: Side, strate
             answers = got.get(cid, [])
             if len(answers) == 1 and answer_ok(answers[0], side, strategy):
                 a = answers[0]
-                llm.cache_put(conn, keys[cid], AGENT, model, a.model_dump_json(),
+                llm.cache_put(conn, keys[cid], AGENT, tag, a.model_dump_json(),
                               inp // len(todo), out // len(todo))
                 results[cid] = a
             else:
@@ -311,7 +323,8 @@ def run(conn: sqlite3.Connection, client, profile: dict, strategy: Strategy,
 
 def estimate(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
              model: str = "claude-haiku-5-5", limit: int | None = None,
-             rows: list | None = None, batch: int = BATCH) -> dict[str, int]:
+             rows: list | None = None, batch: int = BATCH,
+             provider: str = "anthropic") -> dict[str, int]:
     """Companies and tokens a run would use (rows at 'read', or the rows given).
     No API call, no key needed."""
     side = build_side(profile, strategy)
@@ -320,7 +333,8 @@ def estimate(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
     rows = rows if limit is None else rows[:limit]
     items = [company_item(conn, r) for r in rows]
     todo = [it for it in items if llm.cache_get(
-        conn, llm.cache_key(AGENT, model, PROMPT_VERSION, version, it.model_dump())) is None]
+        conn, llm.cache_key(AGENT, f"{provider}:{model}", PROMPT_VERSION, version,
+                            it.model_dump())) is None]
     batch = max(1, min(BATCH, batch))
     tokens = 0
     for i in range(0, len(todo), batch):
@@ -328,6 +342,35 @@ def estimate(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
         tokens += llm.estimate_tokens(chars, MAX_TOKENS)
     return {"companies": len(rows), "cached": len(rows) - len(todo), "to_send": len(todo),
             "calls": -(-len(todo) // batch), "tokens": tokens}
+
+
+class NoCalls(llm.Provider):
+    """Used by --recheck: every answer must already be in the cache."""
+    name = "none"
+
+    def complete(self, **kw):
+        raise llm.AccountStop("this would need a new AI call: nothing was changed")
+
+
+def recheck(conn: sqlite3.Connection, profile: dict, strategy: Strategy, model: str,
+            provider: str) -> dict[str, int]:
+    """Apply the current code rules (facts, score rules) to Scout answers already in the
+    cache, with 0 new tokens. Only companies Scout scored with the current profile version
+    (scouted, or held / dropped by score). Refuses if any answer is not in the cache."""
+    version = profile_version(profile, strategy)
+    rows = conn.execute(
+        "SELECT * FROM companies WHERE profile_version = ? AND (stage = 'scouted' OR "
+        "(stage IN ('held', 'dropped') AND decided_by = 'score')) ORDER BY id",
+        (version,)).fetchall()
+    est = estimate(conn, profile, strategy, model, rows=rows, provider=provider)
+    if est["to_send"]:
+        raise llm.AccountStop(f"{est['to_send']} answers are not in the cache: nothing changed")
+    for r in rows:
+        db.reopen_for_rescore(conn, r["id"], "recheck: code rules changed")
+    stub = NoCalls()
+    stub.name = provider
+    return run(conn, stub, profile, strategy, llm.Budget(1_000), model,
+               ids={r["id"] for r in rows})
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -341,6 +384,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="show companies and tokens; no API call")
     p.add_argument("--batch", type=int, default=BATCH, choices=range(1, BATCH + 1),
                    help="companies per AI call (1-5, default 5)")
+    p.add_argument("--recheck", action="store_true",
+                   help="apply the current code rules to cached answers; 0 tokens")
     args = p.parse_args(argv)
 
     settings = load_settings()
@@ -352,15 +397,26 @@ def main(argv: list[str] | None = None) -> None:
         return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
-    est = estimate(conn, profile, strategy, settings.scout_model, args.limit, batch=args.batch)
-    print(f"{est['companies']} companies at 'read': {est['cached']} already scored, "
-          f"{est['to_send']} to send in {est['calls']} calls, about {est['tokens']} tokens "
-          f"(limit {settings.max_tokens_per_run})")
+    prov = settings.llm_provider
+    if args.recheck:
+        try:
+            counts = recheck(conn, profile, strategy, settings.scout_model, prov)
+        except db.Stop as e:
+            print(f"stopped: {e}")
+            return
+        print(f"rechecked from the cache, 0 tokens: scouted {counts['moved']}, "
+              f"held {counts['held']}, dropped {counts['dropped']}")
+        return
+    est = estimate(conn, profile, strategy, settings.scout_model, args.limit,
+                   batch=args.batch, provider=prov)
+    print(f"{prov} / {settings.scout_model}: {est['companies']} companies at 'read': "
+          f"{est['cached']} already scored, {est['to_send']} to send in {est['calls']} calls, "
+          f"about {est['tokens']} tokens (limit {settings.max_tokens_per_run})")
     if args.estimate:
         return
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
-        client = llm.make_client(settings)
+        client = llm.make_provider(settings, conn)
         counts = run(conn, client, profile, strategy, budget, settings.scout_model, args.limit,
                      batch=args.batch)
     except db.Stop as e:
@@ -369,9 +425,13 @@ def main(argv: list[str] | None = None) -> None:
         return
     print(f"scouted {counts['moved']}, held {counts['held']}, dropped {counts['dropped']}; "
           f"{budget.calls} calls, input_tokens {budget.input_used}, "
+          f"cached_input_tokens {budget.cached_used}, "
+          f"cache_write_tokens {budget.cache_write_used}, "
           f"output_tokens {budget.output_used}")
     log("scout", path=settings.log_path, **counts, calls=budget.calls,
-        input_tokens=budget.input_used, output_tokens=budget.output_used, batch=args.batch)
+        input_tokens=budget.input_used, cached_input_tokens=budget.cached_used,
+        cache_write_tokens=budget.cache_write_used, output_tokens=budget.output_used,
+        batch=args.batch, provider=prov)
 
 
 if __name__ == "__main__":

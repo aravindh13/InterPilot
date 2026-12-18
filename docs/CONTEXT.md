@@ -141,6 +141,9 @@ It can never change these safety rules, which are fixed in code:
 - **Loop:** every loop has a stop condition. Writer-Checker runs at most one fix.
 - **Tokens:** code first, only 5-8 sentences to Scout, 5 companies per call, cache results.
   Rough guess for 100 companies: 17k scoring + 60k for 20 mails. Not measured.
+- **Providers:** `LLM_PROVIDER` = `anthropic` or `groq`. Groq's free plan (10 calls and
+  8K tokens a minute, 100 calls and 200K tokens a day) with `openai/gpt-oss-120b` for every
+  agent is the default while there is no Anthropic credit. See SYSTEM_DESIGN.md 3.4.
 - **Models:** small (Claude Haiku 5.5) for Scout, Checker, Reply Reader; stronger
   (Claude Sonnet 5.5) for Writer, Coach and the strategy suggestion. Scout and strategy
   models are settings (`SCOUT_MODEL`, `STRATEGY_MODEL`); `MAX_TOKENS_PER_RUN` caps one

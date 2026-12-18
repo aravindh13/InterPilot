@@ -1,15 +1,21 @@
-"""One way to call any AI agent (SYSTEM_DESIGN.md 3.4).
+"""One way to call any AI agent, with any provider (SYSTEM_DESIGN.md 3.4).
 
+Providers (anthropic, groq) sit behind one small interface: complete(...) -> Reply.
+Scout, refresh and strategy never know which one is used. The rules are the same for both:
 - The model never gets tools: text in, JSON out (structured output), checked by Pydantic.
-- Fixed rules first (cached), Aravind's side next, company text LAST and marked untrusted.
-- Bad JSON or a failed check: one retry with the error, then None (the caller holds).
+- Fixed rules first, Aravind's side next, company text LAST and marked untrusted.
+- Bad JSON or a failed code check: one retry with the error, then None (the caller holds).
 - Key, credit, rate-limit or API problems: AccountStop ends the run, nothing changes.
 - A token budget per command: TokenLimit stops BEFORE a call that could go over it.
+- Groq free plan: calls and tokens are counted in the database and the run waits to stay
+  under the limits; a daily limit stops the run so it can continue tomorrow.
 """
 
 import hashlib
 import json
+import re
 import sqlite3
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -29,6 +35,10 @@ class AccountStop(Stop):
     """The API cannot be used now (key, credit, rate limit, outage). Run stops."""
 
 
+class DailyLimit(AccountStop):
+    """The free plan's daily limit is used up. Nothing changed; continue tomorrow."""
+
+
 class TokenLimit(Stop):
     """The next call could go over MAX_TOKENS_PER_RUN. Run stops before it."""
 
@@ -38,18 +48,23 @@ class Budget:
     limit: int
     used: int = 0
     calls: int = 0
-    input_used: int = 0
+    input_used: int = 0       # fresh input tokens (not from the cache)
     output_used: int = 0
+    cached_used: int = 0      # input tokens read from the prompt cache
+    cache_write_used: int = 0  # input tokens written to the prompt cache
 
     def check(self, estimate: int) -> None:
         if self.used + estimate > self.limit:
             raise TokenLimit(f"token limit: {self.used} used, next call needs about "
                              f"{estimate}, limit {self.limit} (MAX_TOKENS_PER_RUN)")
 
-    def add(self, input_tokens: int, output_tokens: int) -> None:
-        self.used += input_tokens + output_tokens
+    def add(self, input_tokens: int, output_tokens: int, cached: int = 0,
+            cache_write: int = 0) -> None:
+        self.used += input_tokens + output_tokens + cached + cache_write
         self.input_used += input_tokens
         self.output_used += output_tokens
+        self.cached_used += cached
+        self.cache_write_used += cache_write
         self.calls += 1
 
 
@@ -59,7 +74,7 @@ def estimate_tokens(chars: int, max_tokens: int) -> int:
     return chars // 4 + max_tokens
 
 
-# JSON Schema words the API does not accept; Pydantic still checks them in code.
+# JSON Schema words the APIs do not accept; Pydantic still checks them in code.
 _UNSUPPORTED = {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
                 "minLength", "maxLength", "minItems", "maxItems", "pattern", "default"}
 
@@ -74,6 +89,250 @@ def api_schema(model: type[BaseModel]) -> dict:
     return strip(model.model_json_schema())
 
 
+def strict_schema(model: type[BaseModel]) -> dict:
+    """Groq strict mode: every property required (optional ones are nullable through
+    Pydantic's anyOf with null), additionalProperties false on every object, no keywords
+    outside the supported subset. Pydantic still checks the limits in code."""
+    def fix(node):
+        if isinstance(node, dict):
+            node = {k: fix(v) for k, v in node.items() if k != "title"}
+            if node.get("type") == "object" or "properties" in node:
+                node["required"] = list(node.get("properties", {}))
+                node["additionalProperties"] = False
+            return node
+        if isinstance(node, list):
+            return [fix(v) for v in node]
+        return node
+    return fix(api_schema(model))
+
+
+# ---------------------------------------------------------------- providers
+
+@dataclass
+class Reply:
+    text: str
+    stop_reason: str            # "end" | "length" | "refusal"
+    input_tokens: int = 0       # fresh input
+    output_tokens: int = 0
+    cached_tokens: int = 0      # read from the prompt cache
+    cache_write_tokens: int = 0
+
+
+class Provider:
+    name = "provider"
+
+    def complete(self, *, model: str, system: str, blocks: list[tuple[str, bool]],
+                 history: list[tuple[str, str]], schema_model: type[BaseModel],
+                 max_tokens: int, effort: str, estimate: int) -> Reply:
+        raise NotImplementedError
+
+
+class AnthropicProvider(Provider):
+    name = "anthropic"
+
+    def __init__(self, client):
+        self.client = client
+
+    def complete(self, *, model, system, blocks, history, schema_model, max_tokens, effort,
+                 estimate) -> Reply:
+        content = []
+        for text, cache in blocks:
+            block = {"type": "text", "text": text}
+            if cache:
+                block["cache_control"] = {"type": "ephemeral"}
+            content.append(block)
+        messages = [{"role": "user", "content": content}]
+        messages += [{"role": r, "content": t} for r, t in history]
+        request = {
+            "model": model, "max_tokens": max_tokens,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            "output_config": {"effort": effort, "format": {
+                "type": "json_schema", "schema": api_schema(schema_model)}},
+            "messages": messages,
+        }
+        resp = self._send(request)
+        u = resp.usage
+        text = next((b.text for b in resp.content if getattr(b, "type", None) == "text"), "")
+        stop = {"refusal": "refusal", "max_tokens": "length"}.get(resp.stop_reason, "end")
+        return Reply(text, stop, getattr(u, "input_tokens", 0) or 0,
+                     getattr(u, "output_tokens", 0) or 0,
+                     getattr(u, "cache_read_input_tokens", 0) or 0,
+                     getattr(u, "cache_creation_input_tokens", 0) or 0)
+
+    def _send(self, request: dict):
+        """Most specific error first. Messages name the problem, never the key."""
+        try:
+            return self.client.messages.create(**request)
+        except anthropic.AuthenticationError:
+            raise AccountStop("the API key was not accepted (401): check ANTHROPIC_API_KEY") \
+                from None
+        except anthropic.PermissionDeniedError:
+            raise AccountStop("this API key may not use this model (403)") from None
+        except anthropic.RateLimitError:
+            raise AccountStop("rate limit or spend cap reached (429): try again later") from None
+        except anthropic.OverloadedError:
+            raise AccountStop("the API is overloaded (529): try again later") from None
+        except anthropic.InternalServerError as e:
+            raise AccountStop(f"the API is down ({e.status_code}): try again later") from None
+        except anthropic.APIStatusError as e:
+            why = " ".join(str(getattr(e, "message", "")).split())[:300]
+            if e.status_code == 402 or "credit balance is too low" in why.lower():
+                raise AccountStop("no credit: add some in the Console") from None
+            raise AccountStop(f"the API refused the request ({e.status_code}, "
+                              f"{type(e).__name__}): {why}") from None
+        except anthropic.APIConnectionError:
+            raise AccountStop("cannot reach the API (network): try again later") from None
+
+
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+# ponytail: a flat allowance for hidden reasoning tokens at low effort; raise it if a real
+# run stops with finish_reason "length".
+GROQ_REASONING_ROOM = 1500
+_DAY_WORDS = re.compile(r"per day|\(rpd\)|\(tpd\)", re.I)
+
+
+class Limiter:
+    """Groq free-plan limits, counted in the database (llm_usage) so a restart remembers.
+    Minute limits: wait and say so. Daily limits: DailyLimit (stop, continue tomorrow).
+    ponytail: the day is a rolling 24 hours; Groq's exact reset time is not documented."""
+
+    def __init__(self, conn: sqlite3.Connection, provider: str, rpm: int, rpd: int, tpm: int,
+                 tpd: int, clock: Callable[[], float] = time.time,
+                 sleep: Callable[[float], None] = time.sleep,
+                 say: Callable[[str], None] = print):
+        self.conn, self.provider = conn, provider
+        self.rpm, self.rpd, self.tpm, self.tpd = rpm, rpd, tpm, tpd
+        self.clock, self.sleep, self.say = clock, sleep, say
+
+    def _used(self, since: float) -> tuple[int, int, float | None]:
+        r = self.conn.execute("SELECT COUNT(*), COALESCE(SUM(tokens), 0), MIN(at) FROM llm_usage "
+                              "WHERE provider = ? AND at > ?", (self.provider, since)).fetchone()
+        return r[0], r[1], r[2]
+
+    def acquire(self, estimate: int) -> None:
+        if estimate > self.tpm:
+            raise AccountStop(f"one call needs about {estimate} tokens but the limit is "
+                              f"{self.tpm} a minute: use --batch 1 or a smaller batch")
+        for _ in range(1000):
+            now = self.clock()
+            d_calls, d_tokens, _ = self._used(now - 86_400)
+            if d_calls >= self.rpd or d_tokens + estimate > self.tpd:
+                raise DailyLimit(f"daily limit reached ({d_calls}/{self.rpd} calls, "
+                                 f"{d_tokens}/{self.tpd} tokens): nothing was changed, "
+                                 "continue tomorrow")
+            m_calls, m_tokens, oldest = self._used(now - 60)
+            if m_calls < self.rpm and m_tokens + estimate <= self.tpm:
+                return
+            wait = max(1, int((oldest or now) + 60 - now) + 1)
+            self.say(f"waiting {wait} seconds (free plan: {self.rpm} calls and "
+                     f"{self.tpm} tokens a minute)")
+            self.sleep(wait)
+        raise AccountStop("could not stay under the free-plan limits")
+
+    def record(self, tokens: int) -> None:
+        with self.conn:
+            self.conn.execute("INSERT INTO llm_usage (provider, at, tokens) VALUES (?, ?, ?)",
+                              (self.provider, self.clock(), tokens))
+
+
+def real_post(url: str, headers: dict, body: dict):
+    import requests
+    return requests.post(url, headers=headers, json=body, timeout=120)
+
+
+class GroqProvider(Provider):
+    """Groq's OpenAI-compatible chat API: strict json_schema, low reasoning effort, no tools."""
+    name = "groq"
+
+    def __init__(self, api_key: str, limiter: Limiter | None = None, post=real_post,
+                 sleep: Callable[[float], None] = time.sleep,
+                 say: Callable[[str], None] = print):
+        self._key, self.limiter, self.post = api_key, limiter, post
+        self.sleep, self.say = sleep, say
+
+    def complete(self, *, model, system, blocks, history, schema_model, max_tokens, effort,
+                 estimate) -> Reply:
+        messages = [{"role": "system", "content": system},
+                    {"role": "user", "content": "\n\n".join(t for t, _ in blocks)}]
+        messages += [{"role": r, "content": t} for r, t in history]
+        body = {
+            "model": model, "messages": messages,
+            "max_completion_tokens": max_tokens + GROQ_REASONING_ROOM,  # room to think
+            "reasoning_effort": "low" if effort in ("low", "minimal") else effort,
+            "include_reasoning": False,
+            "response_format": {"type": "json_schema", "json_schema": {
+                "name": schema_model.__name__, "strict": True,
+                "schema": strict_schema(schema_model)}},
+        }
+        est = estimate + GROQ_REASONING_ROOM
+        headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
+        for attempt in range(1, 5):
+            if self.limiter:
+                self.limiter.acquire(est)
+            try:
+                resp = self.post(GROQ_URL, headers, body)
+            except Exception as e:  # network errors; the headers (key) are never shown
+                raise AccountStop(f"cannot reach the API (network: {type(e).__name__}): "
+                                  "try again later") from None
+            if resp.status_code != 429:
+                break
+            if _DAY_WORDS.search(self._message(resp)):
+                raise DailyLimit("Groq daily limit reached: nothing was changed, "
+                                 "continue tomorrow")
+            if attempt == 4:
+                raise AccountStop("Groq minute limit still reached after 3 waits: "
+                                  "try again later")
+            wait = self._retry_after(resp)
+            self.say(f"waiting {wait} seconds (Groq said: too many requests)")
+            self.sleep(wait)
+        return self._reply(resp)
+
+    @staticmethod
+    def _message(resp) -> str:
+        try:
+            return " ".join(str(resp.json().get("error", {}).get("message", "")).split())[:300]
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _retry_after(resp) -> int:
+        try:
+            return max(1, int(float(resp.headers.get("retry-after", 20))) + 1)
+        except (TypeError, ValueError):
+            return 21
+
+    def _reply(self, resp) -> Reply:
+        code = resp.status_code
+        if code != 200:
+            if code == 401:
+                raise AccountStop("the API key was not accepted (401): check GROQ_API_KEY")
+            if code == 403:
+                raise AccountStop("this API key may not use this model (403)")
+            if code >= 500:
+                raise AccountStop(f"the API is down ({code}): try again later")
+            raise AccountStop(f"the API refused the request ({code}): {self._message(resp)}")
+        data = resp.json()
+        choice = data["choices"][0]
+        usage = data.get("usage", {})
+        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        prompt = usage.get("prompt_tokens", 0) or 0
+        out_tokens = usage.get("completion_tokens", 0) or 0
+        if self.limiter:
+            self.limiter.record(prompt + out_tokens)
+        stop = "length" if choice.get("finish_reason") == "length" else "end"
+        return Reply(choice["message"].get("content") or "", stop, max(0, prompt - cached),
+                     out_tokens, cached, 0)
+
+
+def provider_name(client) -> str:
+    return getattr(client, "name", "anthropic")
+
+
+def as_provider(client) -> Provider:
+    """A Provider, or a plain Anthropic client (what the tests pass in)."""
+    return client if isinstance(client, Provider) else AnthropicProvider(client)
+
+
 def make_client(settings) -> "anthropic.Anthropic":
     """Only the key in .env is used. Its value is never printed or logged."""
     if settings.anthropic_api_key is None:
@@ -82,38 +341,16 @@ def make_client(settings) -> "anthropic.Anthropic":
                                max_retries=2)
 
 
-def _send(client, request: dict):
-    """Most specific error first. Messages name the problem, never the key."""
-    try:
-        return client.messages.create(**request)
-    except anthropic.AuthenticationError:
-        raise AccountStop("the API key was not accepted (401): check ANTHROPIC_API_KEY") from None
-    except anthropic.PermissionDeniedError:
-        raise AccountStop("this API key may not use this model (403)") from None
-    except anthropic.RateLimitError:
-        raise AccountStop("rate limit or spend cap reached (429): try again later") from None
-    except anthropic.OverloadedError:
-        raise AccountStop("the API is overloaded (529): try again later") from None
-    except anthropic.InternalServerError as e:
-        raise AccountStop(f"the API is down ({e.status_code}): try again later") from None
-    except anthropic.APIStatusError as e:
-        if e.status_code == 402:
-            raise AccountStop("no credit or a billing problem (402): check the Console") from None
-        raise AccountStop(f"the API refused the request ({e.status_code}, "
-                          f"{type(e).__name__}): nothing was changed") from None
-    except anthropic.APIConnectionError:
-        raise AccountStop("cannot reach the API (network): try again later") from None
-
-
-def _usage(resp) -> tuple[int, int]:
-    u = resp.usage
-    inp = (getattr(u, "input_tokens", 0) or 0) + (getattr(u, "cache_read_input_tokens", 0) or 0) \
-        + (getattr(u, "cache_creation_input_tokens", 0) or 0)
-    return inp, getattr(u, "output_tokens", 0) or 0
-
-
-def _text(resp) -> str:
-    return next((b.text for b in resp.content if getattr(b, "type", None) == "text"), "")
+def make_provider(settings, conn: sqlite3.Connection,
+                  say: Callable[[str], None] = print) -> Provider:
+    """The provider chosen by LLM_PROVIDER. Keys come only from the .env settings."""
+    if settings.llm_provider == "groq":
+        if settings.groq_api_key is None:
+            raise AccountStop("GROQ_API_KEY is not set in .env")
+        limiter = Limiter(conn, "groq", settings.groq_rpm, settings.groq_rpd,
+                          settings.groq_tpm, settings.groq_tpd, say=say)
+        return GroqProvider(settings.groq_api_key.get_secret_value(), limiter, say=say)
+    return AnthropicProvider(make_client(settings))
 
 
 @dataclass
@@ -128,35 +365,30 @@ def call_agent(client, *, model: str, system: str, context: str, untrusted: str 
                effort: str = "low",
                check: Callable[[BaseModel], str | None] | None = None) -> Answer:
     """Call one agent. Returns Answer(data=None) after one failed retry."""
-    blocks = [{"type": "text", "text": f"<context>\n{context}\n</context>",
-               "cache_control": {"type": "ephemeral"}}]
-    if untrusted is not None:
-        blocks.append({"type": "text", "text": f"{UNTRUSTED_NOTE}\n<untrusted_company_text>\n"
-                                               f"{untrusted}\n</untrusted_company_text>"})
-    messages = [{"role": "user", "content": blocks}]
-    base = {
-        "model": model,
-        "max_tokens": max_tokens,
-        "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
-        "output_config": {"effort": effort,
-                          "format": {"type": "json_schema", "schema": api_schema(output_model)}},
-    }
+    provider = as_provider(client)
+    blocks = [(f"<context>\n{context}\n</context>", True)]
+    if untrusted is not None:  # last, wrapped, and said to be data
+        blocks.append((f"{UNTRUSTED_NOTE}\n<untrusted_company_text>\n{untrusted}\n"
+                       "</untrusted_company_text>", False))
+    history: list[tuple[str, str]] = []
     chars = len(system) + len(context) + len(untrusted or "")
     answer = Answer(None)
     for attempt in (1, 2):
-        budget.check(estimate_tokens(chars, max_tokens))
-        resp = _send(client, {**base, "messages": messages})
-        inp, out = _usage(resp)
-        budget.add(inp, out)
-        answer.input_tokens += inp
-        answer.output_tokens += out
-        text = _text(resp)
+        estimate = estimate_tokens(chars, max_tokens)
+        budget.check(estimate)
+        reply = provider.complete(model=model, system=system, blocks=blocks, history=history,
+                                  schema_model=output_model, max_tokens=max_tokens,
+                                  effort=effort, estimate=estimate)
+        budget.add(reply.input_tokens, reply.output_tokens, reply.cached_tokens,
+                   reply.cache_write_tokens)
+        answer.input_tokens += reply.input_tokens + reply.cached_tokens + reply.cache_write_tokens
+        answer.output_tokens += reply.output_tokens
         error = None
-        if resp.stop_reason in ("refusal", "max_tokens"):
-            error = f"the answer stopped early ({resp.stop_reason})"
+        if reply.stop_reason in ("refusal", "length"):
+            error = f"the answer stopped early ({reply.stop_reason})"
         else:
             try:
-                data = output_model.model_validate_json(text)
+                data = output_model.model_validate_json(reply.text)
                 error = check(data) if check else None
                 if error is None:
                     answer.data = data
@@ -165,12 +397,10 @@ def call_agent(client, *, model: str, system: str, context: str, untrusted: str 
                 error = "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}"
                                   for x in e.errors(include_input=False, include_url=False))
         if attempt == 1:
-            chars += len(text) + len(error) + 200
-            messages = messages + [
-                {"role": "assistant", "content": text or "(empty answer)"},
-                {"role": "user", "content": f"That answer was not valid: {error}. Answer "
-                                            "again with JSON that matches the schema."},
-            ]
+            chars += len(reply.text) + len(error) + 200
+            history = [("assistant", reply.text or "(empty answer)"),
+                       ("user", f"That answer was not valid: {error}. Answer again with "
+                                "JSON that matches the schema.")]
     return answer
 
 
@@ -178,9 +408,14 @@ def call_agent(client, *, model: str, system: str, context: str, untrusted: str 
 
 def cache_key(agent: str, model: str, prompt_version: str, profile_version: str,
               item: dict) -> str:
+    """model is "provider:model" (see tag()), so a new provider or model never reuses answers."""
     blob = json.dumps([agent, model, prompt_version, profile_version, item],
                       sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def tag(client, model: str) -> str:
+    return f"{provider_name(client)}:{model}"
 
 
 def cache_get(conn: sqlite3.Connection, key: str) -> str | None:

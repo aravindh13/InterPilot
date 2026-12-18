@@ -7,11 +7,19 @@ from typing import Literal
 
 import yaml
 from dotenv import dotenv_values
-from pydantic import BaseModel, Field, SecretStr, ValidationError, field_validator
+from pydantic import (BaseModel, Field, SecretStr, ValidationError, field_validator,
+                      model_validator)
 
 ROOT = Path(__file__).resolve().parent.parent
 
-KEY_FIELDS = ("anthropic_api_key", "outscraper_api_key", "apify_token", "skrapp_api_key")
+KEY_FIELDS = ("anthropic_api_key", "groq_api_key", "outscraper_api_key", "apify_token",
+              "skrapp_api_key")
+
+# Default model of every agent, per provider (each can be changed in .env).
+DEFAULT_MODELS = {
+    "anthropic": {"scout_model": "claude-haiku-5-5", "strategy_model": "claude-sonnet-5-5"},
+    "groq": {"scout_model": "openai/gpt-oss-120b", "strategy_model": "openai/gpt-oss-120b"},
+}
 
 
 class ConfigError(Exception):
@@ -27,11 +35,19 @@ class Settings(BaseModel):
     region: list[str] = ["Chennai", "Bengaluru", "Puducherry", "Coimbatore"]
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
 
-    scout_model: str = "claude-haiku-5-5"
-    strategy_model: str = "claude-sonnet-5-5"
+    llm_provider: Literal["anthropic", "groq"] = "anthropic"
+    scout_model: str = ""      # empty = the provider's default (DEFAULT_MODELS)
+    strategy_model: str = ""
     max_tokens_per_run: int = Field(default=100_000, ge=1_000)  # AI tokens, one command
 
+    # Groq free plan limits (openai/gpt-oss-120b). Change them if your plan differs.
+    groq_rpm: int = Field(default=10, ge=1)         # calls a minute
+    groq_rpd: int = Field(default=100, ge=1)        # calls a day
+    groq_tpm: int = Field(default=8_000, ge=1)      # tokens a minute
+    groq_tpd: int = Field(default=200_000, ge=1)    # tokens a day
+
     anthropic_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
     outscraper_api_key: SecretStr | None = None
     apify_token: SecretStr | None = None
     skrapp_api_key: SecretStr | None = None
@@ -40,6 +56,17 @@ class Settings(BaseModel):
     gmail_token_file: Path = ROOT / "private" / "gmail_token.json"
     db_path: Path = ROOT / "out" / "tracker.db"
     log_path: Path = ROOT / "out" / "log.jsonl"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_models(cls, v):
+        if isinstance(v, dict):
+            defaults = DEFAULT_MODELS.get(v.get("llm_provider") or "anthropic", {})
+            v = {**v}
+            for name, model in defaults.items():
+                if not str(v.get(name) or "").strip():
+                    v[name] = model
+        return v
 
     @field_validator(*KEY_FIELDS, mode="before")
     @classmethod

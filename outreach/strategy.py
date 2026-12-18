@@ -305,7 +305,9 @@ def main(argv: list[str] | None = None) -> None:
     settings = load_settings()
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
-        new = suggest(llm.make_client(settings), profile, current, budget,
+        conn = db.connect(settings.db_path)
+        db.init_db(conn)
+        new = suggest(llm.make_provider(settings, conn), profile, current, budget,
                       settings.strategy_model)
     except db.Stop as e:
         print(f"stopped: {e} (nothing changed)")

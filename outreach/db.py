@@ -104,6 +104,13 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   at            TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS llm_usage (   -- one row per AI call: free-plan limits survive a restart
+  id        INTEGER PRIMARY KEY,
+  provider  TEXT NOT NULL,
+  at        REAL NOT NULL,                -- unix time
+  tokens    INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS flags (
   name   TEXT PRIMARY KEY,
   value  TEXT NOT NULL,
@@ -112,7 +119,7 @@ CREATE TABLE IF NOT EXISTS flags (
 """
 
 TABLES = ("companies", "pages", "sentences", "facts", "contacts",
-          "mails", "events", "llm_calls", "flags")
+          "mails", "events", "llm_calls", "llm_usage", "flags")
 
 # SYSTEM_DESIGN.md 3.2. done, dropped and held are final: no code moves them on.
 _PIPELINE = ["new", "cleaned", "read", "scouted", "has_contact", "written", "done"]
