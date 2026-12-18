@@ -102,6 +102,12 @@ under 50 people: founder or CTO; 50-200: the field's lead (engineering, AI, visi
 over 200: recruiter.
 Work contacts only; no personal numbers or bought lists.
 With no name: "Hi [Company] team".
+As built in Phase 5 (SYSTEM_DESIGN.md 3.13): emails only from the company's own pages
+(mailto or visible text, with the page URL as proof), never guessed, a hidden email is held,
+the domain must match and have an MX record. Best first: a named person with a fitting
+role, then careers/jobs/hr, then hello/contact/info. Never noreply, privacy, legal,
+grievance, support, security, abuse, press or billing. Skrapp only with a key, for a score
+of 8+, max 5 lookups a run.
 
 ## Sending
 - Gmail API from a personal Gmail, not an EQOVE, WOW AI or college address.

@@ -78,7 +78,7 @@ Capitals = AI. Everything else is plain code. `run.py` calls the steps in order.
 | `strategy.py` | load and check `private/strategy.yaml` (3.11): fields, support, no safety keys |
 | `scout.py` | batch 5 companies per call, quote check, score rules (3.12) |
 | `refresh.py` | score again after the resume or strategy changed (3.12) |
-| `contact.py` | find and check emails |
+| `contact.py` | find and check emails on the company's own pages; `add` and `list` commands (3.13) |
 | `write.py`, `check.py` | Writer, code checks, Checker, one fix |
 | `approve.py` | show each ready mail in the terminal, Aravind decides |
 | `send.py` | the only sender. Guards, limits, gaps, follow-ups |
@@ -206,6 +206,12 @@ Added in Phase 2: `companies.import_json TEXT` keeps what the import file said
 (address, categories, description, stipend, notes). Emails and phone numbers are never
 stored there. `init_db` adds the column to an older database.
 
+Added in Phase 5 (also added by `init_db` to an older database): `companies.contact_json`
+(what contact.py checked: pages with their status, emails found and why each was used or
+not, hidden-email pages, MX result; never page snippets or phone numbers);
+`contacts.found_by` (`site`, `skrapp` or `hand`) and `contacts.mx` (the MX host that
+passed); table `skrapp_lookups` (every paid lookup, unique per name and domain).
+
 Added in Phase 4 (also added by `init_db` to an older database):
 - `companies.can_pay_why`: the company's own sentence that set `can_pay = 1`.
 - `companies.decided_by`: `rule` (final) or `score` (Scout's decision, can be scored
@@ -223,6 +229,8 @@ new ─> cleaned ─> read ─> scouted ─> has_contact ─> written ─> done
 - `dropped` = will never be mailed (training institute, unpaid, score < 6 ...).
 - `held` = could be mailed if Aravind fixes something (no verified contact, no fact,
   bad JSON twice). `status.py` lists held companies with the reason.
+- A hold made by `contact.py` has `decided_by = 'contact'`: only a contact added by hand
+  (`python -m outreach.contact add`) or a person's release moves it on. `refresh` ignores it.
 - Only a person takes a company out of `held`:
   `python -m outreach.db release ID STAGE "note"`, back to new, cleaned, read or
   scouted. No pipeline step calls `release` (a test checks this). `dropped` stays final.
@@ -696,6 +704,52 @@ decisions, companies in `contacted.csv`, companies with a `sending` / `sent` / `
 mail, or anything past `scouted`. It shows the count and estimated tokens and asks
 y/N; then picks sentences again from saved pages, reopens them to `read`
 (`db.reopen_for_rescore`) and runs Scout on those ids only. No change = 0 tokens.
+
+### 3.13 Contacts (`contact.py`, Phase 5)
+`python -m outreach.contact [--limit N] [--estimate]`: `scouted` -> `has_contact` or `held`.
+No AI. All the main work is in functions that return results (`run`, `contact_company`,
+`add_by_hand`, `missing`); only `main()` prints.
+
+**Finding emails.** The company's saved pages are read again through the same `Fetcher` as
+`read.py` (robots.txt, 3-5 s gaps, private-address refusal, same site only), because the
+saved text has footers and links removed. At most 2 more pages: the first contact-like and
+first team-like same-site link (a long headline is not a menu link). Nothing is written to
+`pages`. Emails come from `mailto:` links and visible text, with the exact page URL as proof.
+- Never guessed (no first@company). A hidden email (`name [at] company`, `(at)`/`(dot)`,
+  Cloudflare protection) is never decoded: held "email hidden on page: check by hand".
+- The email domain must be the company domain or a subdomain; personal domains (gmail ...)
+  are refused. Phone numbers are never read or saved.
+- Never used: noreply, privacy, legal, grievance, support, security, abuse, press, billing.
+- Held if the email is used by another company, is in `contacted.csv`, or the company or
+  its domain is in `do_not_contact` (those holds are `rule`, the rest `contact`).
+- MX record check through DNS-over-HTTPS (Cloudflare, then Google; no new package). Their
+  mail server is never contacted. Not reachable and online: held "MX check failed";
+  offline: `Stop`, nothing changed.
+
+**Choosing.** Best first: a named person whose role fits the field's `contact_roles` and
+the team size (under 50 founder/CTO, 50-200 the field's lead, over 200 recruiter); then
+careers / jobs / hr; then hello / contact / info. Anything else (sales@, unlinked
+personal-looking addresses) is not used: held "no fitting email". Name and role are saved
+only when the page clearly ties them to that email (one name line, one role line, no other
+email close by, the name in the address); otherwise empty and the mail says "Hi [Company]
+team". Max 2 contacts; rank 2 is a backup and is not mailed in this phase.
+
+**Skrapp** (optional, paid): off when `SKRAPP_API_KEY` is empty. Used only when the site gave
+no usable email, the score is 8 or more, and a named person with a fitting role is on the
+site. At most `SKRAPP_MAX_PER_RUN` (5) lookups per run; every lookup is saved in
+`skrapp_lookups`; only an email Skrapp marks `valid` is accepted, and it must still pass
+the domain and MX checks. Its `source_url` is the page naming the person.
+
+**By hand.** `contact add COMPANY_ID --email E --source URL [--name N] [--role R]` uses the
+same checks (the source page is not fetched) for a scouted company or one held for a
+contact. `contact list` shows companies without a contact: score, reason, careers page and
+a LinkedIn people-search link to open yourself; the code never opens LinkedIn.
+
+**Crash and rerun.** Contacts are written in one commit before the move. A rerun, or a
+company scored again, finds its contacts, makes no fetches and keeps them.
+
+**Refresh.** `refresh` also scores again companies at `has_contact` that have no mail
+(`db.reopen_for_rescore`); their contact rows are kept.
 
 ## 4. Scale and reliability
 

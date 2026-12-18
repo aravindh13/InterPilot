@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS companies (
   reason      TEXT,
   updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
   import_json TEXT,                     -- what the import file said; never emails or phones
+  contact_json TEXT,                    -- what contact.py checked (pages, emails, MX); no phones
   can_pay_why TEXT,                     -- the company's own sentence that set can_pay = 1
   decided_by  TEXT,                     -- 'rule' (final) or 'score' (can be scored again)
   profile_version TEXT                  -- profile + strategy version Scout scored with
@@ -61,9 +62,23 @@ CREATE TABLE IF NOT EXISTS contacts (
   name        TEXT,
   role        TEXT,
   email       TEXT NOT NULL UNIQUE,
-  source_url  TEXT NOT NULL,
+  source_url  TEXT NOT NULL,            -- where we found it: proof
+  found_by    TEXT CHECK (found_by IN ('site','skrapp','hand')),
+  mx          TEXT,                     -- the MX host that showed the domain can receive mail
   rank        INTEGER NOT NULL CHECK (rank IN (1, 2)),
   UNIQUE (company_id, rank)
+);
+
+CREATE TABLE IF NOT EXISTS skrapp_lookups (   -- every paid lookup, so nothing is paid twice
+  id          INTEGER PRIMARY KEY,
+  company_id  INTEGER NOT NULL REFERENCES companies(id),
+  full_name   TEXT NOT NULL,
+  domain      TEXT NOT NULL,
+  http_status INTEGER NOT NULL,
+  email       TEXT,
+  quality     TEXT,
+  at          TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (full_name, domain)
 );
 
 CREATE TABLE IF NOT EXISTS mails (
@@ -119,7 +134,7 @@ CREATE TABLE IF NOT EXISTS flags (
 """
 
 TABLES = ("companies", "pages", "sentences", "facts", "contacts",
-          "mails", "events", "llm_calls", "llm_usage", "flags")
+          "mails", "events", "llm_calls", "llm_usage", "skrapp_lookups", "flags")
 
 # SYSTEM_DESIGN.md 3.2. done, dropped and held are final: no code moves them on.
 _PIPELINE = ["new", "cleaned", "read", "scouted", "has_contact", "written", "done"]
@@ -133,10 +148,16 @@ RELEASE_TO = {"new", "cleaned", "read", "scouted"}
 # Columns a step may set while moving a company. Names are checked, never pasted in raw.
 _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring",
            "can_pay", "code_score", "scout_json", "score", "reason", "import_json",
-           "can_pay_why", "decided_by", "profile_version"}
+           "can_pay_why", "decided_by", "profile_version", "contact_json"}
 
 # Added after Phase 1: init_db adds them to an older tracker.db.
-_LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version")
+_LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
+                  "contact_json")
+# contacts columns added in Phase 5 (a CHECK is allowed in ADD COLUMN; old rows are NULL)
+_LATER_CONTACT_COLUMNS = {
+    "found_by": "TEXT CHECK (found_by IN ('site','skrapp','hand'))",
+    "mx": "TEXT",
+}
 
 
 class Drop(Exception):
@@ -180,6 +201,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         for col in _LATER_COLUMNS:
             if col not in cols:
                 conn.execute(f"ALTER TABLE companies ADD COLUMN {col} TEXT")
+        ccols = {r[1] for r in conn.execute("PRAGMA table_info(contacts)")}
+        for col, decl in _LATER_CONTACT_COLUMNS.items():
+            if col not in ccols:
+                conn.execute(f"ALTER TABLE contacts ADD COLUMN {col} {decl}")
 
 
 def clean_domain(domain: str | None) -> str | None:
@@ -264,8 +289,12 @@ def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> 
                        (company_id,)).fetchone()
     if row is None:
         raise ValueError(f"no company with id {company_id}")
-    ok = row["stage"] == "scouted" or (row["stage"] in ("held", "dropped")
-                                       and row["decided_by"] == "score")
+    no_mail = conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM contacts c JOIN mails m ON m.contact_id = c.id "
+        "WHERE c.company_id = ?)", (company_id,)).fetchone()[0]
+    ok = (row["stage"] == "scouted"
+          or (row["stage"] == "has_contact" and no_mail)   # contacts rows are kept
+          or (row["stage"] in ("held", "dropped") and row["decided_by"] == "score"))
     if not ok:
         raise ValueError(f"company {company_id} ({row['stage']}, {row['decided_by']}) "
                          "cannot be scored again")
@@ -274,6 +303,28 @@ def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> 
             "UPDATE companies SET stage = 'read', reason = ?, decided_by = NULL, "
             "updated_at = datetime('now') WHERE id = ? AND stage = ?",
             (note, company_id, row["stage"]))
+
+
+def contact_by_hand(conn: sqlite3.Connection, company_id: int, contact: dict) -> int:
+    """Add a contact and move the company to has_contact in one transaction. ONLY for
+    `python -m outreach.contact add`, a person's command, never for a pipeline step.
+    Works for a scouted company, or one held for a contact (decided_by 'contact')."""
+    cols = {"company_id": company_id, **contact}
+    bad = set(cols) - {"company_id", "name", "role", "email", "source_url", "found_by", "mx",
+                       "rank"}
+    if bad:
+        raise ValueError(f"unknown contact fields: {sorted(bad)}")
+    with conn:
+        cur = conn.execute(
+            f"INSERT INTO contacts ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+            tuple(cols.values()))
+        moved = conn.execute(
+            "UPDATE companies SET stage = 'has_contact', decided_by = NULL, reason = NULL, "
+            "updated_at = datetime('now') WHERE id = ? AND (stage = 'scouted' OR "
+            "(stage = 'held' AND decided_by = 'contact'))", (company_id,)).rowcount
+        if moved != 1:
+            raise ValueError(f"company {company_id} is not scouted or held for a contact")
+    return cur.lastrowid
 
 
 def step_one(conn: sqlite3.Connection, row: sqlite3.Row, stage: str, next_stage: str,

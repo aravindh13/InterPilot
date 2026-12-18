@@ -39,6 +39,7 @@ class Settings(BaseModel):
     scout_model: str = ""      # empty = the provider's default (DEFAULT_MODELS)
     strategy_model: str = ""
     max_tokens_per_run: int = Field(default=100_000, ge=1_000)  # AI tokens, one command
+    skrapp_max_per_run: int = Field(default=5, ge=0, le=50)  # paid lookups, one run
 
     # Groq free plan limits (openai/gpt-oss-120b). Change them if your plan differs.
     groq_rpm: int = Field(default=10, ge=1)         # calls a minute

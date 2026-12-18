@@ -4,8 +4,9 @@
 
 Picks only Scout decisions made with an older profile version: 'scouted' companies, and
 'held' / 'dropped' ones whose decision came from the score (decided_by = 'score').
-Never touches rule drops or rule holds, companies in contacted.csv, companies with a
-mail that is sending / sent / stuck, or anything past 'scouted'. Uses saved pages only
+Also 'has_contact' companies that have no mail yet (their contacts are kept; contact.py
+checks them again). Never touches rule drops or rule holds, companies in contacted.csv,
+companies with any mail, or anything past has_contact. Uses saved pages only
 (no website visits), shows the count and tokens, and asks before spending anything.
 """
 
@@ -36,7 +37,9 @@ def plan_refresh(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
     version = profile_version(profile, strategy)
     rows = conn.execute(
         "SELECT * FROM companies WHERE profile_version IS NOT NULL AND profile_version != ? "
-        "AND (stage = 'scouted' OR (stage IN ('held', 'dropped') AND decided_by = 'score')) "
+        "AND (stage = 'scouted' OR (stage IN ('held', 'dropped') AND decided_by = 'score') "
+        "OR (stage = 'has_contact' AND id NOT IN (SELECT c.company_id FROM contacts c "
+        "JOIN mails m ON m.contact_id = c.id))) "
         "AND id NOT IN (SELECT c.company_id FROM contacts c JOIN mails m "
         f"ON m.contact_id = c.id WHERE m.status IN ({','.join('?' * len(_SENT))})) "
         "ORDER BY id", (version, *_SENT)).fetchall()

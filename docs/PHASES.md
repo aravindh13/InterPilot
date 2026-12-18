@@ -46,7 +46,7 @@ its own.
   - Done when: a fake quote is dropped; bad JSON is held; a rerun makes 0 new AI calls
   - Prompt: Build Phase 4 from docs/PHASES.md using SYSTEM_DESIGN.md 3.4 and AGENT_SPECS.md. Use a fake AI client in tests.
 
-- [ ] **Phase 5 - Contacts** (R6)
+- [x] **Phase 5 - Contacts** (R6) - done 18 Dec 2026, 344 tests pass; live check on the 5 sample companies: 1 contact (RevRag, source page 200), 4 held with reasons
   - Build: `contact.py`: site and job post emails, optional Skrapp, source URL, max 2
   - Roles: the matched field's `contact_roles` from `strategy.yaml`, then company size
   - Done when: each email has a source URL; no verified contact means held
