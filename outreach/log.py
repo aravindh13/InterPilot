@@ -9,11 +9,17 @@ from outreach.config import ROOT
 
 LOG_PATH = ROOT / "out" / "log.jsonl"
 IST = ZoneInfo("Asia/Kolkata")
-_SECRET_WORDS = ("key", "token", "secret", "password")
+# A field is secret if one of its "_" words is one of these: api_key, apify_token and
+# auth_token are masked; input_tokens, output_tokens and keywords are not.
+_SECRET_WORDS = {"key", "token", "secret", "password", "apikey"}
+
+
+def _secret(name: str) -> bool:
+    return any(w in _SECRET_WORDS for w in name.lower().replace("-", "_").split("_"))
 
 
 def _mask(name: str, value):
-    if any(w in name.lower() for w in _SECRET_WORDS):
+    if _secret(name):
         return "***"
     if isinstance(value, dict):
         return {k: _mask(str(k), v) for k, v in value.items()}

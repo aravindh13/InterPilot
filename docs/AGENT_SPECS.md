@@ -5,7 +5,7 @@ Code counts words, characters and limits, not AI. The models below are not run y
 
 | Agent | Version | Model | Gets | Must not get |
 |---|---|---|---|---|
-| Strategy | 1 (Phase 4) | strong | `strategy.allowed_profile(profile)` only | `code_only`, `target_not_achieved`, any website text |
+| Strategy | 1 (Phase 4, `strategy --suggest`) | strong (`STRATEGY_MODEL`) | `strategy.allowed_profile(profile)` (an allow-list) and the current field ids | `code_only`, `target_not_achieved`, anything off the allow-list, any website text |
 | Scout | 1 | small | 5-8 sentences, scoring rules, skills, the fields from `strategy.yaml` (fixed prompt part) | full resume |
 | Writer | 1 | strong | facts, the matched field's mail angle, demo offer and projects, goal, samples (tone only) | whole website |
 | Checker | 1 | small | mail, facts with quotes, resume | Writer's reasoning |
@@ -33,11 +33,29 @@ class Sentence(BaseModel):
     url: str
 
 
-class ScoutInput(BaseModel):
+class ProjectLine(BaseModel):
+    name: str
+    line: str        # one line from profile.yaml; experience lines carry their status
+
+
+class FieldBrief(BaseModel):
+    id: str
+    name: str
+    strong_match: str
+    keywords: list[str]
+
+
+class ScoutCompany(BaseModel):
     id: int
     company: str
     sentences: list[Sentence]
+
+
+class ScoutInput(BaseModel):          # one call: Aravind's side, then up to 5 companies
     my_skills: list[str]
+    my_projects: list[ProjectLine]
+    fields: list[FieldBrief]
+    companies: list[ScoutCompany] = Field(min_length=1, max_length=5)
 
 
 class Fact(BaseModel):
@@ -56,6 +74,10 @@ class ScoutOutput(BaseModel):
     best_project: str | None = None
     facts: list[Fact] = Field(default_factory=list, max_length=3)
     unsure: bool
+
+
+class ScoutBatchOutput(BaseModel):
+    results: list[ScoutOutput]        # each id exactly once; checked in code
 
 
 class Person(BaseModel):

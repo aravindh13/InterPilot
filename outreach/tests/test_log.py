@@ -25,3 +25,14 @@ def test_keys_never_in_log(tmp_path):
     log("start", path=path, api_key=FAKE_KEY, nested={"apify_token": FAKE_KEY})
     log("start", path=path, settings=settings.model_dump())
     assert FAKE_KEY not in path.read_text(encoding="utf-8")
+
+
+def test_token_counts_shown_keys_masked(tmp_path):
+    path = tmp_path / "log.jsonl"
+    log("scout", path=path, input_tokens=1200, output_tokens=300, keywords=["ai"],
+        auth_token=FAKE_KEY, nested={"anthropic_api_key": FAKE_KEY, "client_secret": FAKE_KEY})
+    entry = json.loads(path.read_text(encoding="utf-8"))
+    assert entry["input_tokens"] == 1200 and entry["output_tokens"] == 300
+    assert entry["keywords"] == ["ai"]
+    assert entry["auth_token"] == "***"
+    assert FAKE_KEY not in path.read_text(encoding="utf-8")

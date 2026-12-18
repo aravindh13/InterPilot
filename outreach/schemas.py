@@ -17,11 +17,31 @@ class Sentence(Model):
     url: str
 
 
-class ScoutInput(Model):
+class ProjectLine(Model):
+    name: str
+    line: str  # one line from profile.yaml; an experience line always carries its status
+
+
+class FieldBrief(Model):
+    id: str
+    name: str
+    strong_match: str
+    keywords: list[str]
+
+
+class ScoutCompany(Model):
     id: int
     company: str
     sentences: list[Sentence]
+
+
+class ScoutInput(Model):
+    """One Scout call: Aravind's side (from the allowed profile and strategy.yaml),
+    then up to 5 companies. Company text is untrusted data."""
     my_skills: list[str]
+    my_projects: list[ProjectLine]
+    fields: list[FieldBrief]
+    companies: list[ScoutCompany] = Field(min_length=1, max_length=5)
 
 
 class Fact(Model):
@@ -40,6 +60,10 @@ class ScoutOutput(Model):
     best_project: str | None = None
     facts: list[Fact] = Field(default_factory=list, max_length=3)
     unsure: bool
+
+
+class ScoutBatchOutput(Model):
+    results: list[ScoutOutput]
 
 
 class Person(Model):

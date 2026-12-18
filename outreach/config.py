@@ -27,6 +27,10 @@ class Settings(BaseModel):
     region: list[str] = ["Chennai", "Bengaluru", "Puducherry", "Coimbatore"]
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
 
+    scout_model: str = "claude-haiku-5-5"
+    strategy_model: str = "claude-sonnet-5-5"
+    max_tokens_per_run: int = Field(default=100_000, ge=1_000)  # AI tokens, one command
+
     anthropic_api_key: SecretStr | None = None
     outscraper_api_key: SecretStr | None = None
     apify_token: SecretStr | None = None

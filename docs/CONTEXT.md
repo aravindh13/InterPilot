@@ -87,8 +87,14 @@ pay-to-intern, unpaid, duplicates, already contacted, own employers and their cl
 
 Code scores first and drops clear misses. If unsure, send to Scout, do not drop.
 
-**Round 3:** 8-10 full tailored mail; 6-7 short mail or careers page; below 6 skip.
-Hold if there is no verified contact or no real fact. Unknown pay stays in.
+**Round 3 (as built in Phase 4, SYSTEM_DESIGN.md 3.12).** Score = field_fit + match +
+known code points; best possible = score + every unknown point. First rule that fits:
+unsure or no real fact = hold; best possible below 6 = drop; score 6+ = scouted (8-10
+full mail, 6-7 short mail); field_fit + match = 5 = scouted with a short mail;
+field_fit + match = 3 or 4 = hold and list what is unknown; anything else = drop "weak
+match". Unknown pay stays unknown: `can_pay` is 1 only when the company's own page says
+it raised money or has customers (that sentence is saved), never 0 from missing data.
+Another company's funding news does not count.
 
 ## Who to contact
 First the matched field's `contact_roles` in `private/strategy.yaml`, then company size:
@@ -136,7 +142,9 @@ It can never change these safety rules, which are fixed in code:
 - **Tokens:** code first, only 5-8 sentences to Scout, 5 companies per call, cache results.
   Rough guess for 100 companies: 17k scoring + 60k for 20 mails. Not measured.
 - **Models:** small (Claude Haiku 5.5) for Scout, Checker, Reply Reader; stronger
-  (Claude Sonnet 5.5) for Writer and Coach.
+  (Claude Sonnet 5.5) for Writer, Coach and the strategy suggestion. Scout and strategy
+  models are settings (`SCOUT_MODEL`, `STRATEGY_MODEL`); `MAX_TOKENS_PER_RUN` caps one
+  command (default 100,000).
 
 ## CV versions
 One per field in `private/strategy.yaml` (`cv_version` = the field id). Today: AI agents,

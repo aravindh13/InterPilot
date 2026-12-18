@@ -125,8 +125,8 @@ def test_unknown_key_refused():
         parse_strategy(strategy(field(send_now=True)), PROFILE)
 
 
-@pytest.mark.parametrize("n", [0, 4])
-def test_one_to_three_fields(n):
+@pytest.mark.parametrize("n", [0, 5])
+def test_one_to_four_fields(n):
     data = {"version": 1, "fields": [field(f"f{i}") for i in range(n)]}
     with pytest.raises(StrategyError):
         parse_strategy(data, PROFILE)
@@ -152,3 +152,59 @@ def test_valid_field():
     assert valid_field("ai_agents", s)
     assert not valid_field("full_stack", s)
     assert not valid_field(None, s)
+
+
+def test_four_fields_allowed():
+    data = {"version": 1, "fields": [field(f"f{i}") for i in range(4)]}
+    assert len(parse_strategy(data, PROFILE).fields) == 4
+
+
+def test_experience_can_be_best_project():
+    f = field(best_projects=["EQOVE", "Agent Planner"])
+    f["supported_by"]["experience"] = ["EQOVE"]
+    assert parse_strategy(strategy(f), PROFILE).fields[0].best_projects[0] == "EQOVE"
+
+
+def test_experience_alone_is_not_support():
+    f = field(projects=(), best_projects=["EQOVE"])
+    f["supported_by"]["experience"] = ["EQOVE"]
+    with pytest.raises(StrategyError):
+        parse_strategy(strategy(f), PROFILE)
+
+
+def test_allowed_profile_is_an_allow_list():
+    profile = {
+        **PROFILE,
+        "location": "Tamil Nadu", "github": "https://github.com/x", "do_not_contact": ["EQOVE"],
+        "new_field_added_later": "secret plan",
+        "education": {"degree": "B.Tech", "college": "Some College", "cgpa": 8.88,
+                      "status": "3rd year"},
+        "experience": [{"company": "EQOVE", "role": "Founder", "status": "not live",
+                        "salary": "private"}],
+        "target_roles": ["AI Intern", "TODO"],
+        "projects": [{"name": "P", "details": "Built P.", "result": "TODO",
+                      "target_not_achieved": "targeting 50%", "budget": "x"}],
+    }
+    seen = allowed_profile(profile)
+    text = yaml.safe_dump(seen)
+    for banned in ("me@example.com", "0000000000", "Tamil Nadu", "github", "secret plan",
+                   "Some College", "8.88", "private", "targeting", "TODO", "budget",
+                   "do_not_contact", "Test"):
+        assert banned not in text, banned
+    assert seen["education"] == {"degree": "B.Tech", "status": "3rd year"}
+    assert seen["experience"][0]["status"] == "not live"
+    assert seen["projects"] == [{"name": "P", "details": "Built P."}]
+    assert seen["target_roles"] == ["AI Intern"]
+
+
+def test_profile_version_follows_profile_and_strategy():
+    from outreach.strategy import profile_version
+    s = parse_strategy(strategy(), PROFILE)
+    v1 = profile_version(PROFILE, s)
+    assert v1 == profile_version(copy.deepcopy(PROFILE), s)
+    changed = copy.deepcopy(PROFILE)
+    changed["skills"].append("Go")
+    assert profile_version(changed, s) != v1
+    changed_private = copy.deepcopy(PROFILE)
+    changed_private["code_only"]["phone"] = "1111111111"
+    assert profile_version(changed_private, s) == v1  # private fields never matter

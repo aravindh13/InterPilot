@@ -24,7 +24,10 @@ CREATE TABLE IF NOT EXISTS companies (
                 ('new','cleaned','read','scouted','has_contact','written','done','dropped','held')),
   reason      TEXT,
   updated_at  TEXT NOT NULL DEFAULT (datetime('now')),
-  import_json TEXT                      -- what the import file said; never emails or phones
+  import_json TEXT,                     -- what the import file said; never emails or phones
+  can_pay_why TEXT,                     -- the company's own sentence that set can_pay = 1
+  decided_by  TEXT,                     -- 'rule' (final) or 'score' (can be scored again)
+  profile_version TEXT                  -- profile + strategy version Scout scored with
 );
 
 CREATE TABLE IF NOT EXISTS pages (
@@ -122,23 +125,29 @@ RELEASE_TO = {"new", "cleaned", "read", "scouted"}
 
 # Columns a step may set while moving a company. Names are checked, never pasted in raw.
 _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring",
-           "can_pay", "code_score", "scout_json", "score", "reason", "import_json"}
+           "can_pay", "code_score", "scout_json", "score", "reason", "import_json",
+           "can_pay_why", "decided_by", "profile_version"}
+
+# Added after Phase 1: init_db adds them to an older tracker.db.
+_LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version")
 
 
 class Drop(Exception):
-    """Raise inside a run_step work function: drop this company for good, with a reason."""
+    """Raise inside a run_step work function: drop this company, with a reason.
+    kind "rule" is final; kind "score" may be scored again after the resume changes."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, kind: str = "rule", **fields):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.kind, self.fields = reason, kind, fields
 
 
 class Hold(Exception):
-    """Raise inside a run_step work function: hold this company for a person to look at."""
+    """Raise inside a run_step work function: hold this company for a person to look at.
+    kind as for Drop; fields are saved with the hold (e.g. a Scout score)."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, kind: str = "rule", **fields):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.kind, self.fields = reason, kind, fields
 
 
 class Stop(Exception):
@@ -158,11 +167,12 @@ def connect(path: Path | str) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
-    # Phase 2 added import_json; upgrade a database made before that.
+    # Columns added after Phase 1: upgrade a database made before them.
     cols = {r[1] for r in conn.execute("PRAGMA table_info(companies)")}
-    if "import_json" not in cols:
-        with conn:
-            conn.execute("ALTER TABLE companies ADD COLUMN import_json TEXT")
+    with conn:
+        for col in _LATER_COLUMNS:
+            if col not in cols:
+                conn.execute(f"ALTER TABLE companies ADD COLUMN {col} TEXT")
 
 
 def clean_domain(domain: str | None) -> str | None:
@@ -209,12 +219,14 @@ def move(conn: sqlite3.Connection, company_id: int, to: str, **fields) -> None:
         )
 
 
-def hold(conn: sqlite3.Connection, company_id: int, reason: str) -> None:
-    move(conn, company_id, "held", reason=reason)
+def hold(conn: sqlite3.Connection, company_id: int, reason: str, kind: str = "rule",
+         **fields) -> None:
+    move(conn, company_id, "held", reason=reason, decided_by=kind, **fields)
 
 
-def drop(conn: sqlite3.Connection, company_id: int, reason: str) -> None:
-    move(conn, company_id, "dropped", reason=reason)
+def drop(conn: sqlite3.Connection, company_id: int, reason: str, kind: str = "rule",
+         **fields) -> None:
+    move(conn, company_id, "dropped", reason=reason, decided_by=kind, **fields)
 
 
 def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str) -> None:
@@ -238,6 +250,48 @@ def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str)
         )
 
 
+def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> None:
+    """Send a Scout decision back to 'read' to be scored again (refresh command only,
+    after Aravind says yes). Only score decisions and 'scouted' rows, never rule ones."""
+    row = conn.execute("SELECT stage, decided_by FROM companies WHERE id = ?",
+                       (company_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"no company with id {company_id}")
+    ok = row["stage"] == "scouted" or (row["stage"] in ("held", "dropped")
+                                       and row["decided_by"] == "score")
+    if not ok:
+        raise ValueError(f"company {company_id} ({row['stage']}, {row['decided_by']}) "
+                         "cannot be scored again")
+    with conn:
+        conn.execute(
+            "UPDATE companies SET stage = 'read', reason = ?, decided_by = NULL, "
+            "updated_at = datetime('now') WHERE id = ? AND stage = ?",
+            (note, company_id, row["stage"]))
+
+
+def step_one(conn: sqlite3.Connection, row: sqlite3.Row, stage: str, next_stage: str,
+             work: Callable[[sqlite3.Row], dict | None], counts: dict[str, int]) -> None:
+    """One row of a step: move it, drop it or hold it. Stop and Ctrl+C pass through."""
+    try:
+        fields = work(row) or {}
+    except Stop:
+        raise
+    except Drop as d:
+        drop(conn, row["id"], d.reason, d.kind, **d.fields)
+        counts["dropped"] += 1
+        return
+    except Hold as h:
+        hold(conn, row["id"], h.reason, h.kind, **h.fields)
+        counts["held"] += 1
+        return
+    except Exception as e:
+        hold(conn, row["id"], f"{stage} error: {e}")
+        counts["held"] += 1
+        return
+    move(conn, row["id"], next_stage, **fields)
+    counts["moved"] += 1
+
+
 def run_step(conn: sqlite3.Connection, stage: str, next_stage: str,
              work: Callable[[sqlite3.Row], dict | None],
              limit: int | None = None) -> dict[str, int]:
@@ -247,24 +301,7 @@ def run_step(conn: sqlite3.Connection, stage: str, next_stage: str,
     counts = {"moved": 0, "dropped": 0, "held": 0}
     rows = rows_at_stage(conn, stage)
     for row in rows if limit is None else rows[:limit]:
-        try:
-            fields = work(row) or {}
-        except Stop:
-            raise
-        except Drop as d:
-            drop(conn, row["id"], d.reason)
-            counts["dropped"] += 1
-            continue
-        except Hold as h:
-            hold(conn, row["id"], h.reason)
-            counts["held"] += 1
-            continue
-        except Exception as e:
-            hold(conn, row["id"], f"{stage} error: {e}")
-            counts["held"] += 1
-            continue
-        move(conn, row["id"], next_stage, **fields)
-        counts["moved"] += 1
+        step_one(conn, row, stage, next_stage, work, counts)
     return counts
 
 

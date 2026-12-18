@@ -313,6 +313,13 @@ def to_page(resp: Resp, kind: str) -> Page:
     """Check one response and turn it into stored text. Never acts on what the page says."""
     import trafilatura
 
+    # Not HTML or too big: refuse before parsing (a 2 MB page takes seconds to parse).
+    ctype = resp.headers.get("content-type", "").lower()
+    if resp.status < 400 and ctype and "html" not in ctype:
+        return Page(resp.url, kind, False, None, f"not HTML ({ctype.split(';')[0].strip()})")
+    if resp.status < 400 and len(resp.body) > MAX_BYTES:
+        return Page(resp.url, kind, False, None, "over 2 MB")
+
     html = _decode(resp)
     parser = _Parser()
     try:
@@ -365,7 +372,9 @@ _SKIP_LINE = re.compile(r"cookie|privacy policy|terms of (use|service)|all right
 _INJECTION = re.compile(r"ignore (all |any |your |the |previous |prior |above |these )*"
                         r"(instructions|prompts?|rules)|disregard (all |any |previous )*"
                         r"instructions|system prompt|you are (now )?(an? )?(ai|assistant|"
-                        r"language model|chatbot)", re.I)
+                        r"language model|chatbot)|(give|award|assign) (this|the|our) "
+                        r"(company|startup|site) \d+ points|score this (company|startup)",
+                        re.I)
 _ATTRIBUTION = re.compile(r"[—–]\s*[A-Z][\w.]+")
 # "Says what the company does": a doing verb, or "is ... platform/company/tool".
 # A bare "is a" is not enough ("Every day is a new chance" says nothing), but
@@ -461,6 +470,34 @@ _NOT_HIRING = re.compile(r"\b(no (current |open )?(openings|positions|roles|vaca
 
 def careers_hiring(text: str) -> bool:
     return bool(_HIRING.search(text)) and not _NOT_HIRING.search(text)
+
+
+_PAY = re.compile(r"\b(raised|raises|raising|funding|funded|series [a-d]|seed round|"
+                  r"pre-seed|backed by|investors?|our customers|customers include|"
+                  r"clients include|paying customers|trusted by \d[\d,+]*)\b", re.I)
+_SELF = re.compile(r"\b(we|our|us)\b", re.I)
+
+
+def pay_signal(name: str, pages: list[Page]) -> str | None:
+    """The first sentence on the company's OWN pages saying it raised money or has
+    customers, and that is about this company (its name or we/our/us).
+    "OpenAI raised $6B" on a blog page does not count. None = unknown, never 0."""
+    word = main_word(name)
+    for page in pages:
+        if not page.ok:
+            continue
+        for line in page.text.splitlines():
+            for s in _SPLIT.split(line.strip()):
+                s = s.strip()
+                if not 20 <= len(s) <= 300 or not _PAY.search(s) or _INJECTION.search(s):
+                    continue
+                if s[:1] in "\"“‘'" or _ATTRIBUTION.search(s):
+                    continue  # a customer quote is not the company speaking
+                about_us = _SELF.search(s) or (word and re.search(rf"\b{re.escape(word)}\b",
+                                                                   s.lower()))
+                if about_us:
+                    return s
+    return None
 
 
 # ---------------------------------------------------------------- per company
@@ -579,7 +616,11 @@ def read_company(row, conn: sqlite3.Connection, f: Fetcher,
     hiring = row["hiring"]  # never set to 0 here
     if any(p.kind == "careers" and careers_hiring(p.text) for p in ok):
         hiring = 1
-    return {"hiring": hiring, "code_score": code_score(hiring, row["can_pay"], row["team_size"])}
+    can_pay, why = row["can_pay"], row["can_pay_why"]  # never set to 0 here
+    if can_pay is None and (why := pay_signal(row["name"], ok)):
+        can_pay = 1
+    return {"hiring": hiring, "can_pay": can_pay, "can_pay_why": why,
+            "code_score": code_score(hiring, can_pay, row["team_size"])}
 
 
 def run(conn: sqlite3.Connection, keywords: re.Pattern, f: Fetcher | None = None,

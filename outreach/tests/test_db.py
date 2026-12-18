@@ -163,15 +163,17 @@ def test_release_not_used_by_pipeline_steps():
     assert callers == []
 
 
-def test_old_database_gets_import_json(tmp_path):
+def test_old_database_gets_later_columns(tmp_path):
     path = tmp_path / "old.db"
     c = sqlite3.connect(path)
-    c.executescript(re.sub(r",\s*import_json TEXT[^\n]*", "", db.SCHEMA))  # Phase 1 schema
-    assert "import_json" not in {r[1] for r in c.execute("PRAGMA table_info(companies)")}
+    phase1 = re.sub(r",\s*import_json TEXT.*?(?=\n\);)", "", db.SCHEMA, count=1, flags=re.S)
+    c.executescript(phase1)  # Phase 1 schema: none of the later columns
+    cols = {r[1] for r in c.execute("PRAGMA table_info(companies)")}
+    assert not cols & set(db._LATER_COLUMNS)
     c.close()
     c = db.connect(path)
     db.init_db(c)
-    assert "import_json" in {r[1] for r in c.execute("PRAGMA table_info(companies)")}
+    assert set(db._LATER_COLUMNS) <= {r[1] for r in c.execute("PRAGMA table_info(companies)")}
     db.init_db(c)  # third time is still fine
 
 
@@ -188,3 +190,19 @@ def test_error_holds_only_that_row(conn):
     held = db.rows_at_stage(conn, "held")
     assert [r["id"] for r in held] == [a] and "site down" in held[0]["reason"]
     assert [r["id"] for r in db.rows_at_stage(conn, "cleaned")] == [b]
+
+
+def test_drop_kind_saved_and_reopen_only_score(conn):
+    a = db.add_company(conn, "A", "a.ai", "manual")
+    b = db.add_company(conn, "B", "b.ai", "manual")
+    for cid in (a, b):
+        for st in ("cleaned", "read"):
+            db.move(conn, cid, st)
+    db.drop(conn, a, "weak match", "score", score=3)
+    db.drop(conn, b, "unpaid", "rule")
+    row = conn.execute("SELECT * FROM companies WHERE id = ?", (a,)).fetchone()
+    assert (row["decided_by"], row["score"]) == ("score", 3)
+    db.reopen_for_rescore(conn, a, "resume changed")
+    assert conn.execute("SELECT stage FROM companies WHERE id = ?", (a,)).fetchone()[0] == "read"
+    with pytest.raises(ValueError):
+        db.reopen_for_rescore(conn, b, "resume changed")  # rule drops are final
