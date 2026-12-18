@@ -260,7 +260,7 @@ def test_rule_a_unsure_or_no_fact():
 
 
 def test_rule_b_best_possible_below_6():
-    assert rule(row(0, 500), out(1, 0), can_pay=0) == ("dropped", "best possible 1/10")
+    assert rule(row(0, 500), out(2, 1), can_pay=0) == ("dropped", "best possible 3/10")
 
 
 def test_rule_c_score_6_or_more():
@@ -277,8 +277,73 @@ def test_rule_e_ai_3_or_4_held_with_unknowns():
         ("held", "score 4/10; unknown: hiring, can pay, team size")
 
 
-def test_rule_f_weak_match():
-    assert rule(row(None, None), out(1, 1)) == ("dropped", "weak match")
+def test_rule_a2_weak_match_even_with_good_code_points():
+    good_row = row(1, 20)                                       # hiring and team are good
+    assert rule(good_row, out(0, 2), can_pay=1) == ("dropped", "weak match")   # field_fit 0
+    assert rule(good_row, out(1, 1), can_pay=1) == ("dropped", "weak match")   # ai 2, score 7
+    assert rule(good_row, out(2, 0), can_pay=1) == ("dropped", "weak match")
+    assert rule(good_row, out(2, 1), can_pay=1) == ("scouted", "full")         # ai 3 is enough
+
+
+def test_rule_a_still_comes_before_a2():
+    assert rule(row(1, 20), out(0, 0, unsure=True), can_pay=1) == ("held", "scout unsure")
+
+
+def test_weak_match_is_saved_as_a_score_decision(conn):
+    a = add(conn, "Agentloop AI", can_pay=1)
+    go(conn, FakeClient(answer_all(**{"Agentloop AI": {"field_fit": 0, "match": 2,
+                                                       "best_field": None}})))
+    r = stage(conn, a)
+    assert (r["stage"], r["reason"], r["decided_by"]) == ("dropped", "weak match", "score")
+    assert r["score"] == 2 + 2 + 2 + 1  # still saved: field_fit 0 + match 2 + known 5
+
+
+def test_batch_size_one_means_one_call_each(conn):
+    add(conn, "Agentloop AI")
+    add(conn, "Bolt Labs")
+    client = FakeClient(answer_all())
+    scout.run(conn, client, PROFILE, STRATEGY, llm.Budget(100_000), batch=1)
+    assert len(client.requests) == 2
+    assert all(len(companies_in(r)) == 1 for r in client.requests)
+
+
+def test_dropped_facts_saved_with_reason(conn):
+    a = add(conn, "Agentloop AI")
+    sentences = SENTENCES["Agentloop AI"]
+    facts = [good(a, "Agentloop AI")["facts"][0],
+             {"text": "Has 500 clients", "quote": "serves five hundred hospitals nationwide",
+              "url": "https://agentloopai.example/"},
+             {"text": "Raised a seed round", "quote": sentences[1][:45],
+              "url": "https://agentloopai.example/"}]
+    go(conn, FakeClient(answer_all(**{"Agentloop AI": {"facts": facts}})))
+    saved = json.loads(stage(conn, a)["scout_json"])
+    assert len(saved["kept_facts"]) == 2   # the 2 real quotes (max 3 facts per company)
+    assert [d["reason"] for d in saved["dropped_facts"]] == ["quote not in this company's "
+                                                              "sentences"]
+
+
+def test_number_not_in_quote_reason():
+    sentences = [scout.Sentence(text="We raised a seed round to hire two more engineers.",
+                                url="https://a.example/")]
+    f = Fact(text="Raised 9 million", quote="We raised a seed round to hire",
+             url="https://a.example/")
+    assert scout.fact_problem(f, "Agentloop AI", sentences) == "number not in quote"
+
+
+def test_private_note_never_reaches_the_ai(conn):
+    add(conn, "Agentloop AI")
+    profile = {**PROFILE, "experience": [{"company": "EQOVE", "role": "Founder",
+                                          "facts": ["Building an agent"],
+                                          "status": "in development, not live",
+                                          "private_note": "v1 did not sell"}]}
+    f = field()
+    f["supported_by"]["experience"] = ["EQOVE"]
+    strat = parse_strategy({"version": 1, "fields": [f]}, profile)
+    client = FakeClient(answer_all())
+    scout.run(conn, client, profile, strat, llm.Budget(100_000))
+    text = client.all_text()
+    assert "v1 did not sell" not in text and "private_note" not in text
+    assert "in development, not live" in text
 
 
 # ---------------------------------------------------------------- safety

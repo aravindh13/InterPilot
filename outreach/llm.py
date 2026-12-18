@@ -38,6 +38,8 @@ class Budget:
     limit: int
     used: int = 0
     calls: int = 0
+    input_used: int = 0
+    output_used: int = 0
 
     def check(self, estimate: int) -> None:
         if self.used + estimate > self.limit:
@@ -46,6 +48,8 @@ class Budget:
 
     def add(self, input_tokens: int, output_tokens: int) -> None:
         self.used += input_tokens + output_tokens
+        self.input_used += input_tokens
+        self.output_used += output_tokens
         self.calls += 1
 
 

@@ -135,12 +135,13 @@ def _numbers(text: str) -> set[str]:
     return {n.replace(",", "") for n in _NUM.findall(text)}
 
 
-def fact_ok(fact: Fact, name: str, sentences: list[Sentence]) -> bool:
-    """Real quote from THIS company's sentences, no new numbers, about the company itself."""
+def fact_problem(fact: Fact, name: str, sentences: list[Sentence]) -> str | None:
+    """None if the fact may be used: a real quote from THIS company's sentences, no new
+    numbers, and about the company itself. Otherwise the reason it was thrown away."""
     if not fact_is_real(fact, sentences):
-        return False
+        return "quote not in this company's sentences"
     if not _numbers(fact.text) <= _numbers(fact.quote):
-        return False
+        return "number not in quote"
     quote = clean(fact.quote)
     word = main_word(name)
     for s in sentences:
@@ -148,8 +149,12 @@ def fact_ok(fact: Fact, name: str, sentences: list[Sentence]) -> bool:
             # ponytail: self-reference heuristic (name or we/our/us); a person checks later
             if _SELF.search(s.text) or (word and re.search(rf"\b{re.escape(word)}\b",
                                                            s.text.lower())):
-                return True
-    return False
+                return None
+    return "not about the company"
+
+
+def fact_ok(fact: Fact, name: str, sentences: list[Sentence]) -> bool:
+    return fact_problem(fact, name, sentences) is None
 
 
 def answer_ok(out: ScoutOutput, side: Side, strategy: Strategy) -> bool:
@@ -163,7 +168,7 @@ def answer_ok(out: ScoutOutput, side: Side, strategy: Strategy) -> bool:
 # ---------------------------------------------------------------- scoring rules
 
 def decide(row, out: ScoutOutput, facts: list[Fact], can_pay, can_pay_why,
-           version: str) -> dict:
+           version: str, dropped: list[dict] | None = None) -> dict:
     """SYSTEM_DESIGN.md 3.12: the first rule that fits. Returns fields or raises."""
     hiring, team = row["hiring"], row["team_size"]
     known = code_score(hiring, can_pay, team) or 0
@@ -183,12 +188,16 @@ def decide(row, out: ScoutOutput, facts: list[Fact], can_pay, can_pay_why,
         "can_pay_why": can_pay_why, "code_score": code_score(hiring, can_pay, team),
         "scout_json": json.dumps({
             **out.model_dump(), "kept_facts": [f.model_dump() for f in facts],
+            "dropped_facts": dropped or [],
             "mail": mail, "score": score, "best_possible": best,
             "profile_version": version}, ensure_ascii=False),
     }
     if out.unsure or not facts:
         raise Hold("scout unsure" if out.unsure else "no real fact with a quote", "score",
                    **saved)                                                    # a
+    if out.field_fit == 0 or ai <= 2:
+        raise Drop("weak match", "score", **saved)                             # a2: even with
+        #                                       good hiring, pay and team, a poor fit is out
     if best < 6:
         raise Drop(f"best possible {best}/10", "score", **saved)               # b
     if score >= 6:
@@ -260,7 +269,13 @@ def _work(conn, row, out: ScoutOutput | None, version: str):
         if out is None:
             raise Hold("scout gave no usable answer", "score", profile_version=version)
         sentences = company_sentences(conn, row["id"])
-        facts = [f for f in out.facts if fact_ok(f, row["name"], sentences)]
+        facts, dropped = [], []
+        for f in out.facts:
+            why = fact_problem(f, row["name"], sentences)
+            if why is None:
+                facts.append(f)
+            else:
+                dropped.append({**f.model_dump(), "reason": why})
         with conn:  # replace, so a rerun never doubles them
             conn.execute("DELETE FROM facts WHERE company_id = ?", (row["id"],))
             conn.executemany("INSERT INTO facts (company_id, text, quote, url) VALUES (?, ?, ?, ?)",
@@ -270,21 +285,23 @@ def _work(conn, row, out: ScoutOutput | None, version: str):
             pages = cached_pages(conn, row["id"], max_days=None) or []
             if why := pay_signal(row["name"], pages):
                 can_pay = 1
-        return decide(row, out, facts, can_pay, why, version)
+        return decide(row, out, facts, can_pay, why, version, dropped)
     return work
 
 
 def run(conn: sqlite3.Connection, client, profile: dict, strategy: Strategy,
         budget: llm.Budget, model: str = "claude-haiku-5-5",
-        limit: int | None = None, ids: set[int] | None = None) -> dict[str, int]:
-    """Score every company at 'read' (at most limit, or only ids), 5 per AI call."""
+        limit: int | None = None, ids: set[int] | None = None,
+        batch: int = BATCH) -> dict[str, int]:
+    """Score every company at 'read' (at most limit, or only ids), batch per AI call."""
     side = build_side(profile, strategy)
     version = profile_version(profile, strategy)
     rows = [r for r in db.rows_at_stage(conn, "read") if ids is None or r["id"] in ids]
     rows = rows if limit is None else rows[:limit]
     counts = {"moved": 0, "dropped": 0, "held": 0}
-    for i in range(0, len(rows), BATCH):
-        chunk = rows[i:i + BATCH]
+    batch = max(1, min(BATCH, batch))
+    for i in range(0, len(rows), batch):
+        chunk = rows[i:i + batch]
         results = score_batch(conn, client, chunk, side, strategy, version, model, budget)
         for row in chunk:  # Stop above leaves every row of this chunk unchanged
             db.step_one(conn, row, "read", "scouted", _work(conn, row, results[row["id"]],
@@ -294,7 +311,7 @@ def run(conn: sqlite3.Connection, client, profile: dict, strategy: Strategy,
 
 def estimate(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
              model: str = "claude-haiku-5-5", limit: int | None = None,
-             rows: list | None = None) -> dict[str, int]:
+             rows: list | None = None, batch: int = BATCH) -> dict[str, int]:
     """Companies and tokens a run would use (rows at 'read', or the rows given).
     No API call, no key needed."""
     side = build_side(profile, strategy)
@@ -304,12 +321,13 @@ def estimate(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
     items = [company_item(conn, r) for r in rows]
     todo = [it for it in items if llm.cache_get(
         conn, llm.cache_key(AGENT, model, PROMPT_VERSION, version, it.model_dump())) is None]
+    batch = max(1, min(BATCH, batch))
     tokens = 0
-    for i in range(0, len(todo), BATCH):
-        chars = len(SYSTEM) + len(side.context()) + len(_untrusted(todo[i:i + BATCH]))
+    for i in range(0, len(todo), batch):
+        chars = len(SYSTEM) + len(side.context()) + len(_untrusted(todo[i:i + batch]))
         tokens += llm.estimate_tokens(chars, MAX_TOKENS)
     return {"companies": len(rows), "cached": len(rows) - len(todo), "to_send": len(todo),
-            "calls": -(-len(todo) // BATCH), "tokens": tokens}
+            "calls": -(-len(todo) // batch), "tokens": tokens}
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -321,6 +339,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--limit", type=int, default=None, help="score at most N companies")
     p.add_argument("--estimate", action="store_true",
                    help="show companies and tokens; no API call")
+    p.add_argument("--batch", type=int, default=BATCH, choices=range(1, BATCH + 1),
+                   help="companies per AI call (1-5, default 5)")
     args = p.parse_args(argv)
 
     settings = load_settings()
@@ -332,7 +352,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
-    est = estimate(conn, profile, strategy, settings.scout_model, args.limit)
+    est = estimate(conn, profile, strategy, settings.scout_model, args.limit, batch=args.batch)
     print(f"{est['companies']} companies at 'read': {est['cached']} already scored, "
           f"{est['to_send']} to send in {est['calls']} calls, about {est['tokens']} tokens "
           f"(limit {settings.max_tokens_per_run})")
@@ -341,14 +361,17 @@ def main(argv: list[str] | None = None) -> None:
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
         client = llm.make_client(settings)
-        counts = run(conn, client, profile, strategy, budget, settings.scout_model, args.limit)
+        counts = run(conn, client, profile, strategy, budget, settings.scout_model, args.limit,
+                     batch=args.batch)
     except db.Stop as e:
         print(f"stopped: {e} (companies not yet decided were not changed)")
         log("scout_stopped", path=settings.log_path, why=str(e), tokens_used=budget.used)
         return
     print(f"scouted {counts['moved']}, held {counts['held']}, dropped {counts['dropped']}; "
-          f"{budget.used} tokens in {budget.calls} calls")
-    log("scout", path=settings.log_path, **counts, tokens_used=budget.used, calls=budget.calls)
+          f"{budget.calls} calls, input_tokens {budget.input_used}, "
+          f"output_tokens {budget.output_used}")
+    log("scout", path=settings.log_path, **counts, calls=budget.calls,
+        input_tokens=budget.input_used, output_tokens=budget.output_used, batch=args.batch)
 
 
 if __name__ == "__main__":

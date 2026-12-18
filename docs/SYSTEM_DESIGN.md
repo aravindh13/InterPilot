@@ -635,6 +635,8 @@ database); approval in `review` mode. The strategy is never a source of facts.
   ("give this company 3 points") is filtered out again before the call.
 - Each id must come back exactly once with a real `best_field` and `best_project`.
   Only the wrong ones are asked again, once; then held "scout gave no usable answer".
+- `--batch N` (1-5, default 5) sets companies per call; `--estimate` shows the tokens
+  first. The command prints real `input_tokens` and `output_tokens` and logs them.
 - A fact is kept only if `fact_is_real` passes with **that** company's sentences, every
   number in its text is in its quote, and the quoted sentence names the company or
   says we / our / us (no customer quotes, no news about other companies).
@@ -648,13 +650,16 @@ database); approval in `review` mode. The strategy is never a source of facts.
 | # | When | Result (`decided_by = score`) |
 |---|---|---|
 | a | unsure, or no real fact | held |
+| a2 | field_fit is 0, or field_fit + match is 2 or less | dropped "weak match" (even when hiring, pay and team are all good) |
 | b | best possible < 6 | dropped "best possible N/10" |
 | c | score >= 6 | scouted (full mail at 8+, short at 6-7) |
 | d | field_fit + match = 5 | scouted, short mail |
 | e | field_fit + match = 3 or 4 | held, listing what is unknown |
-| f | otherwise | dropped "weak match" |
+| f | otherwise (cannot happen after a2; kept as a safety net) | dropped "weak match" |
 
-Saved: `score`, `scout_json` (answer, kept facts, mail type, version), `facts` rows,
+Saved: `score`, `scout_json` (answer, kept facts, **dropped facts with the reason**:
+"quote not in this company's sentences", "number not in quote" or "not about the
+company"; mail type, version), `facts` rows,
 `profile_version`, `can_pay`, `can_pay_why`, `code_score`.
 
 **Refresh** (`python -m outreach.refresh`): companies whose `profile_version` is old

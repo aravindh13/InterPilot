@@ -89,10 +89,10 @@ Code scores first and drops clear misses. If unsure, send to Scout, do not drop.
 
 **Round 3 (as built in Phase 4, SYSTEM_DESIGN.md 3.12).** Score = field_fit + match +
 known code points; best possible = score + every unknown point. First rule that fits:
-unsure or no real fact = hold; best possible below 6 = drop; score 6+ = scouted (8-10
-full mail, 6-7 short mail); field_fit + match = 5 = scouted with a short mail;
-field_fit + match = 3 or 4 = hold and list what is unknown; anything else = drop "weak
-match". Unknown pay stays unknown: `can_pay` is 1 only when the company's own page says
+unsure or no real fact = hold; **field_fit 0, or field_fit + match of 2 or less = drop
+"weak match", even when hiring, pay and team size are all good**; best possible below 6
+= drop; score 6+ = scouted (8-10 full mail, 6-7 short mail); field_fit + match = 5 =
+scouted with a short mail; field_fit + match = 3 or 4 = hold and list what is unknown. Unknown pay stays unknown: `can_pay` is 1 only when the company's own page says
 it raised money or has customers (that sentence is saved), never 0 from missing data.
 Another company's funding news does not count.
 
