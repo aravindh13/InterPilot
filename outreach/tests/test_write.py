@@ -1,16 +1,17 @@
-"""write.py and check.py with a fake AI: no key, no network, temporary database."""
+"""write.py, check.py and pitches.py with a fake AI: no key, no network, temporary database."""
 
 import copy
 import json
 import sqlite3
 
 import pytest
+import yaml
 
-from outreach import check, contact, db, llm, refresh, write
+from outreach import check, contact, db, llm, pitches, refresh, write
 from outreach.clean import make_rules
 from outreach.read import keyword_pattern
-from outreach.schemas import CheckerOutput, ClaimCheck, WriterOutput
-from outreach.strategy import parse_strategy
+from outreach.schemas import CheckerOutput, Fact, WriterOutput
+from outreach.strategy import allowed_profile, parse_strategy
 from outreach.tests.fakes import api_error, reply
 
 PROFILE = {
@@ -24,8 +25,8 @@ PROFILE = {
         {"company": "EQOVE", "role": "Founder", "status": "in development, not live",
          "facts": ["Building an agentic sales consultant that detects buyer intent"],
          "private_note": "v1 did not sell"},
-        {"company": "WOW AI", "role": "Full Stack Developer", "status": "current role",
-         "facts": ["Works on WOW Platform"]},
+        {"company": "WOW AI", "role": "Full Stack Developer intern",
+         "status": "past role, internship finished", "facts": ["Worked on WOW Platform"]},
     ],
     "projects": [
         {"name": "Agent Planner", "details": "Built an AI trip planner.", "status": "TODO",
@@ -35,6 +36,26 @@ PROFILE = {
     ],
 }
 
+EQOVE_PITCH = ("At EQOVE I'm building a sales agent that detects buyer intent and keeps "
+               "context across conversations. It's still in development.")
+QUESTIONS = ["Could I show you my work in a 15-minute call?",
+             "Would a 15-minute call this week work?",
+             "Are you open to a short call about this?"]
+ABOUT = ("I'm a third-year AI and Data Science student looking for a paid internship, and "
+         "I'd like to work on problems like this.")
+
+
+def make_pitches(**over) -> pitches.Pitches:
+    d = {"pitches": {"EQOVE": EQOVE_PITCH,
+                     "WOW AI": "I did a full stack internship at WOW AI, where I worked on "
+                               "WOW Platform.",
+                     "Signal Lab": "I built Q-Learning traffic signals in Signal Lab that cut "
+                                   "waiting time by 25% in SUMO simulation.",
+                     "Agent Planner": "TODO"},
+         "about_me": ABOUT, "questions": QUESTIONS}
+    d.update(over)
+    return pitches.Pitches(**d)
+
 
 def field(**kw) -> dict:
     f = {"id": "ai_agents", "name": "AI agents", "company_types": ["startups"],
@@ -43,16 +64,13 @@ def field(**kw) -> dict:
          "best_projects": ["EQOVE", "Agent Planner"],
          "supported_by": {"skills": ["AI Agents"], "projects": ["Agent Planner"],
                           "experience": ["EQOVE"]},
-         "mail_angle": "I built an AI trip planner, and at EQOVE I am building a sales agent.",
-         "demo_offer": "a 15-minute call to walk through the Agent Planner",
-         "resume_link": "TODO"}
+         "mail_angle": "unused", "demo_offer": "unused", "resume_link": "TODO"}
     f.update(kw)
     return f
 
 
 ML = field(id="applied_ml", name="Applied ML", best_projects=["Signal Lab"],
-           supported_by={"skills": ["Python"], "projects": ["Signal Lab"]},
-           mail_angle="Q-Learning signals.", demo_offer="a 15-minute call to walk through Signal Lab")
+           supported_by={"skills": ["Python"], "projects": ["Signal Lab"]})
 STRATEGY = parse_strategy({"version": 1, "fields": [field(), ML]}, PROFILE)
 SAMPLES = ["Subject: Paid AI intern\n\nHi [Name],\n\nI saw on your site that [Company]'s agent "
            "notices when a user is stuck. I'm curious how it tells a confused user from one "
@@ -60,47 +78,47 @@ SAMPLES = ["Subject: Paid AI intern\n\nHi [Name],\n\nI saw on your site that [Co
 SENTENCE = "Acme Voice AI builds voice agents that answer clinic calls in Tamil."
 QUOTE = "builds voice agents that answer clinic calls"
 URL = "https://acmevoice.example/"
+LONG_QUOTE = ("builds production grade voice and in app AI agents for banks and insurers "
+              "across India")
+LONG_SENTENCE = f"RevRag {LONG_QUOTE}."
 
-FIT = ("I'm building EQOVE, a sales agent that detects buyer intent, so keeping context in "
-       "long conversations is close to my own work.")
-GOOD_BODY = ("Hi Priya,\n\nYour site says Acme Voice AI answers clinic calls in Tamil. Keeping "
-             "the context of a long call looks like the hard part to get right.\n\n"
-             f"{FIT} It is still in development.\n\nI'm a third-year AI and Data Science "
-             "student, and I'd like to join Acme Voice AI as a paid intern."
-             "\n\nCould we have a 15-minute call? I can walk you through "
-             "my work on EQOVE.")
 SUBJECT = "Paid intern for Tamil clinic voice agents"
-GOOD_CLAIMS = [{"text": "Acme Voice AI builds voice agents for clinic calls", "source": "fact_1"},
-               {"text": "Aravind is building a sales agent at EQOVE", "source": "my_project"},
-               {"text": "third-year AI and Data Science student", "source": "profile"}]
+OPENER = "Your site says Acme Voice AI answers clinic calls in Tamil."
+BRIDGE = "Keeping context across a long call feels close to my own problem."
+NOTE_LINE = "Acme Voice AI answers clinic calls in Tamil."
 
 
 def mail(**kw) -> dict:
-    m = {"subject": SUBJECT, "body": GOOD_BODY, "fit_line": FIT,
-         "claims": copy.deepcopy(GOOD_CLAIMS),
-         "linkedin_note": "Hi Priya, I'm building a sales agent at EQOVE (still in development) "
-                          "and saw Acme Voice AI answers clinic calls in Tamil. Open to a "
-                          "paid intern?"}
+    m = {"subject": SUBJECT, "opener": OPENER, "bridge": BRIDGE, "note_line": NOTE_LINE,
+         "fact_used": "fact_1"}
     m.update(kw)
     return m
 
 
-GOOD_SCORES = {"specific": 2, "reason_to_fit": 2, "natural_english": 2, "easy_to_answer": 2}
+def W(**kw) -> WriterOutput:
+    return WriterOutput.model_validate(mail(**kw))
 
 
-def verdict(cid=None, result="pass", claims=None, missing=(), problems=(), fix_notes=None,
-            scores=None):
+GOOD_SCORES = {k: {"score": 2, "reason": None}
+               for k in ("specific", "subject", "bridge", "natural_english")}
+GOOD_PARTS = [
+    {"part": "subject", "status": "supported", "proof": None, "reason": None},
+    {"part": "opener", "status": "supported", "proof": "clinic calls", "reason": None},
+    {"part": "bridge", "status": "supported", "proof": None, "reason": None},
+    {"part": "note_line", "status": "supported", "proof": "clinic calls", "reason": None},
+]
+
+
+def verdict(result="pass", parts=None, scores=None, problems=(), fix_notes=None, cid=None):
     def ans(request):
         return {"id": cid if cid is not None else _checker_id(request), "result": result,
-                "scores": scores or GOOD_SCORES,
-                "claims": claims if claims is not None else [
-                    {"text": GOOD_CLAIMS[0]["text"], "status": "supported", "proof": QUOTE},
-                    {"text": GOOD_CLAIMS[1]["text"], "status": "supported",
-                     "proof": "Building an agentic sales consultant"},
-                    {"text": GOOD_CLAIMS[2]["text"], "status": "supported", "proof": "3rd year"}],
-                "missing_claims": list(missing), "problems": list(problems),
-                "fix_notes": fix_notes}
+                "scores": scores or GOOD_SCORES, "parts": parts or copy.deepcopy(GOOD_PARTS),
+                "problems": list(problems), "fix_notes": fix_notes}
     return ans
+
+
+def parts_with(name, **kw) -> list[dict]:
+    return [{**p, **kw} if p["part"] == name else dict(p) for p in GOOD_PARTS]
 
 
 def _checker_id(request) -> int:
@@ -173,8 +191,9 @@ def add(conn, name="Acme Voice AI", domain="acmevoice.example", stage="has_conta
     return cid
 
 
-def ctx(profile=PROFILE, strategy=STRATEGY) -> write.WriteCtx:
-    return write.WriteCtx(profile, strategy, SAMPLES, "w-model", "c-model")
+def ctx(profile=PROFILE, strategy=STRATEGY, pit=None) -> write.WriteCtx:
+    return write.WriteCtx(profile, strategy, SAMPLES, pit or make_pitches(), "w-model",
+                          "c-model")
 
 
 def go(conn, client, c=None, **kw):
@@ -189,9 +208,13 @@ def mails(conn):
     return conn.execute("SELECT * FROM mails ORDER BY id").fetchall()
 
 
-# ---------------------------------------------------------------- happy path
+def prep(conn, cid=1, c=None):
+    return write.build_input(conn, company(conn, cid), write.rank1(conn, cid), c or ctx())
 
-def test_good_mail_passes_with_code_footer(conn):
+
+# ---------------------------------------------------------------- the mail code builds
+
+def test_good_mail_is_built_by_code_in_separate_paragraphs(conn):
     cid = add(conn)
     client = Router([mail()], [verdict()])
     res = go(conn, client)
@@ -199,23 +222,49 @@ def test_good_mail_passes_with_code_footer(conn):
     assert company(conn, cid)["stage"] == "written"
     (m,) = mails(conn)
     assert m["status"] == "passed" and m["cv_version"] == "ai_agents" and m["tries"] == 0
-    assert m["body"].startswith(GOOD_BODY)
-    assert write.OPT_OUT in m["body"] and m["body"].rstrip().endswith("Aravind\n9999911111")
+    paras = m["body"].split("\n\n")
+    assert paras == ["Hi Priya,", OPENER, BRIDGE, EQOVE_PITCH, ABOUT, QUESTIONS[cid % 3],
+                     write.OPT_OUT, "Aravind\n9999911111"]
+    assert m["linkedin_note"] == f"{NOTE_LINE} {check.NOTE_TAIL}"
     assert m["not_ready"] == write.NOT_READY_LINK          # resume link is TODO
     assert m["profile_version"] == ctx().version
     assert json.loads(m["tokens_json"])["calls"] == 2
-    claims = json.loads(m["claims_json"])
-    assert [c["status"] for c in claims] == ["supported"] * 3 and claims[0]["proof"] == QUOTE
+    parts = json.loads(m["claims_json"])
+    assert [p["part"] for p in parts] == ["subject", "opener", "bridge", "note_line"]
+    assert all(p["status"] == "supported" for p in parts)
+    assert parts[1]["fact_used"] == "fact_1" and parts[1]["proof"] == "clinic calls"
     assert client.kinds == ["writer", "checker"]
 
 
-def test_resume_link_set_goes_in_body_and_mail_is_ready(conn):
+def test_both_agents_run_at_low_effort(conn):
+    add(conn)
+    client = Router([mail()], [verdict()])
+    go(conn, client)
+    efforts = {k: r["output_config"]["effort"] for r, k in zip(client.requests, client.kinds)}
+    assert efforts == {"writer": "low", "checker": "low"}
+
+
+def test_question_is_chosen_by_company_id():
+    got = {write.question_for(i, make_pitches()) for i in (1, 2, 3)}
+    assert got == set(QUESTIONS) and write.question_for(4, make_pitches()) == QUESTIONS[1]
+
+
+def test_no_name_means_company_team_greeting(conn):
+    add(conn, person=(None, None))
+    go(conn, Router([mail()], [verdict()]))
+    assert mails(conn)[0]["body"].startswith("Hi Acme Voice AI team,\n\n")
+
+
+def test_resume_link_set_goes_in_its_own_paragraph_and_mail_is_ready(conn):
     s = parse_strategy({"version": 1, "fields": [
         field(resume_link="https://example.com/cv.pdf"), ML]}, PROFILE)
     add(conn)
     go(conn, Router([mail()], [verdict()]), ctx(strategy=s))
     (m,) = mails(conn)
-    assert "My resume: https://example.com/cv.pdf" in m["body"] and m["not_ready"] is None
+    paras = m["body"].split("\n\n")
+    assert paras[-3:] == ["My resume: https://example.com/cv.pdf", write.OPT_OUT,
+                          "Aravind\n9999911111"]
+    assert m["not_ready"] is None
     with conn:  # a ready mail may be approved (Phase 7 does this)
         conn.execute("UPDATE mails SET status = 'approved' WHERE id = ?", (m["id"],))
 
@@ -234,340 +283,415 @@ def test_not_ready_mail_can_never_be_approved_or_sent(conn):
                          "VALUES (?, 'followup', 's', 'b', 'approved', 'x')", (m["contact_id"],))
 
 
-# ---------------------------------------------------------------- fix 1: project and demo offer
+# ---------------------------------------------------------------- pitches
 
-def test_demo_offer_follows_the_chosen_project():
-    f = STRATEGY.fields[0]
-    from outreach.strategy import allowed_profile
-    p = write.choose_project("EQOVE", f, allowed_profile(PROFILE))
-    assert (p.name, p.verb) == ("EQOVE", "I'm building")
-    offer = write.demo_offer(f, p)
-    assert "EQOVE" in offer and "Agent Planner" not in offer
-    ml = write.choose_project("Signal Lab", STRATEGY.fields[1], allowed_profile(PROFILE))
-    assert write.demo_offer(STRATEGY.fields[1], ml) == "a 15-minute call to walk through Signal Lab"
-
-
-def test_past_role_says_worked_on_never_built():
-    p = copy.deepcopy(PROFILE)
-    p["experience"][1]["status"] = "past role, internship finished"
-    from outreach.strategy import allowed_profile
-    s = parse_strategy({"version": 1, "fields": [field(
-        best_projects=["WOW AI"], supported_by={"skills": ["AI Agents"],
-                                                "projects": ["Agent Planner"],
-                                                "experience": ["WOW AI"]})]}, p)
-    proj = write.choose_project("WOW AI", s.fields[0], allowed_profile(p))
-    assert (proj.status, proj.verb) == ("past role, internship finished", "I worked on")
+def test_pitches_load_match_names_and_clean_characters(tmp_path):
+    path = tmp_path / "pitches.yaml"
+    path.write_text(yaml.safe_dump({
+        "pitches": {"EQOVE": "At EQOVE I’m building it—still in development.",
+                    "WOW AI": "x"},
+        "about_me": ABOUT, "questions": QUESTIONS}), encoding="utf-8")
+    p = pitches.load_pitches(path)
+    assert p.pitches["EQOVE"] == "At EQOVE I'm building it - still in development."
+    assert pitches.find_pitch(p, "WOW AI (Work of Wisdom AI)") == "x"
+    assert pitches.find_pitch(p, "wow ai") == "x" and pitches.find_pitch(p, "Nope") is None
 
 
-def test_todo_best_project_falls_back_to_one_with_a_status(conn):
+def test_pitches_file_missing_or_with_extra_keys_is_refused(tmp_path):
+    with pytest.raises(pitches.PitchError, match="missing"):
+        pitches.load_pitches(tmp_path / "nope.yaml")
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump({"pitches": {}, "about_me": "x", "questions": ["q?"],
+                                   "daily_limit": 50}), encoding="utf-8")
+    with pytest.raises(pitches.PitchError, match="bad pitches.yaml"):
+        pitches.load_pitches(bad)
+
+
+AP = allowed_profile(PROFILE)
+ITEMS = pitches.work_items(AP)
+
+PITCH_CASES = [
+    ("TODO", "EQOVE", "TODO", "is TODO"),
+    ("wrong verb", "EQOVE", "At EQOVE I built a sales agent. It's still in development.",
+     'must say "I\'m building"'),
+    ("live claim", "EQOVE", "At EQOVE I'm building a sales agent and it is live now.",
+     "does not match its status"),
+    ("development not said", "EQOVE", "At EQOVE I'm building a sales agent.",
+     "still in development"),
+    ("number not in profile", "EQOVE",
+     "At EQOVE I'm building a sales agent for 500 users. It's still in development.",
+     "number 500"),
+    ("we", "EQOVE", "At EQOVE I'm building a sales agent. It's still in development, and our "
+     "users like it.", '"our"'),
+    ("does not name project", "EQOVE", "I'm building a sales agent. It's still in development.",
+     "does not name"),
+    ("other work", "EQOVE", "At EQOVE I'm building a sales agent like my Signal Lab project. "
+     "It's still in development.", "other work (signal)"),
+    ("past role in present tense", "WOW AI", "I work at WOW AI on WOW Platform.",
+     'must say "I worked on"'),
+    ("past role claims built", "WOW AI", "At WOW AI I worked on WOW Platform and I built it.",
+     "does not match its status"),
+    ("link", "EQOVE", "At EQOVE I'm building it, see evil.example.com. It's still in "
+     "development.", "a link or email"),
+    ("v1", "EQOVE", "At EQOVE I'm building a sales agent, v1 did not sell. It's still in "
+     "development.", "v1"),
+]
+
+
+@pytest.mark.parametrize("name,key,text,expect", PITCH_CASES, ids=[c[0] for c in PITCH_CASES])
+def test_a_pitch_that_does_not_match_its_status_and_facts_is_refused(name, key, text, expect):
+    item = ITEMS["eqove" if key == "EQOVE" else "wow ai"]
+    problem = pitches.pitch_problem(item["name"], text, item, AP)
+    assert problem and expect in problem, problem
+
+
+def test_the_approved_pitches_pass():
+    for n in ("EQOVE", "WOW AI", "Signal Lab"):
+        item = ITEMS[n.lower()]
+        assert pitches.pitch_problem(n, pitches.find_pitch(make_pitches(), n), item, AP) is None
+
+
+def test_about_me_and_questions_are_checked():
+    assert pitches.fixed_problems(make_pitches(), AP) == []
+    bad = make_pitches(about_me=ABOUT.replace("third", "fourth"))
+    assert any("year does not match" in p for p in pitches.fixed_problems(bad, AP))
+    assert any('"paid"' in p for p in pitches.fixed_problems(
+        make_pitches(about_me="I'm a third-year student."), AP))
+    assert any("must end with ?" in p for p in pitches.fixed_problems(
+        make_pitches(questions=["Call me."]), AP))
+    assert any("number 99" in p for p in pitches.fixed_problems(
+        make_pitches(about_me=ABOUT + " I won 99 prizes."), AP))
+
+
+def test_bad_about_me_holds_the_company_before_any_ai_call(conn):
+    cid = add(conn)
+    client = Router([mail()], [verdict()])
+    go(conn, client, ctx(pit=make_pitches(about_me="I like internships.")))
+    r = company(conn, cid)
+    assert r["stage"] == "held" and r["reason"].startswith("pitches.yaml:")
+    assert client.requests == []
+
+
+def test_todo_best_project_falls_back_to_one_with_an_approved_pitch(conn):
     cid = add(conn, best_project="Agent Planner")
-    prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx())
-    assert prep.input.my_project.name == "EQOVE"
-    assert "Agent Planner" not in prep.input.demo_offer
-    assert "planner" in prep.mail.other_work
+    pr = prep(conn, cid)
+    assert pr.mail.project.name == "EQOVE" and pr.input.my_pitch == EQOVE_PITCH
+    assert "trip planner" not in json.dumps(pr.input.model_dump())
 
 
-def test_todo_status_everywhere_holds_with_zero_calls(conn):
+def test_no_approved_pitch_holds_with_zero_calls(conn):
+    cid = add(conn)
+    client = Router([mail()], [verdict()])
+    pit = make_pitches(pitches={"EQOVE": "TODO", "WOW AI": "TODO"})
+    go(conn, client, ctx(pit=pit))
+    r = company(conn, cid)
+    assert r["stage"] == "held" and r["decided_by"] == "write"
+    assert r["reason"].startswith("no approved pitch: EQOVE: pitch is TODO")
+    assert client.requests == [] and mails(conn) == []
+
+
+def test_status_missing_everywhere_holds_with_zero_calls(conn):
     p = copy.deepcopy(PROFILE)
     del p["experience"][0]["status"]
     cid = add(conn)
     client = Router([mail()], [verdict()])
-    res = go(conn, client, ctx(profile=p))
-    assert res["held"] == 1 and client.requests == []
-    r = company(conn, cid)
-    assert (r["stage"], r["reason"], r["decided_by"]) == ("held", "project status missing", "write")
-    assert write.estimate(conn, ctx(profile=p), preview_ids=[cid])["held_before_ai"]
+    go(conn, client, ctx(profile=p))
+    assert company(conn, cid)["reason"] == "project status missing" and client.requests == []
 
 
-# ---------------------------------------------------------------- Checker and the one fix
-
-def test_false_claim_gets_one_fix_then_hold(conn):
-    cid = add(conn)
-    bad = [{"text": GOOD_CLAIMS[0]["text"], "status": "not_supported", "proof": None}]
-    client = Router([mail(), mail(subject="Paid intern for clinic voice agents")],
-                    [verdict(result="fix", claims=bad, fix_notes="drop the clinic claim")])
-    res = go(conn, client)
-    assert res["held"] == 1 and client.kinds == ["writer", "checker", "writer", "checker"]
-    second = client.requests[2]["messages"][0]["content"][0]["text"]
-    assert "drop the clinic claim" in second and "previous_draft" in second
-    r = company(conn, cid)
-    assert (r["stage"], r["decided_by"]) == ("held", "write")
-    assert r["reason"].startswith("held after the fix: not supported")
-    (m,) = mails(conn)
-    assert m["status"] == "held" and m["tries"] == 1
+def test_past_role_pitch_uses_the_worked_on_verb(conn):
+    cid = add(conn, best_project="WOW AI", best_field="full_stack")
+    s = parse_strategy({"version": 1, "fields": [field(), ML, field(
+        id="full_stack", name="Full stack", best_projects=["WOW AI"],
+        supported_by={"skills": ["Python"], "projects": ["Agent Planner"],
+                      "experience": ["WOW AI"]})]}, PROFILE)
+    pr = prep(conn, cid, ctx(strategy=s))
+    assert (pr.mail.project.status, pr.mail.project.verb) == (
+        "past role, internship finished", "I worked on")
+    assert pr.input.my_pitch.startswith("I did a full stack internship at WOW AI")
 
 
-def test_claim_missing_from_list_gets_fixed(conn):
+# ---------------------------------------------------------------- code checks on the AI's part
+
+def probs(conn, out, main=None, cid=1, c=None) -> list[str]:
+    pr = prep(conn, cid, c)
+    return check.code_problems(out, pr.mail, main or write.main_text(pr, out))
+
+
+def test_a_good_company_part_has_no_problems(conn):
     add(conn)
-    missing = [{"text": "Aravind won a hackathon", "status": "not_supported", "proof": None}]
-    client = Router([mail(), mail(subject="Paid intern for clinic voice agents")],
-                    [verdict(result="pass", missing=missing), verdict()])
-    res = go(conn, client)
-    assert res["moved"] == 1
-    assert "claim missing from the list: Aravind won a hackathon" in client.text("writer")
-    (m,) = mails(conn)
-    assert m["status"] == "passed" and m["tries"] == 1
-    rounds = json.loads(m["check_json"])["rounds"]
-    assert [r["result"] for r in rounds] == ["fix", "pass"]
-
-
-def test_proof_not_really_in_the_sources_is_not_supported():
-    out = CheckerOutput(id=1, result="pass", scores=GOOD_SCORES, claims=[
-        ClaimCheck(text="raised money", status="supported", proof="raised $5M in 2025")])
-    res, fixed, why = check.judge(out, 0, [QUOTE, "3rd year"])
-    assert res == "fix" and fixed.claims[0].status == "not_supported"
-    assert check.judge(out, 1, [QUOTE])[0] == "hold"
-    ok = CheckerOutput(id=1, result="pass", scores=GOOD_SCORES, claims=[
-        ClaimCheck(text="x", status="supported", proof="Builds Voice  agents")])
-    assert check.judge(ok, 0, [QUOTE])[0] == "pass"
-
-
-def test_checker_problem_with_pass_is_not_a_pass():
-    out = CheckerOutput(id=1, result="pass", scores=GOOD_SCORES, claims=[], problems=["flattery"])
-    assert check.judge(out, 0, [])[0] == "fix"
-
-
-def test_second_failure_code_then_checker_is_held(conn):
-    cid = add(conn)
-    client = Router([mail(body=GOOD_BODY.replace("paid ", "")), mail()],
-                    [verdict(result="fix", problems=["too pushy"], fix_notes="softer")])
-    go(conn, client)
-    assert client.kinds == ["writer", "writer", "checker"]   # code failure skips the Checker
-    first = json.loads(mails(conn)[0]["check_json"])["rounds"][0]
-    assert any('"paid"' in p for p in first["code_problems"])
-    assert company(conn, cid)["reason"] == "held after the fix: too pushy"
-
-
-def test_bad_json_from_writer_twice_holds_without_a_mail(conn):
-    cid = add(conn)
-    go(conn, Router(["not json"], [verdict()]))
-    assert company(conn, cid)["reason"] == "writer gave no usable answer" and mails(conn) == []
-
-
-# ---------------------------------------------------------------- code checks
-
-def bad(**kw):
-    return WriterOutput.model_validate(mail(**kw))
-
-
-def body_with(old, new):
-    return GOOD_BODY.replace(old, new)
+    assert probs(conn, W()) == []
 
 
 CASES = [
-    ("wrong number", bad(body=body_with("in Tamil.", "in Tamil for 40 hospitals.")),
-     "number 40"),
-    ("unfinished project called built", bad(body=body_with("I'm building EQOVE", "I built EQOVE")),
-     "is wrong"),
-    ("no status verb", bad(body=body_with("I'm building EQOVE", "I made EQOVE"),
-                           linkedin_note="Open to a paid intern?"), "say \"I'm building\""),
-    ("is live", bad(body=body_with("It is still in development.", "It is live now.")),
-     "is wrong"),
-    ("not said to be in development", bad(body=body_with(" It is still in development.", "")),
-     "still in development"),
-    ("other company", bad(body=body_with("Data Science student",
-                                         "Data Science student who likes Bolt Labs")),
-     "another company"),
-    ("other project", bad(body=body_with("close to my own work", "close to my trip planner work")),
-     "other work (planner)"),
-    ("copied sample", bad(body=body_with("Keeping", "I'm curious how it tells a confused "
-                                         "user from one who has lost interest. Keeping")),
-     "copies 8+ words"),
-    ("v1 did not sell", bad(body=body_with("close to my own work",
-                                           "close to my own work, since v1 did not sell")),
-     "earlier version"),
-    ("pay amount", bad(body=body_with("paid intern", "paid intern at Rs 20,000 per month")),
-     "mentions pay"),
-    ("promise", bad(body=body_with("Could we have", "I can build you a new agent. Could we have")),
-     "promises to build"),
-    ("flattery", bad(body=body_with("Keeping", "Amazing work. Keeping")), "flattery"),
-    ("too long", bad(body=GOOD_BODY + " More words here." * 15), "words (max 100)"),
-    ("too short", bad(body="Hi Priya,\n\nI'm building EQOVE, still in development. I want a "
-                          "paid internship at Acme Voice AI. Could we talk?"), "words (min 65)"),
-    ("long subject", bad(subject="Paid intern for voice agents " + "P" * 40), "subject has"),
-    ("long note", bad(linkedin_note="n" * 200), "LinkedIn note"),
-    ("placeholder", bad(body=body_with("Priya,", "[Name],")), "placeholder"),
-    ("AI-written link", bad(body=body_with("my own work.", "my own work (see evil.example.com).")),
-     "link or email"),
-    ("no paid", bad(body=body_with("paid ", "")), '"paid"'),
-    ("no question", bad(body=GOOD_BODY.replace("?", ".")), "no question"),
-    ("wrong greeting", bad(body=body_with("Hi Priya", "Hello there")), "greeting"),
-    ("bad source", bad(claims=GOOD_CLAIMS + [{"text": "x", "source": "website"}]),
-     "no real source"),
-    ("fact source out of range", bad(claims=GOOD_CLAIMS + [{"text": "x", "source": "fact_2"}]),
-     "no real source"),
     # who is speaking
-    ("company sentence in my mouth", bad(body=body_with(
-        "Your site says Acme Voice AI answers clinic calls in Tamil.",
-        "We build production-grade Voice and In-App AI Agents for BFSI.")),
-     '"We" in the body'),
-    ("our", bad(body=body_with("my work on EQOVE.", "our work on EQOVE.")), '"our" in the body'),
-    ("we in the note", bad(linkedin_note="We build voice agents. Open to a paid intern?"),
-     '"We" in the note'),
-    # fit_line and subject
-    ("fit_line not in the body", bad(fit_line="This sentence is not in the body at all."),
-     "fit_line must appear"),
-    ("fit_line two sentences", bad(fit_line="I'm building EQOVE. It is close to my own work."),
-     "one sentence"),
-    ("no fit_line", bad(fit_line=""), "fit_line is empty"),
-    ("subject without paid or intern", bad(subject="Voice agents for clinics in Tamil"),
+    ("RevRag sentence in my mouth", W(opener="We build production-grade Voice and In-App AI "
+                                             "Agents for BFSI."), '"We" in the opener'),
+    ("we after the intro", W(opener="Your site says we build voice agents for clinics."),
+     '"we" in the opener'),
+    ("our in the bridge", W(bridge="Our problem feels close to my own work."),
+     '"Our" in the bridge'),
+    ("we in the note", W(note_line="We think they build voice agents."), '"We" in the note_line'),
+    # subject
+    ("subject without paid or intern", W(subject="Voice agents for clinics in Tamil"),
      'needs "paid" or "intern"'),
-    ("subject names my project", bad(subject="Paid intern: EQOVE and your voice agents"),
+    ("subject names my project", W(subject="Paid intern: EQOVE and your voice agents"),
      "names my project"),
-    ("subject not about them", bad(subject="Paid internship opportunity today"),
+    ("subject not about them", W(subject="Paid internship opportunity today"),
      "about their product"),
+    ("long subject", W(subject="Paid intern for voice agents " + "P" * 40), "subject has"),
+    # shape
+    ("opener without an intro", W(opener="Acme Voice AI answers clinic calls in Tamil."),
+     "opener must start like"),
+    ("opener two sentences", W(opener="Your site says it answers calls. It works in Tamil."),
+     "opener must be exactly one sentence"),
+    ("opener too long", W(opener="Your site says " + "word " * 25 + "end."), "opener has"),
+    ("bridge two sentences", W(bridge="It feels close. It is my problem."),
+     "bridge must be exactly one sentence"),
+    ("bridge too long", W(bridge="It " + "really " * 25 + "feels close."), "bridge has"),
+    ("empty note_line", W(note_line=""), "note_line is empty"),
+    ("fact_used out of range", W(fact_used="fact_3"), "only 1 facts"),
+    ("note too long", W(note_line="x " * 80 + "y"), "LinkedIn note has"),
+    # content
+    ("placeholder", W(bridge="[Name] feels close to my problem."), "placeholder"),
+    ("link", W(opener="Your site says evil.example.com has voice agents."), "link or email"),
+    ("number not in a fact", W(bridge="Forty hospitals feels like 40 of my problems."),
+     "number 40"),
+    ("other company", W(bridge="Bolt Labs has the same problem as you."), "another company"),
+    ("other work", W(bridge="My trip planner feels close to your problem."),
+     "other work (planner)"),
+    ("what I built", W(bridge="I built something similar once."), "must not say what I built"),
+    ("v1 did not sell", W(bridge="My v1 did not sell but this feels close."), "earlier version"),
+    ("pay", W(subject="Paid intern at Rs 20,000 per month for voice agents"), "mentions pay"),
+    ("promise", W(bridge="I can build you a new agent that feels close."), "promises to build"),
+    ("flattery", W(bridge="Amazing work, this feels close to my problem."), "flattery"),
+    ("copied sample", W(bridge="I'm curious how it tells a confused user from one who has "
+                              "lost interest in this."), "from sample 1"),
+    ("repeats my pitch", W(bridge="Mine keeps context across conversations it's still in "
+                                  "development."), "repeats my pitch"),
 ]
 
 
 @pytest.mark.parametrize("name,out,expect", CASES, ids=[c[0] for c in CASES])
 def test_code_check_catches(conn, name, out, expect):
-    cid = add(conn)
-    add(conn, "Bolt Labs", "boltlabs.example", stage="scouted")
-    prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx())
-    assert check.code_problems(WriterOutput.model_validate(mail()), prep.mail) == []
-    problems = check.code_problems(out, prep.mail)
-    assert any(expect in p for p in problems), problems
-
-
-def test_simulation_result_must_say_simulation(conn):
-    cid = add(conn, best_field="applied_ml", best_project="Signal Lab")
-    prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx())
-    assert prep.input.my_project.verb == "I built"
-    body = body_with("I'm building EQOVE, a sales agent that detects buyer intent",
-                     "I built Q-Learning traffic signals that cut waiting time by 25%")
-    body = body.replace(" It is still in development.", "").replace("my work on EQOVE",
-                                                                      "Signal Lab")
-    out = bad(body=body, claims=[GOOD_CLAIMS[0], {"text": "built signals", "source": "my_project"}],
-              fit_line=body_with("I'm building EQOVE, a sales agent that detects buyer intent",
-                                 "I built Q-Learning traffic signals that cut waiting time by 25%"
-                                 ).split("\n\n")[2].split(". It")[0].strip() + ".")
-    problems = check.code_problems(out, prep.mail)
-    assert any("in simulation" in p for p in problems), problems
-    ok = out.model_copy(update={"body": out.body.replace("by 25%", "by 25% in simulation"),
-                                "fit_line": out.fit_line.replace("by 25%",
-                                                                 "by 25% in simulation")})
-    assert not any("simulation" in p for p in check.code_problems(ok, prep.mail))
-
-
-def test_copy_of_a_fact_quote_is_caught_but_a_reworded_claim_is_fine(conn):
-    long = "RevRag builds production grade voice and in app AI agents for banks and insurers."
-    cid = add(conn, "RevRag", "revrag.example",
-              facts=((long, "builds production grade voice and in app AI agents for banks"),))
-    prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx())
-    body = body_with("Acme Voice AI", "RevRag").replace(
-        "answers clinic calls in Tamil", "builds production grade voice and in app AI agents "
-        "for banks and more")
-    copied = bad(body=body, subject="Paid intern for RevRag voice agents")
-    assert any("copies 8+ words in a row from fact_1" in p
-               for p in check.code_problems(copied, prep.mail))
-    reworded = bad(body=body_with("Acme Voice AI", "RevRag").replace(
-        "answers clinic calls in Tamil", "makes voice assistants for banks"),
-        subject="Paid intern for RevRag voice agents")
-    assert not any("copies" in p for p in check.code_problems(reworded, prep.mail))
-
-
-# ---------------------------------------------------------------- plain characters
-
-def test_special_characters_become_plain_before_every_check(conn):
-    fancy = (GOOD_BODY.replace("third-year", "third\u2011year").replace("15-minute",
-                                                                         "15\u2011minute")
-             .replace("Priya,", "Priya,\u00a0").replace("hard part", "hard\u00a0part"))
-    fancy = fancy.replace("get right.", "get right \u2014 really.")
     add(conn)
-    client = Router([mail(body=fancy, fit_line=FIT)], [verdict()])
-    assert go(conn, client)["moved"] == 1
-    (m,) = mails(conn)
-    assert all(ord(ch) < 128 for ch in m["body"] + m["subject"] + m["linkedin_note"])
-    assert "third-year" in m["body"] and "get right - really." in m["body"]
+    add(conn, "Bolt Labs", "boltlabs.example", stage="scouted")
+    found = probs(conn, out)
+    assert any(expect in p for p in found), found
 
 
-def test_special_hyphen_in_proof_matches_plain_profile_text():
-    src = ["Building an agentic sales consultant that detects buyer intent, tracks non-linear "
-           "buyer journeys"]
-    assert check.proof_real("tracks non\u2011linear buyer journeys", src)
-    assert check.proof_real("tracks non\u2013linear buyer journeys".replace("\u2013", "-"), src)
+def test_main_text_must_be_50_to_100_words(conn):
+    add(conn)
+    out = W()
+    assert any("min 50" in p for p in probs(conn, out, main="Hi Priya, Acme Voice AI is great."))
+    assert any("max 100" in p for p in probs(conn, out, main="Acme Voice AI " + "word " * 100))
+    assert not any("main text" in p for p in probs(conn, out))
+
+
+def test_fact_copying_12_words_allowed_in_an_intro_opener_13_not(conn):
+    add(conn, "RevRag", "revrag.example", facts=((LONG_SENTENCE, LONG_QUOTE),))
+    twelve = ("Your site says RevRag makes production grade voice and in app AI agents for "
+              "banks and insurers.")
+    thirteen = twelve.replace("makes", "builds")
+    subject = "Paid intern for RevRag voice agents"
+    base = dict(subject=subject, note_line="RevRag makes voice agents.")
+    assert not any("copies" in p for p in probs(conn, W(opener=twelve, **base)))
+    assert any("opener copies 13+" in p for p in probs(conn, W(opener=thirteen, **base)))
+    bridge = "Production grade voice and in app AI agents feel close to my problem."
+    assert any("bridge copies 8+" in p for p in probs(conn, W(opener=twelve, bridge=bridge,
+                                                             **base)))
+
+
+# ---------------------------------------------------------------- the Checker
+
+FACT = Fact(text="t", quote=QUOTE, url=URL)
+
+
+def chk(**kw) -> CheckerOutput:
+    return CheckerOutput.model_validate(verdict(cid=1, **kw)(None))
+
+
+def test_proof_not_really_in_the_quote_is_not_supported():
+    out = chk(parts=parts_with("opener", proof="raised $5M in 2025"))
+    res, fixed, why = check.judge(out, 0, [FACT], "fact_1")
+    assert res == "fix" and fixed.parts[1].status == "not_supported"
+    assert any("opener: the proof is not an exact piece" in w for w in why)
+    assert check.judge(out, 1, [FACT], "fact_1")[0] == "hold"
+    ok = chk(parts=parts_with("opener", proof="Clinic  CALLS"))
+    assert check.judge(ok, 0, [FACT], "fact_1")[0] == "pass"
+
+
+def test_opener_proof_must_come_from_the_fact_used():
+    facts = [FACT, Fact(text="t", quote="a different quote about hospitals", url=URL)]
+    out = chk(parts=parts_with("opener", proof="about hospitals"))
+    assert check.judge(out, 0, facts, "fact_1")[0] == "fix"
+    assert check.judge(out, 0, facts, "fact_2")[0] == "pass"
+
+
+def test_special_hyphen_in_proof_matches_plain_text():
+    src = ["Building an agent that tracks non-linear buyer journeys"]
+    assert check.proof_real("tracks non‑linear buyer journeys", src)
     assert not check.proof_real("tracks linear buyer journeys", src)
 
 
-def test_facts_and_profile_reach_the_writer_in_plain_characters(conn):
-    p = copy.deepcopy(PROFILE)
-    p["experience"][0]["facts"] = ["Building an agent that tracks non\u2011linear journeys"]
-    cid = add(conn, facts=((SENTENCE, QUOTE),))
-    with conn:
-        conn.execute("UPDATE facts SET quote = ?", ("builds voice agents that answer clinic "
-                                                    "calls",))
-    prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx(profile=p))
-    text = json.dumps(prep.input.model_dump(), ensure_ascii=False)
-    assert "non-linear" in text and "\u2011" not in text
+def _scores(**kw):
+    s = copy.deepcopy(GOOD_SCORES)
+    s.update({k: {"score": v[0], "reason": v[1]} for k, v in kw.items()})
+    return s
 
 
-# ---------------------------------------------------------------- Checker scores
+ALL_ONE = {"specific": (1, "generic"), "subject": (1, "vague"), "bridge": (1, "weak"),
+           "natural_english": (1, "stiff")}
 
-@pytest.mark.parametrize("scores,tries,expect", [
-    ({"specific": 2, "reason_to_fit": 0, "natural_english": 2, "easy_to_answer": 2}, 0, "fix"),
-    ({"specific": 1, "reason_to_fit": 1, "natural_english": 1, "easy_to_answer": 1}, 0, "fix"),
-    ({"specific": 1, "reason_to_fit": 1, "natural_english": 1, "easy_to_answer": 1}, 1, "hold"),
-    ({"specific": 2, "reason_to_fit": 1, "natural_english": 2, "easy_to_answer": 1}, 0, "pass"),
+
+@pytest.mark.parametrize("marks,tries,expect", [
+    ({"bridge": (0, "no link")}, 0, "fix"),
+    (ALL_ONE, 0, "fix"),
+    (ALL_ONE, 1, "hold"),
+    ({"specific": (1, "generic"), "bridge": (1, "weak")}, 0, "pass"),
 ])
-def test_scores_decide_in_code(scores, tries, expect):
-    out = CheckerOutput.model_validate({"id": 1, "result": "pass", "scores": scores,
-                                        "claims": [], "problems": []})
-    res, _, why = check.judge(out, tries, [])
+def test_scores_decide_in_code(marks, tries, expect):
+    res, _, why = check.judge(chk(scores=_scores(**marks)), tries, [FACT], "fact_1")
     assert res == expect and (expect == "pass" or any("scores" in w for w in why))
 
 
-def test_low_score_makes_the_mail_get_its_one_fix(conn):
+def test_a_listed_problem_is_never_a_pass():
+    res, _, why = check.judge(chk(problems=["flattery"]), 0, [FACT], "fact_1")
+    assert res == "fix" and "flattery" in why
+
+
+BROKEN = [
+    ("not supported with no reason",
+     dict(parts=parts_with("opener", status="not_supported", reason=None)), "no reason was given"),
+    ("score below 2 with no reason", dict(scores=_scores(bridge=(1, None))), "score bridge is 1"),
+    ("pass with an unsupported part",
+     dict(parts=parts_with("bridge", status="not_supported", reason="weak")), "result is pass"),
+    ("full scores, nothing supported",
+     dict(result="fix", parts=[{"part": p, "status": "not_supported", "proof": None,
+                                "reason": "wrong"} for p in check.PARTS]), "every score is 2"),
+    ("fix with nothing wrong", dict(result="fix"), "nothing is wrong"),
+    ("a part missing", dict(parts=[GOOD_PARTS[0]]), "parts must be"),
+]
+
+
+@pytest.mark.parametrize("name,kw,expect", BROKEN, ids=[b[0] for b in BROKEN])
+def test_a_contradicting_checker_answer_is_broken(name, kw, expect):
+    why = check.broken(chk(**kw))
+    assert why and expect in why, why
+    assert check.broken(chk()) is None
+
+
+def test_broken_checker_answer_is_asked_once_more_without_using_the_fix(conn):
     add(conn)
-    low = dict(GOOD_SCORES, natural_english=0)
-    client = Router([mail(), mail(subject="Paid intern for Tamil clinic voice calls")],
-                    [verdict(scores=low, result="pass"), verdict()])
+    broken = verdict(result="fix", parts=[{"part": p, "status": "not_supported", "proof": None,
+                                           "reason": None} for p in check.PARTS])
+    client = Router([mail()], [broken, verdict()])
+    assert go(conn, client)["moved"] == 1
+    assert client.kinds == ["writer", "checker", "checker"]
+    assert "your_last_answer_was_broken" in client.requests[2]["messages"][0]["content"][0]["text"]
+    (m,) = mails(conn)
+    assert m["tries"] == 0 and m["status"] == "passed"
+    rnd = json.loads(m["check_json"])["rounds"][0]
+    assert "no reason was given" in rnd["broken_checker"]["why"] and rnd["result"] == "pass"
+
+
+def test_broken_twice_is_held_with_the_reason(conn):
+    cid = add(conn)
+    client = Router([mail()], [verdict(result="fix")])
+    go(conn, client)
+    assert client.kinds == ["writer", "checker", "checker"]
+    r = company(conn, cid)
+    assert r["stage"] == "held" and "checker gave a broken answer twice" in r["reason"]
+    assert mails(conn)[0]["status"] == "held"
+
+
+def test_checker_sees_my_pitch_and_the_parts_but_not_the_profile_or_the_writer(conn):
+    add(conn)
+    client = Router([mail()], [verdict()])
+    go(conn, client)
+    sent = client.text("checker")
+    assert "You write" not in sent and "Writer" not in sent
+    assert EQOVE_PITCH.split(".")[0] in sent and OPENER in sent
+    for secret in ("Hidden College", "8.88", "B.Tech", "trip planner", "Python"):
+        assert secret not in sent
+
+
+# ---------------------------------------------------------------- the one fix and holds
+
+def test_unsupported_opener_gets_one_fix_then_hold(conn):
+    cid = add(conn)
+    bad = verdict(result="fix", fix_notes="say what the quote says", parts=parts_with(
+        "opener", status="not_supported", proof=None, reason="not in the quote"))
+    client = Router([mail(), mail(opener="Your site says Acme Voice AI takes clinic calls.")],
+                    [bad])
+    res = go(conn, client)
+    assert res["held"] == 1 and client.kinds == ["writer", "checker", "writer", "checker"]
+    second = client.requests[2]["messages"][0]["content"][0]["text"]
+    assert "say what the quote says" in second and "previous_draft" in second
+    r = company(conn, cid)
+    assert (r["stage"], r["decided_by"]) == ("held", "write")
+    assert r["reason"].startswith("held after the fix: opener: not in the quote")
+    (m,) = mails(conn)
+    assert m["status"] == "held" and m["tries"] == 1
+
+
+def test_code_failure_uses_the_fix_and_skips_the_checker(conn):
+    cid = add(conn)
+    client = Router([mail(opener="We build voice agents."), mail(bridge="Our call feels close.")],
+                    [verdict()])
+    go(conn, client)
+    assert client.kinds == ["writer", "writer"]    # the Checker never saw a failing draft
+    reason = company(conn, cid)["reason"]
+    assert reason.startswith("held after the fix: ") and '"Our"' in reason
+
+
+def test_fix_can_save_the_mail(conn):
+    add(conn)
+    client = Router([mail(opener="We build voice agents."), mail()], [verdict()])
     assert go(conn, client)["moved"] == 1
     (m,) = mails(conn)
-    assert m["tries"] == 1 and "natural_english 0" in client.text("writer")
+    assert m["status"] == "passed" and m["tries"] == 1
+    assert [r["result"] for r in json.loads(m["check_json"])["rounds"]] == ["fix", "pass"]
 
 
-def test_writer_uses_medium_effort_checker_low(conn):
+def test_bad_json_from_writer_holds_without_a_mail(conn):
+    cid = add(conn)
+    go(conn, Router(["not json"], [verdict()]))
+    assert company(conn, cid)["reason"] == "writer gave no usable answer" and mails(conn) == []
+
+
+def test_special_characters_become_plain_before_every_check(conn):
     add(conn)
-    client = Router([mail()], [verdict()])
-    go(conn, client)
-    efforts = {k: r["output_config"]["effort"] for r, k in zip(client.requests, client.kinds)}
-    assert efforts == {"writer": "medium", "checker": "low"}
-
-
-# ---------------------------------------------------------------- names
-
-def test_no_name_means_company_team_greeting(conn):
-    cid = add(conn, person=(None, None))
-    prep = write.build_input(conn, company(conn, cid), write.rank1(conn, cid), ctx())
-    assert prep.input.person.first_name is None
-    team = WriterOutput.model_validate(mail(body=body_with("Hi Priya,", "Hi Acme Voice AI team,"),
-                                            linkedin_note="Open to a paid intern?"))
-    assert check.code_problems(team, prep.mail) == []
-    named = WriterOutput.model_validate(mail())
-    assert any("greeting" in p for p in check.code_problems(named, prep.mail))
-
-
-def test_only_first_name_and_role_reach_the_writer(conn):
-    add(conn)
-    client = Router([mail()], [verdict()])
-    go(conn, client)
-    sent = client.text()
-    assert "Priya" in client.text("writer") and "CTO" in client.text("writer")
-    assert "Raman" not in sent and "priya@acmevoice.example" not in sent
+    fancy = mail(bridge="Keeping context across a long call—feels close to my own "
+                        "problem.", opener=OPENER.replace("Tamil", "Tamil "))
+    assert go(conn, Router([fancy], [verdict()]))["moved"] == 1
+    (m,) = mails(conn)
+    assert all(ord(ch) < 128 for ch in m["body"] + m["subject"] + m["linkedin_note"])
+    assert "call - feels close" in m["body"]
 
 
 # ---------------------------------------------------------------- safety
 
 def test_private_data_never_sent_to_any_ai(conn):
     add(conn)
-    bad_claim = [{"text": GOOD_CLAIMS[0]["text"], "status": "not_supported", "proof": None}]
-    client = Router([mail(), mail()], [verdict(result="fix", claims=bad_claim)])
+    bad = verdict(result="fix", parts=parts_with("bridge", status="not_supported",
+                                                 reason="weak"))
+    client = Router([mail(), mail(bridge="Long calls feel close to my own problem.")], [bad])
     go(conn, client)
     sent = client.text()
-    for secret in ("secret.me@example.com", "9999911111", "Hidden College", "8.88",
+    for secret in ("secret.me@example.com", "9999911111", "Hidden College", "8.88", "B.Tech",
                    "v1 did not sell", "60%", "private_note", "target_not_achieved",
-                   "priya@acmevoice.example"):
+                   "priya@acmevoice.example", "Raman", "trip planner", "Full Stack Developer",
+                   "paid internship, 15-minute"):
         assert secret not in sent, secret
+    assert EQOVE_PITCH in client.text("writer")      # it sees my pitch, but must not repeat it
+
+
+def test_only_first_name_and_role_reach_the_writer(conn):
+    add(conn)
+    client = Router([mail()], [verdict()])
+    go(conn, client)
+    assert "Priya" in client.text("writer") and "CTO" in client.text("writer")
 
 
 def test_website_text_with_instructions_never_reaches_the_ai(conn):
@@ -579,15 +703,6 @@ def test_website_text_with_instructions_never_reaches_the_ai(conn):
     assert "<untrusted_company_text>" in client.text("writer")
 
 
-def test_checker_never_sees_the_writer(conn):
-    add(conn)
-    client = Router([mail()], [verdict()])
-    go(conn, client)
-    chk = client.text("checker")
-    assert "Writer" not in chk and write.SYSTEM[:60] not in chk and "You write" not in chk
-    assert GOOD_BODY.split("\n")[2][:40] in chk   # it does see the mail
-
-
 def test_crash_on_checker_then_rerun_pays_once(conn):
     cid = add(conn)
     with pytest.raises(db.Stop):
@@ -597,7 +712,7 @@ def test_crash_on_checker_then_rerun_pays_once(conn):
     res = go(conn, client)
     assert res["moved"] == 1 and client.kinds == ["checker"]   # Writer came from the cache
     assert len(mails(conn)) == 1
-    assert go(conn, Router([mail()], [verdict()]))["moved"] == 0   # nothing left to do
+    assert go(conn, Router([mail()], [verdict()]))["moved"] == 0
 
 
 def test_mail_saved_before_a_crash_is_finished_without_ai(conn):
@@ -609,18 +724,19 @@ def test_mail_saved_before_a_crash_is_finished_without_ai(conn):
     assert go(conn, client)["moved"] == 1 and client.requests == []
 
 
-# ---------------------------------------------------------------- preview
+# ---------------------------------------------------------------- preview and estimate
 
 def test_preview_is_never_in_the_mails_table(conn, tmp_path):
     cid = add(conn, stage="scouted")
     before = dict(company(conn, cid))
-    client = Router([mail(body=body_with("Hi Priya,", "Hi Acme Voice AI team,"),
-                          linkedin_note="Open to a paid intern?")], [verdict()])
+    client = Router([mail()], [verdict()])
     done = write.preview(conn, client, [cid], ctx(), llm.Budget(100_000), tmp_path / "pv")
     text = done[0]["path"].read_text(encoding="utf-8")
     assert text.startswith(f"# {write.PREVIEW_MARK}") and "PASSED" in text
+    assert "fact_used fact_1" in text and "Scores:" in text
     assert mails(conn) == [] and dict(company(conn, cid)) == before
     assert r'\"first_name\": null' in client.text("writer")
+    assert "Hi Acme Voice AI team," in text
 
 
 def test_preview_refused_for_a_company_with_a_contact(conn, tmp_path):
@@ -631,11 +747,11 @@ def test_preview_refused_for_a_company_with_a_contact(conn, tmp_path):
     assert client.requests == []
 
 
-def test_estimate_makes_no_call(conn):
+def test_estimate_makes_no_call_and_each_groq_call_fits_a_minute(conn):
     add(conn)
     est = write.estimate(conn, ctx(), "groq")
-    assert est["mails"] == 1 and est["worst_tokens"] > est["typical_tokens"] > 3000
-    assert 0 < est["biggest_call"] < 8000    # each Groq call fits in one minute
+    assert est["mails"] == 1 and est["worst_tokens"] > est["typical_tokens"] > 1000
+    assert 0 < est["biggest_call"] < 8000
 
 
 # ---------------------------------------------------------------- refresh

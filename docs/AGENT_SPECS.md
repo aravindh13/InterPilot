@@ -7,8 +7,8 @@ Code counts words, characters and limits, not AI. The models below are not run y
 |---|---|---|---|---|
 | Strategy | 1 (Phase 4, `strategy --suggest`) | strong (`STRATEGY_MODEL`) | `strategy.allowed_profile(profile)` (an allow-list) and the current field ids | `code_only`, `target_not_achieved`, anything off the allow-list, any website text |
 | Scout | 1 | small | 5-8 sentences, scoring rules, skills, the fields from `strategy.yaml` (fixed prompt part) | full resume |
-| Writer | 1 (Phase 6) | strong (`WRITER_MODEL`) | contact's first name and role, company, verified facts with quotes, ONE project or job with its status and verb, degree and year, goal, mail angle, demo offer, Scout's hints (not proof), samples (tone only) | whole website, any email or phone, last name, `code_only`, `private_note`, `target_not_achieved`, any field off the allow-list |
-| Checker | 1 (Phase 6) | small (`CHECKER_MODEL`) | mail, claims list, facts with quotes, the project and its status, `allowed_profile` | Writer's prompt or reasoning; it is never told an AI wrote the mail |
+| Writer | 4 (Phase 6) | `WRITER_MODEL`, low effort | first name and role, company, verified facts with quotes, my pitch and about_me (fixed text, so it does not repeat them), Scout's hints (not proof), samples (tone only) | whole website, any email or phone, last name, the profile, `code_only`, `private_note`, `target_not_achieved` |
+| Checker | 4 (Phase 6) | `CHECKER_MODEL`, low effort | the 4 parts, `fact_used`, facts with quotes, my pitch | Writer's prompt or reasoning; the profile; it is never told an AI wrote the mail |
 | Reply Reader | 2 | small | our mail, their reply | other companies |
 | Coach | 2 | strong | results table | full mails |
 
@@ -86,17 +86,13 @@ class Person(BaseModel):
 
 
 class Project(BaseModel):
-    """The ONE project or job the mail talks about, with its status and the verb it allows."""
+    """The ONE project or job the mail is about. `pitch` is fixed text Aravind approved
+    (private/pitches.yaml); the AI never writes or changes it."""
     name: str
-    details: str
     status: str
-    verb: str                        # "I built" | "I'm building" | "I designed" | "I work on"
-    result: str | None = None
-
-
-class AboutMe(BaseModel):
-    degree: str | None = None
-    year: str | None = None
+    verb: str                        # "I built" | "I'm building" | "I designed" | "I work on" |
+    #                                  "I worked on"
+    pitch: str
 
 
 class Hints(BaseModel):
@@ -105,10 +101,13 @@ class Hints(BaseModel):
     match_reason: str
 
 
-class Draft(BaseModel):
-    subject: str
-    body: str
-    linkedin_note: str
+class WriterOutput(BaseModel):
+    """Only the company part. Code builds the rest of the mail around it (SYSTEM_DESIGN 3.14)."""
+    subject: str                     # max 60 characters, about their product or problem
+    opener: str                      # one sentence about one specific fact
+    bridge: str                      # one sentence: why their problem is close to my pitch
+    note_line: str                   # one sentence about them, for the LinkedIn note
+    fact_used: Literal["fact_1", "fact_2", "fact_3"]
 
 
 class WriterInput(BaseModel):
@@ -116,64 +115,50 @@ class WriterInput(BaseModel):
     company: str
     person: Person
     facts: list[Fact] = Field(min_length=1)   # fact_1, fact_2, ... in this order
-    my_project: Project
-    about_me: AboutMe
-    goal: str
-    mail_angle: str
-    demo_offer: str
+    my_pitch: str                    # fixed text about me; the AI must not repeat it
+    about_me: str                    # fixed text; the AI must not repeat it
     hints: Hints
-    mail_length: Literal["short", "full"]
     fix_notes: str | None = None
-    previous_draft: Draft | None = None
-
-
-class Claim(BaseModel):
-    text: str
-    source: str  # "fact_1".."fact_3", "my_project" or "profile"; checked in code
-
-
-class WriterOutput(BaseModel):
-    """Subject and main text only. Code adds the resume link, the opt-out line, the name
-    and the phone, and sets cv_version (the matched field id)."""
-    subject: str
-    body: str
-    fit_line: str                    # ONE sentence linking one company fact to my_project;
-    #                                  must appear in the body (checked in code)
-    claims: list[Claim]
-    linkedin_note: str
+    previous_draft: WriterOutput | None = None
 
 
 class CheckerInput(BaseModel):
     id: int
     subject: str
-    body: str
-    linkedin_note: str
-    claims: list[Claim]
+    opener: str
+    bridge: str
+    note_line: str
+    fact_used: str
     facts: list[Fact]
-    project: Project                 # the project the mail is about, with its status
-    profile: dict                    # strategy.allowed_profile(): an allow-list
+    my_pitch: str
+    second_look: str | None = None   # set when its last answer contradicted itself
 
 
-class ClaimCheck(BaseModel):
-    text: str
-    status: Literal["supported", "not_supported"]
-    proof: str | None = None
+class Mark(BaseModel):
+    score: int = Field(ge=0, le=2)
+    reason: str | None = None        # required for any score below 2 (checked in code)
 
 
 class Scores(BaseModel):
     """Checker's marks, 0 (bad) to 2 (good). Any 0, or a total below 6, means fix (in code)."""
-    specific: int = Field(ge=0, le=2)           # specific to this company
-    reason_to_fit: int = Field(ge=0, le=2)      # a clear reason Aravind fits
-    natural_english: int = Field(ge=0, le=2)    # sounds like a student, not a brochure
-    easy_to_answer: int = Field(ge=0, le=2)     # one easy question
+    specific: Mark                   # opener is about THIS company
+    subject: Mark                    # subject is about their product or problem
+    bridge: Mark                     # a clear, believable reason their problem is close to mine
+    natural_english: Mark            # a friendly student, not a brochure
+
+
+class PartCheck(BaseModel):
+    part: Literal["subject", "opener", "bridge", "note_line"]
+    status: Literal["supported", "not_supported"]
+    proof: str | None = None         # opener, note_line: exact words from a fact quote
+    reason: str | None = None        # required when not_supported (checked in code)
 
 
 class CheckerOutput(BaseModel):
     id: int
     result: Literal["pass", "fix", "hold"]
     scores: Scores
-    claims: list[ClaimCheck]
-    missing_claims: list[ClaimCheck] = Field(default_factory=list)  # in the mail, not listed
+    parts: list[PartCheck]           # each of the 4 parts exactly once (checked in code)
     problems: list[str] = Field(default_factory=list)
     fix_notes: str | None = None
 
@@ -212,28 +197,37 @@ def final_result(out: CheckerOutput, tries: int) -> str:
         return "fix" if tries == 0 else "hold"
     return "pass"
 ```
-Code checks on each draft before Checker (`check.code_problems`, 0 tokens; SYSTEM_DESIGN.md
-3.14). Before any check, special dashes, hyphens, spaces and quotes in the draft, facts,
-profile and proofs become plain ones (`check.norm`). Then: main text 65 to 100 words, subject at most 60 characters, LinkedIn note under 200;
-"Hi <first name>," or "Hi <Company> team,"; the company named and no other company; "paid";
-no placeholder; "we" / "our" / "us" only inside a question (a company fact is told as you /
-your / the company name); no 8-word run copied from a fact quote; `fit_line` is one sentence
-of at most 35 words and appears word for word in the body; the subject has "paid" or
-"intern", is about their product or problem and never names my project; a project in
-development is said to be in development; no link or email written by the AI (code adds the only link, at most 2 in
-all); every number in a fact quote, the allowed profile, the demo offer or the goal; every
-claim's source is `fact_N`, `my_project` or `profile`, with at least one fact and one
-my_project claim; the status verb; no other project or job; "in simulation" for simulation
-numbers; no "v1" / "did not sell", pay amounts, promises to build, clichés or buzzwords; one
-question; no 8-word run copied from a sample. A code failure uses up the one allowed fix
-(the Checker is skipped for that draft).
+**Fixed pitch (Phase 6, `private/pitches.yaml`, `outreach/pitches.py`).** Everything about
+Aravind in a mail is fixed text he approved: the pitch for one project or job, `about_me`
+and a question (chosen by company id). The AI writes only `subject`, `opener`, `bridge`,
+`note_line` and `fact_used`. A pitch is used only if it matches its status and facts in
+`profile.yaml` (right verb, says "in development", no live or built claim, numbers from the
+profile, no other work); a TODO pitch is never used.
 
-Checker must also look for claims in the body that Writer left off its `claims` list
-(`missing_claims`), and score 0 to 2 for: specific to this company, clear reason I fit,
-natural English, easy to answer. Code (`check.judge`) turns any 0, or a total below 6, into
-"fix". Code (`check.judge`) treats a "supported" claim whose proof is not an
-exact piece of a fact quote or profile value as not supported, and a listed problem as
-never a pass.
+Code checks on the company part before Checker (`check.code_problems`, 0 tokens;
+SYSTEM_DESIGN.md 3.14). Before any check, special dashes, hyphens, spaces and quotes become
+plain ones (`check.norm`). Subject: at most 60 characters, "paid" or "intern", a word from a
+fact or the company name, never my project's name. Opener, bridge, note_line: one sentence
+each; the opener starts "Your site says" / "I read that" and has at most 25 words, the bridge
+at most 25. `fact_used` is a real fact. The LinkedIn note (note_line + the fixed tail) is under
+200 characters. The main text code builds (greeting to question) is 50 to 100 words and names
+the company. On the AI's parts only: no placeholder, link or email; "we" / "our" / "us" only
+inside a question; numbers only from fact quotes or the fixed texts; no other company or
+other work; no "v1", pay, promise or cliché; no 8-word run from a sample; no 6-word run from
+my pitch, about_me or question; no 8-word run from a fact quote (12 allowed in an opener that
+starts like "Your site says"). A code failure uses up the one allowed fix (the Checker is
+skipped for that draft).
+
+Checker checks only the 4 parts: the opener must be supported by `fact_used` with an exact
+proof, the note_line by a fact, the bridge must link their problem to my pitch with no new
+facts, the subject must be about their product or problem. It asks of each sentence "Who is
+speaking, and is this true for that person?", and scores 0-2: specific, subject, bridge,
+natural English, with a reason for every score below 2 and every part not supported. Code
+(`check.judge`) treats a proof that is not an exact piece of the quote as not supported,
+turns any 0 or a total below 6 into "fix", and never passes a listed problem. A broken
+answer (`check.broken`: not supported with no reason, pass with an unsupported part, full
+scores with nothing supported, "fix" with nothing wrong, missing parts) is asked once more
+and does not use up the fix; broken twice holds the mail.
 
 **Strategy (`private/strategy.yaml`, `outreach/strategy.py`).** 1-3 target fields made
 from Aravind's profile. Each field names its company types, search words, website

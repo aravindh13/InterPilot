@@ -664,7 +664,7 @@ file stays):
 | `read.py` (Phase 3B) | `website_keywords` of all fields, plus general words in code |
 | Scout (Phase 4) | fields in the fixed prompt part; returns `field_fit` and `best_field` |
 | `contact.py` (Phase 5) | the matched field's `contact_roles`, then company size |
-| Writer (Phase 6) | the matched field's `mail_angle`, `best_projects` and `resume_link`; `demo_offer` only if it names the project the mail is about; `cv_version` = field id (set by code) |
+| Writer (Phase 6) | the matched field's `best_projects` and `resume_link`; `cv_version` = field id (set by code). The pitch comes from `private/pitches.yaml`, not from the strategy |
 | Phase 8 search | `search_words` |
 
 **Fixed in code, never in this file or a resume:** proof for every company fact; daily
@@ -771,15 +771,24 @@ company scored again, finds its contacts, makes no fetches and keeps them.
 **Refresh.** `refresh` also scores again companies at `has_contact` that have no mail
 (`db.reopen_for_rescore`); their contact rows are kept.
 
-### 3.14 Writer and Checker (`write.py`, `check.py`, Phase 6)
+### 3.14 Writer and Checker (`write.py`, `check.py`, `pitches.py`, Phase 6)
 `python -m outreach.write [--limit N] [--estimate] [--preview ID ...]`: `has_contact` ->
 `written` or `held`, for the rank 1 contact only. Nothing here sends, approves or uses Gmail.
 Main work in functions that return results (`build_input`, `write_one`, `run`, `preview`,
 `estimate`, `render`); only `main()` prints.
 
-**Which project.** Scout's `best_project`, then the field's `best_projects`, then its other
-supporting projects and experience: the first whose profile status is usable. The status
-sets the only verb allowed:
+**Fixed pitch, the AI writes only the company part.** `private/pitches.yaml` (git-ignored)
+holds text Aravind approved: one pitch per project or job (keyed by its profile name; "WOW AI"
+matches "WOW AI (Work of Wisdom AI)"), `about_me`, and 3 questions. The AI never writes or
+changes it. A pitch is used only if `pitches.pitch_problem` finds it matches its status and
+facts in `profile.yaml`: it names the project; has the status's verb ("I'm building" for in
+development, "I worked on" for a past role ...); says "still in development" when it is; has
+no live or built claim for an unfinished project; uses only numbers that are in the profile
+item; names no other work; has no link, placeholder, pay, "v1" or "we". A TODO pitch, or
+one that does not match, is never used. `about_me` must say "paid" and its year must match
+`education.status`. Which pitch: Scout's `best_project`, then the field's `best_projects`,
+then its other supporting work; the first with a usable status AND a valid pitch. None:
+held "project status missing" (no status anywhere) or "no approved pitch: ..." with 0 tokens.
 
 | Status (start of the text) | Verb |
 |---|---|
@@ -789,56 +798,51 @@ sets the only verb allowed:
 | current role | "I work on" |
 | past role (a finished job or internship) | "I worked on" |
 
-TODO, empty or anything else: not usable. No usable project: held "project status missing",
-0 tokens. The demo offer is the field's `demo_offer` only if it names that same project,
-else "a 15-minute call to walk through my work on <project>".
-
 **What the Writer sees** (`WriterInput`): first name and role (never the last name or the
-email), company, the saved facts checked again with today's rules (an instruction-like
-quote is dropped), the one project with status and verb, degree and year, goal, mail angle,
-demo offer, Scout's `what_they_do` and `match_reason` as hints (not proof), mail length
-(short or full from Scout), and on a fix the notes and the previous draft. The facts go
-last, inside `<untrusted_company_text>`. The sample mails sit in the fixed prompt (tone
-only); a change to them changes the cache key.
+email), company, the saved facts checked again with today's rules and cleaned (an
+instruction-like quote is dropped), `my_pitch` and `about_me` (so it does not repeat them),
+Scout's hints (not proof), and on a fix the notes and the previous draft. No profile, no goal.
+The facts go last, inside `<untrusted_company_text>`. The sample mails sit in the fixed prompt
+(tone only); new samples or pitches change the cache key. It returns `subject`, `opener`
+(one sentence, "Your site says ..." / "I read that ...", one specific fact reworded),
+`bridge` (one sentence, an opinion, no new fact), `note_line` and `fact_used`.
 
-**Voice and fit (since the first live check).** The writer is Aravind: "we", "our" and "us"
-never describe the company or him (only a question such as "Could we talk?" may use "we");
-company facts are reworded and told as you / your / the company name, never pasted (no 8
-words in a row from a fact quote). The Writer returns a `fit_line`: one sentence linking one
-company fact to `my_project`, word for word in the body, an opinion at most, never a new
-fact. The subject is about their product or problem with "paid" or "intern", never the
-project's name. Main text 65 to 100 words, in a student's voice; a project in development is
-said to be in development. The Writer runs at medium effort (Groq: 2,000 tokens of reasoning
-room; every call must stay under the 8,000 tokens a minute, `--estimate` shows the biggest
-call); the Checker at low. The Checker also scores 0-2 for specific, reason to fit, natural
-English and easy to answer; code makes any 0, or a total below 6, a fix. Special dashes,
-hyphens, spaces and quotes become plain ones in the draft, facts, profile and proofs before
-every check, and the saved mail is plain.
+**What code builds.** The mail, in separate paragraphs: greeting ("Hi <first name>," or "Hi
+<Company> team,"), opener, bridge, pitch, about_me, question (`questions[company id % n]`, so
+mails differ), then `My resume: <link>` (left out while it is TODO), "If this isn't for you,
+reply no and I won't write again.", the name and the phone from `code_only` (plain code only;
+never sent to an AI). The LinkedIn note is `note_line` + " I'm looking for a paid
+internship. Could we connect?". At most 2 links in all. A TODO resume link still lets the mail
+pass, with `not_ready` = "not ready to send: resume link missing"; the database refuses to
+approve or send it.
 
-**The loop.** Writer -> code checks (AGENT_SPECS.md; 0 tokens) -> Checker -> `judge` in code.
-A failed code check skips the Checker and uses the one fix; a Checker "fix" (or a claim
-without real proof, a claim missing from the list, a problem) uses it too. A second failure
-holds the mail with the reasons. Every Writer and Checker answer is cached in `llm_calls`
-(key: agent, provider:model, prompt version, profile version, input) and uses the same
-token budget and Groq limits as Scout.
+**Code checks** (AGENT_SPECS.md; 0 tokens): on the subject, opener, bridge and note_line only;
+main text 50 to 100 words; "we / our / us" only inside a question; no 8-word copy from a fact
+quote or a sample (an opener starting like "Your site says" may copy up to 12 words of a
+fact); no 6-word repeat of the fixed text. Special dashes, hyphens, spaces and quotes become
+plain ones in the draft, facts, profile and proofs before every check, and the saved mail is
+plain.
 
-**What code adds.** After the main text: `My resume: <resume_link>` (left out while it is
-TODO), "If this isn't for you, reply no and I won't write again.", the name and the phone
-from `code_only` (plain code only; never sent to an AI). At most 2 links in the whole mail.
-A TODO resume link still lets the mail pass, with `not_ready` = "not ready to send: resume
-link missing"; the database refuses to approve or send it.
+**The loop.** Writer -> code checks -> Checker -> `check.judge`. A failed code check skips the
+Checker and uses the one fix; a Checker "fix" (a part not supported, a proof that is not an
+exact piece of the quote, a score of 0 or a total below 6, a listed problem) uses it too. A
+second failure holds the mail with the reasons. A Checker answer that contradicts itself
+(`check.broken`) is asked once more with the reason (a new cache key) and does not use up the
+fix; broken twice holds the mail. Both agents run at low effort; every answer is cached in
+`llm_calls` and counts against the same token budget and the shared Groq limits as Scout.
 
 **Saved.** `subject`, `body` (the full mail), `linkedin_note`, `cv_version` (field id),
-`claims_json` (each claim with source, Checker status and proof, plus claims found missing),
-`check_json` (each round: draft, code problems, Checker answer, fix notes, result; the hold
-reason), `tries`, `profile_version`, `not_ready`, `tokens_json`.
+`claims_json` (the 4 parts with text, Checker status, proof and reason; `fact_used`),
+`check_json` (each round: draft, code problems, Checker answer, a broken first answer if any;
+the scores; the hold reason), `tries`, `profile_version`, `not_ready`, `tokens_json`.
 
 **Preview.** `--preview ID ...` for a scouted company, or one held for a contact: "Hi
 <Company> team", saved only as `out/previews/<id>.md` under the line "PREVIEW: not in the
 database, can never be approved or sent". No `mails` row, no stage change.
 
 **Models.** `WRITER_MODEL` / `CHECKER_MODEL` (Anthropic: Sonnet 5.5 / Haiku 5.5; Groq:
-`openai/gpt-oss-120b` for both), effort low.
+`openai/gpt-oss-120b` for both). The strategy's `mail_angle` and `demo_offer` are no longer
+used by the Writer.
 
 ## 4. Scale and reliability
 

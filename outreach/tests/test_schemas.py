@@ -1,8 +1,8 @@
 import pytest
 from pydantic import ValidationError
 
-from outreach.schemas import (CheckerOutput, Scores, ClaimCheck, Fact, ScoutOutput, Sentence,
-                              WriterOutput, fact_is_real, final_result)
+from outreach.schemas import (CheckerOutput, Fact, ScoutOutput, Sentence, WriterOutput,
+                              fact_is_real, final_result)
 
 GOOD_SCOUT = {
     "id": 1, "what_they_do": "AI agents for clinics", "field_fit": 3, "match": 2,
@@ -29,11 +29,15 @@ def test_best_field_optional():
     assert ScoutOutput(**GOOD_SCOUT, best_field="ai_agents").best_field == "ai_agents"
 
 
-def test_writer_output_has_no_cv_version():
-    # code sets cv_version (the matched field id); the AI cannot choose it
+def test_writer_output_is_only_the_company_part():
+    ok = dict(subject="Paid intern", opener="Your site says x.", bridge="Close to mine.",
+              note_line="They build x.", fact_used="fact_1")
+    assert WriterOutput(**ok).fact_used == "fact_1"
+    for extra in ({"cv_version": "ai_agents"}, {"body": "free text"}, {"claims": []}):
+        with pytest.raises(ValidationError):
+            WriterOutput(**ok, **extra)
     with pytest.raises(ValidationError):
-        WriterOutput(subject="s", body="b", claims=[], linkedin_note="n",
-                     cv_version="computer_vision")
+        WriterOutput(**{**ok, "fact_used": "fact_4"})
 
 
 def test_missing_field_rejected():
@@ -71,28 +75,34 @@ def test_real_quote_with_wrong_url_fails():
     assert not fact_is_real(fact, PAGE)
 
 
-SC = Scores(specific=2, reason_to_fit=2, natural_english=2, easy_to_answer=2)
+MARK = {"score": 2, "reason": None}
+SCORES = {"specific": MARK, "subject": MARK, "bridge": MARK, "natural_english": MARK}
 
 
-def test_checker_pass_with_unsupported_claim_is_not_pass():
-    out = CheckerOutput(id=1, result="pass", scores=SC, claims=[
-        ClaimCheck(text="builds voice agents", status="supported", proof="about page"),
-        ClaimCheck(text="raised $10M", status="not_supported"),
-    ])
+def parts(opener="supported"):
+    return [{"part": p, "status": opener if p == "opener" else "supported",
+             "proof": None, "reason": "wrong" if opener != "supported" and p == "opener"
+             else None} for p in ("subject", "opener", "bridge", "note_line")]
+
+
+def checker(result="pass", opener="supported"):
+    return CheckerOutput.model_validate({"id": 1, "result": result, "scores": SCORES,
+                                         "parts": parts(opener)})
+
+
+def test_checker_pass_with_unsupported_part_is_not_pass():
+    out = checker("pass", opener="not_supported")
     assert final_result(out, tries=0) == "fix"
     assert final_result(out, tries=1) == "hold"
 
 
-def test_checker_clean_pass():
-    out = CheckerOutput(id=1, result="pass", scores=SC,
-                        claims=[ClaimCheck(text="x", status="supported", proof="p")])
-    assert final_result(out, tries=0) == "pass"
+def test_checker_clean_pass_and_hold():
+    assert final_result(checker(), tries=0) == "pass"
+    assert final_result(checker("hold"), tries=0) == "hold"
 
 
-def test_claim_missing_from_list_is_not_pass():
-    out = CheckerOutput(id=1, result="pass", scores=SC,
-                        claims=[ClaimCheck(text="x", status="supported", proof="p")],
-                        missing_claims=[ClaimCheck(text="won a prize", status="supported",
-                                                   proof="p")])
-    assert final_result(out, tries=0) == "fix"
-    assert final_result(out, tries=1) == "hold"
+def test_checker_scores_need_a_number_from_0_to_2():
+    bad = {**SCORES, "bridge": {"score": 3, "reason": None}}
+    with pytest.raises(ValidationError):
+        CheckerOutput.model_validate({"id": 1, "result": "pass", "scores": bad,
+                                      "parts": parts()})

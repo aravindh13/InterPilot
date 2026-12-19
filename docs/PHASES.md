@@ -54,7 +54,7 @@ its own.
 
 - [ ] **Phase 6 - Writer and Checker** (R7) - built 18 Dec 2026, 392 tests pass; waiting for Aravind to approve the 5 live mails
   - Build: `write.py`, `check.py`, code checks, one-fix loop
-  - Built: status decides the verb (TODO = not used); demo offer follows the chosen project; code adds resume link, opt-out line, name and phone; `not_ready` blocks approval in the database; `--preview` writes only to `out/previews/`; refresh replaces unsent mails from an old version
+  - Built: fixed pitch (`private/pitches.yaml`, checked against profile.yaml) and the AI writes only subject, opener, bridge, note_line; code builds the mail and the LinkedIn note; status decides the verb (TODO = not used); code adds resume link, opt-out line, name and phone; `not_ready` blocks approval in the database; `--preview` writes only to `out/previews/`; refresh replaces unsent mails from an old version
   - Writer uses the matched field's mail angle, demo offer and projects; `cv_version` must be a field id. Sample mails guide tone only, never content
   - Done when: a false claim is caught; a second failure is held; every mail is under 120 words
   - Prompt: Build Phase 6 from docs/PHASES.md using AGENT_SPECS.md. Test a mail with a false claim and one with a claim missing from the claims list.

@@ -72,17 +72,13 @@ class Person(Model):
 
 
 class Project(Model):
-    """The ONE project or job the mail talks about, with its status and the verb it allows."""
+    """The ONE project or job the mail is about. `pitch` is fixed text Aravind approved
+    (private/pitches.yaml); the AI never writes or changes it."""
     name: str
-    details: str
     status: str
-    verb: str                        # "I built" | "I'm building" | "I designed" | "I work on"
-    result: str | None = None
-
-
-class AboutMe(Model):
-    degree: str | None = None
-    year: str | None = None
+    verb: str                        # "I built" | "I'm building" | "I designed" | "I work on" |
+    #                                  "I worked on"
+    pitch: str
 
 
 class Hints(Model):
@@ -91,10 +87,13 @@ class Hints(Model):
     match_reason: str
 
 
-class Draft(Model):
-    subject: str
-    body: str
-    linkedin_note: str
+class WriterOutput(Model):
+    """Only the company part. Code builds the rest of the mail around it (SYSTEM_DESIGN 3.14)."""
+    subject: str                     # max 60 characters, about their product or problem
+    opener: str                      # one sentence about one specific fact
+    bridge: str                      # one sentence: why their problem is close to my pitch
+    note_line: str                   # one sentence about them, for the LinkedIn note
+    fact_used: Literal["fact_1", "fact_2", "fact_3"]
 
 
 class WriterInput(Model):
@@ -102,64 +101,50 @@ class WriterInput(Model):
     company: str
     person: Person
     facts: list[Fact] = Field(min_length=1)   # fact_1, fact_2, ... in this order
-    my_project: Project
-    about_me: AboutMe
-    goal: str
-    mail_angle: str
-    demo_offer: str
+    my_pitch: str                    # fixed text about me; the AI must not repeat it
+    about_me: str                    # fixed text; the AI must not repeat it
     hints: Hints
-    mail_length: Literal["short", "full"]
     fix_notes: str | None = None
-    previous_draft: Draft | None = None
-
-
-class Claim(Model):
-    text: str
-    source: str  # "fact_1".."fact_3", "my_project" or "profile"; checked in code
-
-
-class WriterOutput(Model):
-    """Subject and main text only. Code adds the resume link, the opt-out line, the name
-    and the phone, and sets cv_version (the matched field id)."""
-    subject: str
-    body: str
-    fit_line: str                    # ONE sentence linking one company fact to my_project;
-    #                                  must appear in the body (checked in code)
-    claims: list[Claim]
-    linkedin_note: str
+    previous_draft: WriterOutput | None = None
 
 
 class CheckerInput(Model):
     id: int
     subject: str
-    body: str
-    linkedin_note: str
-    claims: list[Claim]
+    opener: str
+    bridge: str
+    note_line: str
+    fact_used: str
     facts: list[Fact]
-    project: Project                 # the project the mail is about, with its status
-    profile: dict                    # strategy.allowed_profile(): an allow-list
+    my_pitch: str
+    second_look: str | None = None   # set when its last answer contradicted itself
 
 
-class ClaimCheck(Model):
-    text: str
-    status: Literal["supported", "not_supported"]
-    proof: str | None = None
+class Mark(Model):
+    score: int = Field(ge=0, le=2)
+    reason: str | None = None        # required for any score below 2 (checked in code)
 
 
 class Scores(Model):
     """Checker's marks, 0 (bad) to 2 (good). Any 0, or a total below 6, means fix (in code)."""
-    specific: int = Field(ge=0, le=2)           # specific to this company
-    reason_to_fit: int = Field(ge=0, le=2)      # a clear reason Aravind fits
-    natural_english: int = Field(ge=0, le=2)    # sounds like a student, not a brochure
-    easy_to_answer: int = Field(ge=0, le=2)     # one easy question
+    specific: Mark                   # opener is about THIS company
+    subject: Mark                    # subject is about their product or problem
+    bridge: Mark                     # a clear, believable reason their problem is close to mine
+    natural_english: Mark            # a friendly student, not a brochure
+
+
+class PartCheck(Model):
+    part: Literal["subject", "opener", "bridge", "note_line"]
+    status: Literal["supported", "not_supported"]
+    proof: str | None = None         # opener, note_line: exact words from a fact quote
+    reason: str | None = None        # required when not_supported (checked in code)
 
 
 class CheckerOutput(Model):
     id: int
     result: Literal["pass", "fix", "hold"]
     scores: Scores
-    claims: list[ClaimCheck]
-    missing_claims: list[ClaimCheck] = Field(default_factory=list)  # in the mail, not listed
+    parts: list[PartCheck]           # each of the 4 parts exactly once (checked in code)
     problems: list[str] = Field(default_factory=list)
     fix_notes: str | None = None
 
@@ -191,8 +176,7 @@ def fact_is_real(fact: Fact, sentences: list[Sentence]) -> bool:
 
 
 def final_result(out: CheckerOutput, tries: int) -> str:
-    """A claim left off the list counts as bad even if it is true: every claim needs a source."""
-    bad = any(c.status == "not_supported" for c in out.claims) or bool(out.missing_claims)
+    bad = any(p.status == "not_supported" for p in out.parts)
     if out.result == "hold":
         return "hold"
     if bad or out.result == "fix":

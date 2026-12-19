@@ -115,7 +115,13 @@ def main(argv: list[str] | None = None) -> None:
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     from outreach import contact
-    wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT / "samples"),
+    from outreach import pitches
+    try:
+        pt = pitches.load_pitches(ROOT / "private" / "pitches.yaml")
+    except pitches.PitchError as e:
+        print(f"stopped: {e}")
+        return
+    wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT / "samples"), pt,
                           settings.writer_model, settings.checker_model)
     plan = plan_refresh(conn, profile, strategy, ROOT / "private" / "contacted.csv",
                         settings.scout_model, settings.llm_provider, wctx)
