@@ -720,7 +720,8 @@ def test_a_rejected_new_word_is_never_a_pass_even_if_the_checker_says_pass():
     assert check.broken(fixed, scr) is None
     j = J(fixed, 0, scr=scr)
     assert j.result == "fix" and j.out.parts[1].status == "not_supported"
-    assert any("custom (adds a kind)" in w for w in j.why) and J(fixed, 1, scr=scr).result == "hold"
+    assert any("custom (adds a kind)" in w for w in j.why) and J(fixed, 1, scr=scr).result == "pass"
+    assert J(fixed, 1, scr=scr).warnings()[0].startswith("RED: opener")
 
 
 def test_sarvam_opener_that_lists_the_quote_is_allowed_but_the_whole_quote_is_not():
@@ -757,7 +758,8 @@ def test_proof_not_really_in_the_quote_is_not_supported():
     j = J(out)
     assert j.result == "fix" and j.out.parts[1].status == "not_supported"
     assert any("opener: the Checker could not show" in w for w in j.why)
-    assert J(out, 1).result == "hold"                # a false or unproven claim: hold
+    assert J(out, 1).result == "pass"                # after the fix: a RED warning, not a hold
+    assert J(out, 1).warnings()[0].startswith("RED: opener")
     ok = chk(parts=parts_with("opener", proof="Clinic  CALLS"))
     assert J(ok).result == "pass"
 
@@ -827,7 +829,7 @@ def test_no_true_option_uses_the_one_fix_then_holds():
     j = J(none)
     assert j.result == "fix" and j.picked is None and j.out.parts[2].status == "not_supported"
     assert any("hard_part: no option is true" in w for w in j.why)
-    assert J(none, 1).result == "hold"
+    assert J(none, 1).result == "pass" and J(none, 1).warnings()[0].startswith("RED: hard_part")
 
 
 def test_best_option_that_fails_the_proof_check_falls_to_the_next_true_one_before_the_fix():
@@ -1115,21 +1117,20 @@ def test_preview_shows_all_options_the_pick_and_why(conn, tmp_path):
 
 # ---------------------------------------------------------------- the one fix and holds
 
-def test_unsupported_opener_gets_one_fix_then_hold(conn):
+def test_unsupported_opener_gets_one_fix_then_a_red_warning(conn):
     cid = add(conn)
     bad = verdict(result="fix", fix_notes="say what the quote says", parts=parts_with(
         "opener", status="not_supported", proof=None, reason="not in the quote"))
     client = Router([mail(), mail(opener="Your site says Acme Voice AI takes clinic calls.")],
                     [bad])
     res = go(conn, client)
-    assert res["held"] == 1 and client.kinds == ["writer", "checker", "writer", "checker"]
+    assert res["moved"] == 1 and client.kinds == ["writer", "checker", "writer", "checker"]
     second = client.requests[2]["messages"][0]["content"][0]["text"]
     assert "say what the quote says" in second and "previous_draft" in second
-    r = company(conn, cid)
-    assert (r["stage"], r["decided_by"]) == ("held", "write")
-    assert r["reason"].startswith("held after the fix: opener: not in the quote")
+    assert company(conn, cid)["stage"] == "written"
     (m,) = mails(conn)
-    assert m["status"] == "held" and m["tries"] == 1
+    assert m["status"] == "passed" and m["tries"] == 1
+    assert json.loads(m["warnings"])[0].startswith("RED: opener: not in the quote")
 
 
 def test_code_failure_uses_the_fix_and_skips_the_checker(conn):
@@ -1566,17 +1567,17 @@ def test_low_scores_after_the_fix_pass_with_a_warning(conn):
     assert client.kinds == ["writer", "checker", "writer"]
     (m,) = mails(conn)
     assert m["status"] == "passed" and m["tries"] == 1
-    assert any(w.startswith("scores 5/8") for w in json.loads(m["warnings"]))
+    assert any(w.startswith("yellow: scores 5/8") for w in json.loads(m["warnings"]))
 
 
-def test_a_false_claim_is_a_fix_then_a_hold_never_a_warning(conn):
+def test_a_false_claim_is_a_fix_then_a_red_warning_never_a_hold(conn):
     cid = add(conn)
     bad = verdict(result="fix", parts=parts_with("opener", status="not_supported", reason="the "
                                                  "quote does not say that"))
     go(conn, Router([mail()], [bad]))
-    assert company(conn, cid)["stage"] == "held"
+    assert company(conn, cid)["stage"] == "written"
     (m,) = mails(conn)
-    assert m["status"] == "held" and m["warnings"] is None
+    assert m["status"] == "passed" and json.loads(m["warnings"])[0].startswith("RED: opener")
 
 
 def test_safety_problem_after_the_fix_holds_without_a_checker_call(conn):
@@ -1598,6 +1599,63 @@ def test_a_mail_with_a_warning_is_marked_and_shown_for_aravind(conn, tmp_path):
     r = done[0]["result"]
     assert r.status == "passed" and r.warnings
     text = done[0]["path"].read_text(encoding="utf-8")
-    assert "WARNINGS: this mail waits for Aravind in every mode" in text
+    assert "WARNINGS (0 RED, 1 yellow): this mail waits for Aravind in every mode" in text
     assert "- warning:" in text and "warning kept:" in text
     assert "checker: supported" in text and 'proof "clinic calls"' in text
+
+
+# ---------------------------------------------------------------- Checker warns, code holds
+
+def test_checker_prompt_says_a_difficulty_is_an_opinion_and_plain_verbs_are_synonyms():
+    assert check.PROMPT_VERSION == "checker-7"
+    assert "opinion, not a claim" in check.SYSTEM and "provide, offer, enable" in check.SYSTEM
+
+
+def test_a_plain_verb_rejection_is_ignored_but_a_real_detail_is_not():
+    scr = check.Screen(kept={"option_1": HARD1}, new_words=["provide", "tailored"], topic=TOPIC)
+    only_provide = [{"word": "provide", "verdict": "reject", "reason": "adds a claim"},
+                    {"word": "tailored", "verdict": "accept", "reason": None}]
+    j = J(chk(words=only_provide, one=True), scr=scr)
+    assert j.result == "pass" and not j.warnings()
+    both = [{"word": "provide", "verdict": "reject", "reason": "adds a claim"},
+            {"word": "tailored", "verdict": "reject", "reason": "adds a kind"}]
+    j = J(chk(words=both, one=True), 1, scr=scr)
+    assert j.result == "pass" and j.warnings()[0].startswith("RED: opener")
+    assert "tailored" in j.warnings()[0] and "provide" not in j.warnings()[0]
+
+
+def test_topic_without_a_reason_gets_the_topic_fallback_not_the_opener_one():
+    out = chk(parts=parts_with("topic", status="not_supported",
+                               reason="Topic phrase not present in facts. Use the exact words."))
+    j = J(out)
+    topic = [p for p in j.out.parts if p.part == "topic"][0]
+    assert topic.reason == "Topic phrase not present in facts."
+    out = chk(parts=parts_with("topic", status="not_supported", reason="Copy the exact quote."))
+    topic = [p for p in J(out).out.parts if p.part == "topic"][0]
+    assert topic.reason == check.TOPIC_SAYS_MORE and "opener" not in topic.reason
+
+
+def test_copy_filter_catches_matches_the_fact_exactly():
+    note = "Remove the word provide so it matches the fact exactly."
+    assert check.calm(note) == ""
+    assert check.calm("Take out 'tailored'. Keep the rest.") == "Take out 'tailored'. Keep the rest."
+
+
+def test_warnings_are_red_first_and_a_checker_hold_after_the_fix_is_only_a_warning():
+    j = J(chk(result="hold", scores=_scores(topic=(0, "generic")),
+              parts=parts_with("opener", status="not_supported", reason="not in the quote")), 1)
+    ws = j.warnings()
+    assert j.result == "pass" and ws[0].startswith("RED: opener")
+    assert ws[-1].startswith("yellow: scores")
+    assert [w.startswith("RED") for w in ws] == sorted(w.startswith("RED") for w in ws)[::-1]
+
+
+def test_render_counts_red_and_yellow(conn, tmp_path):
+    cid = add(conn, "Bolt Labs", "boltlabs.example", stage="scouted",
+              facts=(("Bolt Labs builds voice agents that answer clinic calls.", QUOTE),))
+    bad = verdict(result="fix", parts=parts_with("opener", status="not_supported", reason="no"))
+    done = write.preview(conn, Router([mail()], [bad]), [cid], ctx(), llm.Budget(100_000),
+                         tmp_path / "pv")
+    r = done[0]["result"]
+    assert r.status == "passed" and r.warnings[0].startswith("RED")
+    assert "WARNINGS (1 RED, 0 yellow)" in done[0]["path"].read_text(encoding="utf-8")

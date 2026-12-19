@@ -23,7 +23,7 @@ from outreach.schemas import (CheckerInput, CheckerOutput, Fact, PartCheck, Proj
                               clean)
 
 AGENT = "checker"
-PROMPT_VERSION = "checker-6"
+PROMPT_VERSION = "checker-7"
 MAX_TOKENS = 1400
 MIN_WORDS = 50
 MAX_WORDS = 100
@@ -63,8 +63,11 @@ parts: exactly one entry for each of topic and opener.
   detail to take out.
 
 options: one entry for EVERY option you are shown (option_1 ...). hard_part options are
-opinions about their difficulty, so only the product or feature an option NAMES has to be true.
-"supported" only if every product, feature or number it names is in one of the company facts;
+opinions about their difficulty, so only the products, features, numbers and customers an
+option NAMES have to be true. A difficulty such as accuracy, speed, latency, accents, scale,
+compliance or keeping context is an opinion, not a claim: never mark an option not_supported
+because of a difficulty it mentions.
+"supported" only if every product, feature, number or customer it names is in one of the facts;
 proof = the exact words copied character for character from a fact quote for that product or
 feature. Example: if the facts say "voice agents for banks", then "scaling real-time
 transcription" names a feature the facts never mention, so it is not_supported. An option
@@ -76,7 +79,8 @@ others. If no option is supported, picked = null.
 
 new_words: code lists the words in the opener that are not in the fact_used quote. Give a
 verdict for EVERY listed word. "accept" only if it is a plain synonym or a grammar word that
-adds no meaning. "reject" if it adds a detail, kind, size, quality, number or claim that the
+adds no meaning. Plain verbs such as provide, offer, enable, run, build, create, help and
+power are synonyms of each other: accept them. "reject" if it adds a detail, kind, size, quality, number or claim that the
 quote does not say; the reason says what it adds. Example: the quote says "We build chat tools
 for clinics" and the opener says "tailored chat tools": "tailored" is rejected, because the
 quote does not say the tools are tailored. Numbers stay exact: "hundreds" for "250+" is
@@ -437,7 +441,8 @@ class Screen:
         """The style problems that are left (final round only) for the mail built with `picked`."""
         if not self.final:
             return []
-        return self.style + (self.opt_style.get(picked, []) if picked else [])
+        return [f"yellow: {x}" for x in self.style
+                + (self.opt_style.get(picked, []) if picked else [])]
 
     def report(self) -> list[dict]:
         return [{"option": k, "text": t, "status": "kept" if k in self.kept else "dropped",
@@ -627,7 +632,7 @@ def relevant(proof: str | None, text: str) -> bool:
 
 # What a Checker may say that sends the Writer to copy the quote: never passed on.
 _COPY_ASK = re.compile(r"\b(copy|paste|verbatim)\b|\bexact(ly)? (wording|words|phrasing|quote|"
-                       r"text)\b|\b(match|mirror|use|follow|keep) the (quote|fact|wording)\b|"
+                       r"text)\b|\b(match(es|ing)?|mirrors?|use|follow|keep) the (quote|fact|wording)\b|"
                        r"\bsame (words|wording)\b|\bnot (an )?exact\b", re.I)
 
 
@@ -639,6 +644,12 @@ def calm(text: str | None, fallback: str = "") -> str:
 
 OPENER_SAYS_MORE = ("the opener adds or changes a meaning the quote does not have: say only what "
                     "the quote means, in your own words")
+TOPIC_SAYS_MORE = ("the topic names something the facts do not say: use words about their "
+                   "product from a fact")
+_FALLBACK = {"opener": OPENER_SAYS_MORE, "topic": TOPIC_SAYS_MORE}
+# Plain verbs the Checker may not reject as "new" words (it accepted "offers", rejected "provide").
+_PLAIN = {"provide", "provides", "offer", "offers", "enable", "enables", "run", "runs", "build",
+          "builds", "create", "creates", "help", "helps", "power", "powers"}
 
 
 @dataclass
@@ -654,6 +665,10 @@ class Judged:
     def why(self) -> list[str]:
         return self.truth + self.style
 
+    def warnings(self) -> list[str]:
+        """RED = a doubt about truth, yellow = a doubt about style. RED first."""
+        return [f"RED: {t}" for t in self.truth] + [f"yellow: {x}" for x in self.style]
+
 
 def judge(out: CheckerOutput, tries: int, facts: list[Fact], fact_used: str, scr: Screen
           ) -> Judged:
@@ -664,7 +679,8 @@ def judge(out: CheckerOutput, tries: int, facts: list[Fact], fact_used: str, scr
     used = [facts[idx].quote] if 0 <= idx < len(facts) else []
     quotes = [f.quote for f in facts]
     listed = {w.lower() for w in scr.new_words}
-    rejected = [w for w in out.new_words if w.verdict == "reject" and w.word.strip().lower() in listed]
+    rejected = [w for w in out.new_words if w.verdict == "reject" and w.word.strip().lower() in listed
+                and w.word.strip().lower() not in _PLAIN]
     truth: list[str] = []
     parts: list[PartCheck] = []
     for p in out.parts:
@@ -680,7 +696,7 @@ def judge(out: CheckerOutput, tries: int, facts: list[Fact], fact_used: str, scr
         if why:
             p = p.model_copy(update={"status": "not_supported", "reason": why})
         elif p.status == "not_supported":
-            p = p.model_copy(update={"reason": calm(p.reason, OPENER_SAYS_MORE)})
+            p = p.model_copy(update={"reason": calm(p.reason, _FALLBACK.get(p.part, OPENER_SAYS_MORE))})
         if p.status == "not_supported":
             truth.append(f"{p.part}: {p.reason}")
         parts.append(p)
@@ -723,14 +739,10 @@ def judge(out: CheckerOutput, tries: int, facts: list[Fact], fact_used: str, scr
                      + "; ".join(f"{k} {v['score']} ({v['reason']})" for k, v in sc.items()
                                  if v["score"] < 2))
     style += [calm(x) for x in out.problems if calm(x)]
-    if out.result == "fix" and not truth and not style:
+    if out.result in ("fix", "hold") and tries == 0 and not truth and not style:
         style.append(calm(out.fix_notes, "the Checker asked for a rewrite"))
-    if out.result == "hold":
-        res = "hold"
-    elif truth:
-        res = "fix" if tries == 0 else "hold"
-    elif style:
-        res = "fix" if tries == 0 else "pass"   # still there after the fix: a warning
-    else:
-        res = "pass"
+    if out.result in ("fix", "hold") and tries > 0 and not truth and not style:
+        style.append(calm(out.fix_notes, "the Checker still doubted the mail"))
+    # Only code holds a mail. Round 1: any doubt uses the one fix. After it: a warning.
+    res = "fix" if (truth or style or out.result != "pass") and tries == 0 else "pass"
     return Judged(res, out, truth, style, chosen, true)

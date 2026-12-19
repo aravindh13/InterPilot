@@ -52,9 +52,9 @@ its own.
   - Done when: each email has a source URL; no verified contact means held
   - Prompt: Build Phase 5 from docs/PHASES.md. Skrapp must be optional and off when its key is empty.
 
-- [ ] **Phase 6 - Writer and Checker** (R7) - built 18 Dec 2026, hard_part line added 19 Dec 2026, simpler rules and warnings 19 Dec 2026, 530 tests pass; waiting for Aravind to approve the 5 live mails
+- [x] **Phase 6 - Writer and Checker** (R7) - built 18 Dec 2026, hard_part line added 19 Dec 2026, simpler rules and warnings 19 Dec 2026, "Checker warns, code holds" 19 Dec 2026, 536 tests pass; approved by Aravind
   - Build: `write.py`, `check.py`, code checks, one-fix loop
-  - Built: fixed pitch (`private/pitches.yaml`, checked against profile.yaml) and the AI writes only a topic, the opener and 3 hard_part options; code drops options that break a safety rule, the Checker keeps the true ones (exact proof) and picks one; code builds the subject, the mail and the LinkedIn note; truth and safety problems hold, style problems pass with a warning that waits for Aravind in semi and auto mode; status decides the verb (TODO = not used); code adds resume link, opt-out line, name and phone; `not_ready` blocks approval in the database; `--preview` writes only to `out/previews/`; refresh replaces unsent mails from an old version
+  - Built: fixed pitch (`private/pitches.yaml`, checked against profile.yaml) and the AI writes only a topic, the opener and 3 hard_part options; code drops options that break a safety rule, the Checker keeps the true ones (exact proof) and picks one; code builds the subject, the mail and the LinkedIn note; only code safety rules hold; every other doubt passes as a RED (truth) or yellow (style) warning that waits for Aravind in semi and auto mode; status decides the verb (TODO = not used); code adds resume link, opt-out line, name and phone; `not_ready` blocks approval in the database; `--preview` writes only to `out/previews/`; refresh replaces unsent mails from an old version
   - Writer uses the matched field's mail angle, demo offer and projects; `cv_version` must be a field id. Sample mails guide tone only, never content
   - Done when: a false claim is caught; a second failure is held; every mail is under 120 words
   - Prompt: Build Phase 6 from docs/PHASES.md using AGENT_SPECS.md. Test a mail with a false claim and one with a claim missing from the claims list.
@@ -62,7 +62,7 @@ its own.
 - [ ] **Phase 7 - Approve and dry-run send** (R8-R11)
   - Build: `approve.py`, `send.py`, `status.py`, mark reply / no / bounce, `PAUSE`
   - Done when: dry-run sends nothing; a `sending` mail is never resent; only `send.py` can send
-  - A `passed` mail with `warnings` (style problems left after the Writer's fix) is shown to Aravind with its warnings and never becomes `approved` by itself in `semi` or `auto` mode (test)
+  - A `passed` mail with `warnings` (RED or yellow doubts left after the Writer's fix) is shown to Aravind with its warnings and never becomes `approved` by itself in `semi` or `auto` mode (test)
   - Prompt: Build Phase 7 from docs/PHASES.md using SYSTEM_DESIGN.md 3.2 and 3.5. Use a fake Gmail client. Do not connect real Gmail.
 
 - [ ] **Phase 7B - Dashboard** (R14) - needs Phase 7

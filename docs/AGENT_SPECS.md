@@ -239,18 +239,23 @@ not need the same words. Only the Checker's proof must be an exact piece of that
 Checker must never ask the Writer to copy the quote: its prompt says so, and code drops every
 sentence of its reasons and fix notes that does (`check.calm`).
 
-**Hold only for truth and safety; style gets one fix, then a warning.** Safety and truth: a false
-or unproven claim (a topic, opener or option the Checker could not prove with an exact quote,
-a rejected new word, a number that is not in a quote, a vague number), the wrong speaker
+**Only code holds; the Checker warns (`checker-7`).** The Checker judges for hard_part only the
+products, features, numbers and customers an option names: a difficulty (accuracy, speed,
+accents, scale) is an opinion, not a claim. Plain verbs (provide, offer, enable, ...) are never
+a rejected new word. Code safety rules hold the mail after the one fix: a number that is not
+in a quote, a vague number, the wrong speaker
 ("we", "our", "us"), the wrong project status ("I built" in the AI's text, a promise), another
 company's name or other work of mine, private data ("v1"), pay, a link or email, a placeholder,
-text copied from a sample, an option that talks about me or my project. These use the one fix;
-if one is still there, the mail is held. Style: a low Checker score (any 0, or a total below
-6), the Checker's listed problems, a pasted quote, a cliché, an awkward or too long or too
-short line, no opinion word, a repeated hard_part, a repeated pitch. These use the one fix;
-if one is still there after it, the mail is `passed` with a **warning** (`mails.warnings`, a
-JSON list). The preview and the approval screen show every warning. In `semi` and `auto`
-mode a mail with a warning does not become `approved` by itself: it waits for Aravind.
+text copied from a sample, an option that talks about me or my project. Everything the
+Checker doubts (a topic, opener or option it could not prove with an exact quote, a rejected
+new word, a Checker "fix" or "hold") or scores low (any 0, or a total below 6), and style
+problems (a pasted quote, a cliché, an awkward or too long or too short line, no opinion
+word, a repeated hard_part, a repeated pitch), use the one fix; if one is still there after
+it, the mail is `passed` with a **warning** (`mails.warnings`, a JSON list, RED first):
+"RED: ..." for a doubt about truth, "yellow: ..." for style. The preview and the approval
+screen show every warning. In `semi` and `auto` mode a mail with any warning does not become
+`approved` by itself: it waits for Aravind. No Checker answer, or one that is broken twice,
+holds the mail.
 
 Code checks on the company part before the Checker (`check.screen`, 0 tokens;
 SYSTEM_DESIGN.md 3.14). Before any check, special dashes, hyphens, spaces and quotes become
@@ -279,7 +284,7 @@ from a sample; no cliché; no 6-word run from my pitch, about_me or question.
   prompt; common openers such as "sounds like the hard part" are left out of that compare.
 - A code failure in the first round (any problem, safety or style) uses up the one allowed fix;
   the Checker is skipped for that draft. In the round after the fix, a safety problem holds
-  the mail, and style problems are kept as warnings while the Checker still checks the truth.
+  the mail, and everything else is kept as a warning (RED for truth, yellow for style).
 
 Checker checks the topic, the opener and the hard_part options: the topic and the opener must
 be supported by a fact with an exact proof; each option is supported only if every product,

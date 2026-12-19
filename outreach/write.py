@@ -424,8 +424,8 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
         r.hard_part, r.parts = hard, _parts_report(out, hard, checked)
         if res == "pass":
             r.status, r.reason = "passed", None
-            r.warnings = list(dict.fromkeys(scr.warnings(r.picked) + (judged.style if judged
-                                                                      else [])))
+            ws = (judged.warnings() if judged else []) + scr.warnings(r.picked)
+            r.warnings = sorted(dict.fromkeys(ws), key=lambda w: not w.startswith("RED"))
             rnd["warnings"] = r.warnings
             break
         if res == "fix":
@@ -442,7 +442,7 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
     others = list(judged.true_options.values()) if judged is not None else list(scr.kept.values())
     r.note, no_note = check.build_note(prep.mail.company, r.hard_part, others)
     if no_note and r.status == "passed":
-        r.warnings.append(no_note)
+        r.warnings.append(f"yellow: {no_note}")
     r.body, r.not_ready = assemble(r.main, prep.field, ctx.profile)
     links = len(re.findall(r"https?://", r.body))
     if links > 2:  # cannot happen: the AI may write none and code adds one
@@ -579,7 +579,9 @@ def render(r: MailResult, preview: bool = False) -> str:
     if r.not_ready:
         lines.append(f"**{r.not_ready}**")
     if r.warnings:
-        lines.append("**WARNINGS: this mail waits for Aravind in every mode**")
+        red = sum(w.startswith("RED") for w in r.warnings)
+        lines.append(f"**WARNINGS ({red} RED, {len(r.warnings) - red} yellow): this mail waits "
+                     "for Aravind in every mode**")
         lines += [f"- warning: {w}" for w in r.warnings]
     if r.to:
         lines.append(f"To: {r.to}")

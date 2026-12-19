@@ -252,7 +252,7 @@ drafted ─> passed ─> approved ─> sending ─> sent ─> (follow-up mail cr
 ```
 - `review` mode: only `approve.py` moves `passed` to `approved`.
 - `semi` and `auto`: `passed` becomes `approved` by itself, except a mail with
-  `warnings` (a style problem left after the fix), which always waits for Aravind.
+  `warnings` (a RED or yellow doubt left after the fix), which always waits for Aravind.
 - An edit, from the terminal or the dashboard, sends a `passed` or `approved` mail
   back to `drafted`. Code checks and Checker run again: pass = `passed` (needs a new
   approval), fail = `held`. The mail is counted as fixed by hand.
@@ -835,13 +835,18 @@ the hard part" excepted). Options with a safety problem are dropped. Special das
 spaces and quotes become plain ones in the draft, facts, profile and proofs before every check,
 and the saved mail is plain.
 
-**Safety and truth hold; style warns.** Truth and safety problems (a false or unproven claim,
-the wrong speaker, a wrong project status, another company, private data, pay, a link, a
-placeholder, text copied from a sample, a rejected new word) use the one fix and then hold the
-mail. Style problems (a low score, a pasted quote, a cliché, an awkward or too long line, a
-repeated hard_part) use the one fix and then pass with a **warning** saved in `mails.warnings`.
-The warning is shown in the preview and at approval, and in `semi` and `auto` mode a mail with
-a warning always waits for Aravind (it never becomes `approved` by itself).
+**Only code holds; the Checker warns.** Code safety rules (the wrong speaker, a wrong project
+status, another company, private data, pay, a link, a placeholder, text copied from a sample,
+a number that is not in a quote) use the one fix and then hold the mail. Every doubt the
+Checker still has after the one fix (a topic, opener or hard_part it could not prove, a
+rejected new word, a proof that is not an exact piece of a quote, a Checker "fix" or "hold")
+becomes a **RED** warning (truth); style problems (a low score, a pasted quote, a cliché, an
+awkward line, a repeated hard_part) become **yellow** warnings. Warnings are saved in
+`mails.warnings` (RED first, prefixed "RED: " or "yellow: "), shown in the preview and at
+approval, and in `semi` and `auto` mode any warning always waits for Aravind (the mail never
+becomes `approved` by itself). Plain verbs (provide, offer, enable, run, build, create, help,
+power) are never a rejected new word. No Checker answer, or a broken one twice, still holds
+the mail, because nothing was checked.
 
 **The loop.** Writer -> code checks (`check.screen`: drops options) -> Checker (says which
 options are true with an exact proof, picks the most specific true one and says why) ->
@@ -849,10 +854,10 @@ options are true with an exact proof, picks the most specific true one and says 
 Checker and uses the one fix; a Checker "fix" (a topic or opener not supported, no true
 option, a rejected new word, a proof that is not an exact piece of a quote, a score of 0 or a
 total below 6, a listed problem) uses it too. If the Checker's best option fails its proof,
-the next true option is taken before the fix is used. After the fix, truth and safety problems
-hold the mail with the reasons; style problems become warnings. A Checker answer that
+the next true option is taken before the fix is used. After the fix, code safety problems
+hold the mail with the reasons; every other doubt becomes a RED or yellow warning. A Checker answer that
 contradicts itself (`check.broken`) is asked once more with the reason (a new cache key) and
-does not use up the fix; broken twice holds the mail. Both agents run at low effort; every
+does not use up the fix; broken twice holds the mail (nothing was checked). Both agents run at low effort; every
 answer is cached in `llm_calls` and counts against the same token budget and the shared Groq
 limits as Scout.
 
