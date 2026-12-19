@@ -7,8 +7,8 @@ Code counts words, characters and limits, not AI. The models below are not run y
 |---|---|---|---|---|
 | Strategy | 1 (Phase 4, `strategy --suggest`) | strong (`STRATEGY_MODEL`) | `strategy.allowed_profile(profile)` (an allow-list) and the current field ids | `code_only`, `target_not_achieved`, anything off the allow-list, any website text |
 | Scout | 1 | small | 5-8 sentences, scoring rules, skills, the fields from `strategy.yaml` (fixed prompt part) | full resume |
-| Writer | 4 (Phase 6) | `WRITER_MODEL`, low effort | first name and role, company, verified facts with quotes, my pitch and about_me (fixed text, so it does not repeat them), Scout's hints (not proof), samples (tone only), two invented hard_part examples | whole website, any email or phone, last name, the profile, `code_only`, `private_note`, `target_not_achieved` |
-| Checker | 4 (Phase 6) | `CHECKER_MODEL`, low effort | the subject, opener, note_line, the hard_part options that passed code, `fact_used`, the opener's new words, facts with quotes | Writer's prompt or reasoning; the profile; it is never told an AI wrote the mail |
+| Writer | 4 (Phase 6) | `WRITER_MODEL`, low effort | first name and role, company, verified facts with quotes, my pitch and about_me (fixed text, so it does not repeat them), Scout's hints (not proof), samples (tone only), two invented examples (topic, opener, 3 hard_part options) | whole website, any email or phone, last name, the profile, `code_only`, `private_note`, `target_not_achieved` |
+| Checker | 4 (Phase 6) | `CHECKER_MODEL`, low effort | the topic, the opener, the hard_part options that passed code, `fact_used`, the opener's new words, facts with quotes | Writer's prompt or reasoning; the profile; it is never told an AI wrote the mail |
 | Reply Reader | 2 | small | our mail, their reply | other companies |
 | Coach | 2 | strong | results table | full mails |
 
@@ -103,12 +103,11 @@ class Hints(BaseModel):
 
 class WriterOutput(BaseModel):
     """Only the company part. Code builds the rest of the mail around it (SYSTEM_DESIGN 3.14)."""
-    subject: str                     # max 60 characters, about their product or problem
+    topic: str                       # 2 to 6 words about their product; code builds the subject
     opener: str                      # one sentence about one specific fact
     hard_part_options: list[str] = Field(min_length=3, max_length=3)   # 3 different sentences:
     #   a specific difficulty in THEIR product, as an opinion; never about me. Code drops the
     #   ones that break a rule and the Checker picks the most specific.
-    note_line: str                   # one sentence about them, for the LinkedIn note
     fact_used: Literal["fact_1", "fact_2", "fact_3"]
 
 
@@ -126,10 +125,9 @@ class WriterInput(BaseModel):
 
 class CheckerInput(BaseModel):
     id: int
-    subject: str
+    topic: str
     opener: str
     options: dict[str, str]          # option_1.. : the hard_part lines that passed the code checks
-    note_line: str
     fact_used: str
     facts: list[Fact]
     new_words: list[str]             # opener words that are not in the fact_used quote (code)
@@ -144,15 +142,22 @@ class Mark(BaseModel):
 class Scores(BaseModel):
     """Checker's marks, 0 (bad) to 2 (good). Any 0, or a total below 6, means fix (in code)."""
     specific: Mark                   # opener is about THIS company
-    subject: Mark                    # subject is about their product or problem
+    topic: Mark                      # the topic is true and specific to their product
     hard_part: Mark                  # names a specific difficulty someone building it knows
     natural_english: Mark            # a friendly student, not a brochure
 
 
 class PartCheck(BaseModel):
-    part: Literal["subject", "opener", "hard_part", "note_line"]
+    part: Literal["topic", "opener", "hard_part"]
     status: Literal["supported", "not_supported"]
-    proof: str | None = None         # opener, note_line: exact words from a fact quote
+    proof: str | None = None         # exact words from a fact quote (opener: the fact used)
+    reason: str | None = None        # required when not_supported (checked in code)
+
+
+class OptionCheck(BaseModel):
+    option: str                      # one of CheckerInput.options
+    status: Literal["supported", "not_supported"]   # every product or feature it names is in a fact
+    proof: str | None = None         # exact words from a fact quote for what it names
     reason: str | None = None        # required when not_supported (checked in code)
 
 
@@ -166,8 +171,9 @@ class CheckerOutput(BaseModel):
     id: int
     result: Literal["pass", "fix", "hold"]
     scores: Scores
-    parts: list[PartCheck]           # each of the 4 parts exactly once (checked in code)
-    picked: str | None = None        # "option_2": the most specific hard_part; null if none is
+    parts: list[PartCheck]           # topic and opener, once each (checked in code)
+    options: list[OptionCheck] = Field(default_factory=list)   # one entry for every option shown
+    picked: str | None = None        # "option_2": the most specific TRUE option; null if none is true
     picked_why: str | None = None    # why that one (required when picked, checked in code)
     new_words: list[WordCheck] = Field(default_factory=list)   # a verdict for every listed word
     problems: list[str] = Field(default_factory=list)
@@ -198,75 +204,99 @@ def fact_is_real(fact: Fact, sentences: list[Sentence]) -> bool:
     return len(quote) >= 20 and any(
         fact.url == s.url and quote in clean(s.text) for s in sentences
     )
-
-
-def final_result(out: CheckerOutput, tries: int) -> str:
-    bad = any(c.status == "not_supported" for c in out.claims) or bool(out.missing_claims)
-    if out.result == "hold":
-        return "hold"
-    if bad or out.result == "fix":
-        return "fix" if tries == 0 else "hold"
-    return "pass"
 ```
 **Fixed pitch (Phase 6, `private/pitches.yaml`, `outreach/pitches.py`).** Everything about
 Aravind in a mail is fixed text he approved: the pitch for one project or job, `about_me`
-and a question (chosen by company id). The AI writes only `subject`, `opener`, three
-`hard_part_options`, `note_line` and `fact_used`. A pitch is used only if it matches its
-status and facts in `profile.yaml` (right verb, says "in development", no live or built claim,
-numbers from the profile, no other work); a TODO pitch is never used.
+and a question (chosen by company id). The AI writes only `topic`, `opener`, three
+`hard_part_options` and `fact_used`. Code builds the subject ("Paid intern for <topic>") and
+the LinkedIn note. A pitch is used only if it matches its status and facts in `profile.yaml`
+(right verb, says "in development", no live or built claim, numbers from the profile, no
+other work); a TODO pitch is never used.
 
 **The hard_part line** replaces the old "bridge". It is ONE sentence, at most 22 words, that
 names a specific difficulty in THEIR product that someone building it would recognise. It is
 an opinion ("sounds like", "I imagine", "must be"), and it never mentions Aravind, his project
-or his work. The Writer returns 3 different options in the same call. Code drops every option
-that breaks a rule; the Checker picks the most specific one that is left and says why. If no
-option is specific, the draft is not supported and uses the one fix.
+or his work. Any product or feature it names must be in one of the company's facts. The Writer
+returns 3 different options in the same call. Code drops every option that breaks a safety
+rule; the Checker says which of the rest are true (an exact proof from a fact quote for what
+each one names) and picks the most specific true one. If the pick is not true after code
+checks its proof, code takes the next true option before the one fix is used. If none is
+true, the draft uses the one fix.
+
+**Topic and subject.** The Writer returns only `topic`, 2 to 6 words about their product
+(for example "multilingual voice agents"), with no "paid" or "intern". Code builds the subject
+"Paid intern for <topic>" (at most 60 characters). The Checker checks only that the topic is
+true and specific, with an exact proof from any fact quote that is about the topic.
+
+**LinkedIn note (built by code).** "I read about <company>. <hard_part> I'm looking for a paid
+internship. Could we connect?" If it is 200 characters or more, the first sentence is left out.
+If it is still too long, the shortest true hard_part option is used. If even that is too long,
+the note is only "I'm looking for a paid internship. Could we connect?" and the mail carries a
+warning. There is no `note_line`.
+
+**Opener.** Supported when its meaning matches the `fact_used` quote with nothing added. It does
+not need the same words. Only the Checker's proof must be an exact piece of that quote. The
+Checker must never ask the Writer to copy the quote: its prompt says so, and code drops every
+sentence of its reasons and fix notes that does (`check.calm`).
+
+**Hold only for truth and safety; style gets one fix, then a warning.** Safety and truth: a false
+or unproven claim (a topic, opener or option the Checker could not prove with an exact quote,
+a rejected new word, a number that is not in a quote, a vague number), the wrong speaker
+("we", "our", "us"), the wrong project status ("I built" in the AI's text, a promise), another
+company's name or other work of mine, private data ("v1"), pay, a link or email, a placeholder,
+text copied from a sample, an option that talks about me or my project. These use the one fix;
+if one is still there, the mail is held. Style: a low Checker score (any 0, or a total below
+6), the Checker's listed problems, a pasted quote, a cliché, an awkward or too long or too
+short line, no opinion word, a repeated hard_part, a repeated pitch. These use the one fix;
+if one is still there after it, the mail is `passed` with a **warning** (`mails.warnings`, a
+JSON list). The preview and the approval screen show every warning. In `semi` and `auto`
+mode a mail with a warning does not become `approved` by itself: it waits for Aravind.
 
 Code checks on the company part before the Checker (`check.screen`, 0 tokens;
 SYSTEM_DESIGN.md 3.14). Before any check, special dashes, hyphens, spaces and quotes become
-plain ones (`check.norm`). Subject: at most 60 characters, "paid" or "intern", a word from a
-fact or the company name, never my project's name or short name. Opener and note_line: one
-sentence each; the opener starts "Your site says" / "I read that" and has at most 25 words.
-`fact_used` is a real fact. The LinkedIn note (note_line + the fixed tail) is under 200
-characters. The main text code builds (greeting to question), with each option, is 50 to 100
-words and names the company. On the AI's text only (every part and every option): no
-placeholder, link or email; "we" / "our" / "us" only inside a question; numbers only from fact
-quotes or the fixed texts, and exact (a vague "hundreds", "thousands", "dozens" is refused);
-no other company or other work; no "v1", pay, promise or cliché; no 8-word run from a sample;
-no 6-word run from my pitch, about_me or question.
+plain ones (`check.norm`). Topic: 2 to 6 words, never my project's name or short name. Opener:
+one sentence; it starts "Your site says" / "I read that" and has at most 25 words.
+`fact_used` is a real fact. The main text code builds (greeting to question), with each
+option, is 50 to 100 words and names the company. On the AI's text only (topic, opener and
+every option): no placeholder, link or email; "we" / "our" / "us" only inside a question;
+numbers only from fact quotes or the fixed texts, and exact (a vague "hundreds", "thousands",
+"dozens" is refused); no other company or other work; no "v1", pay or promise; no 8-word run
+from a sample; no cliché; no 6-word run from my pitch, about_me or question.
 
 - **Fact copying.** An opener that starts like "Your site says" already credits them, so a
-  list from the quote is allowed; it is refused only if it pastes the whole quote (a run of
-  90% of the quote's words). A note_line may copy up to 12 words if it names the company
-  (else 7). A subject or hard_part option: 7 at most.
+  list from the quote is allowed; pasting the whole quote (a run of 90% of its words) is a
+  style problem. A topic or hard_part option: 7 words in a row from a fact at most.
 - **Opener new words.** Code lists the opener words that are not in the `fact_used` quote
   (`check.new_words`: grammar words, the intro and the company name are skipped; "agent" and
   "agents" count as the same word). The Checker must accept or reject each one: a word that
   adds a detail, kind, size, quality or claim ("custom", "hundreds") is rejected, and one
-  rejected word makes the opener not supported.
+  rejected word makes the opener not supported (a truth problem).
 - **hard_part options.** One sentence; at most 22 words; an opinion word; no "I", "my" or
   "me" (except "I imagine", "I'd guess" and the like); no project name; it must not start with
   "Building" or "Creating"; never "feels close", "feels similar" or "close to my". It must
   not share 5 words in a row with the hard_part of any earlier mail or preview (also the old
   "bridge" lines), with another option of the same call, or with an example in the Writer's
   prompt; common openers such as "sounds like the hard part" are left out of that compare.
-- A code failure (a bad subject, opener or note_line, or no option left) uses up the one
-  allowed fix; the Checker is skipped for that draft.
+- A code failure in the first round (any problem, safety or style) uses up the one allowed fix;
+  the Checker is skipped for that draft. In the round after the fix, a safety problem holds
+  the mail, and style problems are kept as warnings while the Checker still checks the truth.
 
-Checker checks only the 4 parts (subject, opener, hard_part, note_line): the opener must be
-supported by `fact_used` with an exact proof, the note_line by a fact, the hard_part must name
-a specific difficulty and add no new fact, the subject must be about their product or problem.
-It asks of each sentence "Who is speaking, and is this true for that person?", picks one
-option (`picked`, with `picked_why`; null when none is specific), gives a verdict for every new
-word, and scores 0-2: specific, subject, hard_part, natural English, with a reason for every
-score below 2 and every part not supported. It does not see my pitch or the profile. Code
-(`check.judge`) treats a proof that is not an exact piece of the quote as not supported,
-treats a rejected new word or a pick that code had dropped as not supported, turns any 0 or a
-total below 6 into "fix", and never passes a listed problem. A broken answer (`check.broken`:
-not supported with no reason, pass with an unsupported part or a rejected word, full scores
-with nothing supported, "fix" with nothing wrong, missing parts, a pick that is not one of the
-options or has no reason, a supported hard_part with no pick, a new word with no verdict) is
-asked once more and does not use up the fix; broken twice holds the mail.
+Checker checks the topic, the opener and the hard_part options: the topic and the opener must
+be supported by a fact with an exact proof; each option is supported only if every product,
+feature or number it names is in a fact quote (exact proof). It asks of each sentence "Who is
+speaking, and is this true for that person?", picks one supported option (`picked`, with
+`picked_why`; null when none is supported), gives a verdict for every new word, and scores
+0-2: specific, topic, hard_part, natural English, with a reason for every score below 2 and
+every part or option not supported. It does not see my pitch or the profile. Code
+(`check.judge`) treats a proof that is not an exact piece of a quote, or that is about something
+else than the text it supports (`check.relevant`: a proof about "250+ enterprises" cannot back
+"real-time transcription"), as not supported; takes the next true option if the Checker's pick
+fails; treats a rejected new word as the opener not supported; and turns any 0 or a total below
+6 into a style problem. A broken answer (`check.broken`: not supported with no reason, pass
+with an unsupported part, no true option or a rejected word, full scores with nothing
+supported, "fix" with nothing wrong, missing parts or options, a pick that is not a supported
+option or has no reason, a supported option with no pick, a new word with no verdict) is asked
+once more and does not use up the fix; broken twice holds the mail.
 
 **Strategy (`private/strategy.yaml`, `outreach/strategy.py`).** 1-3 target fields made
 from Aravind's profile. Each field names its company types, search words, website

@@ -90,12 +90,11 @@ class Hints(Model):
 
 class WriterOutput(Model):
     """Only the company part. Code builds the rest of the mail around it (SYSTEM_DESIGN 3.14)."""
-    subject: str                     # max 60 characters, about their product or problem
+    topic: str                       # 2 to 6 words about their product; code builds the subject
     opener: str                      # one sentence about one specific fact
     hard_part_options: list[str] = Field(min_length=3, max_length=3)   # 3 different sentences:
     #   a specific difficulty in THEIR product, as an opinion; never about me. Code drops the
     #   ones that break a rule and the Checker picks the most specific.
-    note_line: str                   # one sentence about them, for the LinkedIn note
     fact_used: Literal["fact_1", "fact_2", "fact_3"]
 
 
@@ -113,10 +112,9 @@ class WriterInput(Model):
 
 class CheckerInput(Model):
     id: int
-    subject: str
+    topic: str
     opener: str
     options: dict[str, str]          # option_1.. : the hard_part lines that passed the code checks
-    note_line: str
     fact_used: str
     facts: list[Fact]
     new_words: list[str]             # opener words that are not in the fact_used quote (code)
@@ -131,15 +129,22 @@ class Mark(Model):
 class Scores(Model):
     """Checker's marks, 0 (bad) to 2 (good). Any 0, or a total below 6, means fix (in code)."""
     specific: Mark                   # opener is about THIS company
-    subject: Mark                    # subject is about their product or problem
+    topic: Mark                      # the topic is true and specific to their product
     hard_part: Mark                  # names a specific difficulty someone building it knows
     natural_english: Mark            # a friendly student, not a brochure
 
 
 class PartCheck(Model):
-    part: Literal["subject", "opener", "hard_part", "note_line"]
+    part: Literal["topic", "opener", "hard_part"]
     status: Literal["supported", "not_supported"]
-    proof: str | None = None         # opener, note_line: exact words from a fact quote
+    proof: str | None = None         # exact words from a fact quote (opener: the fact used)
+    reason: str | None = None        # required when not_supported (checked in code)
+
+
+class OptionCheck(Model):
+    option: str                      # one of CheckerInput.options
+    status: Literal["supported", "not_supported"]   # every product or feature it names is in a fact
+    proof: str | None = None         # exact words from a fact quote for what it names
     reason: str | None = None        # required when not_supported (checked in code)
 
 
@@ -153,8 +158,9 @@ class CheckerOutput(Model):
     id: int
     result: Literal["pass", "fix", "hold"]
     scores: Scores
-    parts: list[PartCheck]           # each of the 4 parts exactly once (checked in code)
-    picked: str | None = None        # "option_2": the most specific hard_part; null if none is
+    parts: list[PartCheck]           # topic and opener, once each (checked in code)
+    options: list[OptionCheck] = Field(default_factory=list)   # one entry for every option shown
+    picked: str | None = None        # "option_2": the most specific TRUE option; null if none is true
     picked_why: str | None = None    # why that one (required when picked, checked in code)
     new_words: list[WordCheck] = Field(default_factory=list)   # a verdict for every listed word
     problems: list[str] = Field(default_factory=list)
@@ -185,12 +191,3 @@ def fact_is_real(fact: Fact, sentences: list[Sentence]) -> bool:
     return len(quote) >= 20 and any(
         fact.url == s.url and quote in clean(s.text) for s in sentences
     )
-
-
-def final_result(out: CheckerOutput, tries: int) -> str:
-    bad = any(p.status == "not_supported" for p in out.parts)
-    if out.result == "hold":
-        return "hold"
-    if bad or out.result == "fix":
-        return "fix" if tries == 0 else "hold"
-    return "pass"

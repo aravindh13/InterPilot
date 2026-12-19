@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from outreach.schemas import (CheckerOutput, Fact, ScoutOutput, Sentence, WriterOutput,
-                              fact_is_real, final_result)
+                              fact_is_real)
 
 GOOD_SCOUT = {
     "id": 1, "what_they_do": "AI agents for clinics", "field_fit": 3, "match": 2,
@@ -30,14 +30,14 @@ def test_best_field_optional():
 
 
 def test_writer_output_is_only_the_company_part():
-    ok = dict(subject="Paid intern", opener="Your site says x.",
+    ok = dict(topic="voice agents", opener="Your site says x.",
               hard_part_options=["Sounds hard.", "Must be tricky.", "I imagine it is slow."],
-              note_line="They build x.", fact_used="fact_1")
+              fact_used="fact_1")
     assert WriterOutput(**ok).fact_used == "fact_1"
     for n in (0, 2, 4):   # exactly 3 options
         with pytest.raises(ValidationError):
             WriterOutput(**{**ok, "hard_part_options": ["Sounds hard."] * n})
-    for extra in ({"cv_version": "ai_agents"}, {"body": "free text"}, {"claims": []}):
+    for extra in ({"cv_version": "ai_agents"}, {"body": "free text"}, {"note_line": "x"}, {"subject": "x"}):
         with pytest.raises(ValidationError):
             WriterOutput(**ok, **extra)
     with pytest.raises(ValidationError):
@@ -80,29 +80,18 @@ def test_real_quote_with_wrong_url_fails():
 
 
 MARK = {"score": 2, "reason": None}
-SCORES = {"specific": MARK, "subject": MARK, "hard_part": MARK, "natural_english": MARK}
+SCORES = {"specific": MARK, "topic": MARK, "hard_part": MARK, "natural_english": MARK}
 
 
 def parts(opener="supported"):
     return [{"part": p, "status": opener if p == "opener" else "supported",
              "proof": None, "reason": "wrong" if opener != "supported" and p == "opener"
-             else None} for p in ("subject", "opener", "hard_part", "note_line")]
+             else None} for p in ("topic", "opener")]
 
 
 def checker(result="pass", opener="supported"):
     return CheckerOutput.model_validate({"id": 1, "result": result, "scores": SCORES,
                                          "parts": parts(opener)})
-
-
-def test_checker_pass_with_unsupported_part_is_not_pass():
-    out = checker("pass", opener="not_supported")
-    assert final_result(out, tries=0) == "fix"
-    assert final_result(out, tries=1) == "hold"
-
-
-def test_checker_clean_pass_and_hold():
-    assert final_result(checker(), tries=0) == "pass"
-    assert final_result(checker("hold"), tries=0) == "hold"
 
 
 def test_checker_scores_need_a_number_from_0_to_2():

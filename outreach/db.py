@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS mails (
   profile_version TEXT,                 -- profile + strategy version the mail was written with
   not_ready     TEXT,                   -- why it may not be sent yet (e.g. resume link missing)
   tokens_json   TEXT,                   -- Writer and Checker tokens for this mail
+  warnings      TEXT,                   -- JSON list of style problems left after the fix; a mail
+                                        -- with warnings always waits for Aravind (semi and auto)
   UNIQUE (contact_id, kind)
 );
 
@@ -157,7 +159,7 @@ _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring
 _LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
                   "contact_json")
 # mails columns added in Phase 6
-_LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json")
+_LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json", "warnings")
 # Phase 6: a mail marked not ready (e.g. resume link missing) can never be approved or sent,
 # whatever code tries. Made after the columns, so an older database gets them too.
 _TRIGGERS = """

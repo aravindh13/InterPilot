@@ -251,7 +251,8 @@ drafted ─> passed ─> approved ─> sending ─> sent ─> (follow-up mail cr
     └> held    └> rejected└> cancelled  └> stuck (crash mid-send: check Gmail by hand)
 ```
 - `review` mode: only `approve.py` moves `passed` to `approved`.
-- `semi` and `auto`: `passed` becomes `approved` by itself.
+- `semi` and `auto`: `passed` becomes `approved` by itself, except a mail with
+  `warnings` (a style problem left after the fix), which always waits for Aravind.
 - An edit, from the terminal or the dashboard, sends a `passed` or `approved` mail
   back to `drafted`. Code checks and Checker run again: pass = `passed` (needs a new
   approval), fail = `held`. The mail is counted as fixed by hand.
@@ -803,49 +804,63 @@ email), company, the saved facts checked again with today's rules and cleaned (a
 instruction-like quote is dropped), `my_pitch` and `about_me` (so it does not repeat them),
 Scout's hints (not proof), and on a fix the notes and the previous draft. No profile, no goal.
 The facts go last, inside `<untrusted_company_text>`. The sample mails sit in the fixed prompt
-(tone only); new samples or pitches change the cache key. It returns `subject`, `opener`
-(one sentence, "Your site says ..." / "I read that ...", one specific fact, no detail the
-quote does not say), `hard_part_options` (3 different sentences, each a specific difficulty
-in THEIR product, as an opinion, never about Aravind), `note_line` and `fact_used`. Its prompt
-holds two good examples with invented companies in different fields; code refuses an option
-that copies them.
+(tone only); new samples or pitches change the cache key. It returns `topic` (2 to 6 words
+about their product), `opener` (one sentence, "Your site says ..." / "I read that ...", one
+specific fact, no detail the quote does not say), `hard_part_options` (3 different sentences,
+each a specific difficulty in THEIR product, as an opinion, never about Aravind, naming only
+products and features that a fact mentions) and `fact_used`. Its prompt holds two good
+examples with invented companies in different fields; code refuses an option that copies them.
 
-**What code builds.** The mail, in separate paragraphs: greeting ("Hi <first name>," or "Hi
-<Company> team,"), opener, hard_part (the option the Checker picked), pitch, about_me, question (`questions[company id % n]`, so
-mails differ), then `My resume: <link>` (left out while it is TODO), "If this isn't for you,
-reply no and I won't write again.", the name and the phone from `code_only` (plain code only;
-never sent to an AI). The LinkedIn note is `note_line` + " I'm looking for a paid
-internship. Could we connect?". At most 2 links in all. A TODO resume link still lets the mail
-pass, with `not_ready` = "not ready to send: resume link missing"; the database refuses to
-approve or send it.
+**What code builds.** The subject "Paid intern for <topic>". The mail, in separate paragraphs:
+greeting ("Hi <first name>," or "Hi <Company> team,"), opener, hard_part (the option the
+Checker picked), pitch, about_me, question (`questions[company id % n]`, so mails differ), then
+`My resume: <link>` (left out while it is TODO), "If this isn't for you, reply no and I won't
+write again.", the name and the phone from `code_only` (plain code only; never sent to an AI).
+The LinkedIn note: "I read about <company>. <hard_part> I'm looking for a paid internship.
+Could we connect?"; at 200 characters or more the first sentence goes, then the shortest true
+option is used, then only the last two sentences (with a warning). At most 2 links in all. A
+TODO resume link still lets the mail pass, with `not_ready` = "not ready to send: resume link
+missing"; the database refuses to approve or send it.
 
-**Code checks** (AGENT_SPECS.md; 0 tokens): on the subject, opener, note_line and every
-hard_part option only; main text 50 to 100 words; "we / our / us" only inside a question;
-exact numbers ("250+", never "hundreds"); no 8-word copy from a sample; no 6-word repeat of the
-fixed text. Fact copying: an opener starting like "Your site says" may list from the quote and
-is refused only if it pastes the whole quote; a note_line may copy 12 words if it names the
-company; a subject or hard_part, 7. Code also lists the opener words that are not in the quote
-(the Checker must accept or reject each). A hard_part option is one sentence of at most 22
-words, an opinion, never about Aravind or his work, not starting with "Building" or "Creating",
-never "feels close / feels similar / close to my", and it must not share 5 words in a row with
-an earlier mail's or preview's hard_part, another option or a prompt example (common openers
-such as "sounds like the hard part" excepted). Options that break a rule are dropped. Special dashes, hyphens, spaces and quotes become
-plain ones in the draft, facts, profile and proofs before every check, and the saved mail is
-plain.
+**Code checks** (AGENT_SPECS.md; 0 tokens): on the topic, opener and every hard_part option
+only; main text 50 to 100 words; "we / our / us" only inside a question; exact numbers ("250+",
+never "hundreds"); no 8-word copy from a sample; no 6-word repeat of the fixed text. An opener
+starting like "Your site says" may list from the quote; pasting the whole quote is a style
+problem. Code also lists the opener words that are not in the quote (the Checker must accept
+or reject each). A hard_part option is one sentence of at most 22 words, an opinion, never
+about Aravind or his work, not starting with "Building" or "Creating", never "feels close /
+feels similar / close to my", and it must not share 5 words in a row with an earlier mail's or
+preview's hard_part, another option or a prompt example (common openers such as "sounds like
+the hard part" excepted). Options with a safety problem are dropped. Special dashes, hyphens,
+spaces and quotes become plain ones in the draft, facts, profile and proofs before every check,
+and the saved mail is plain.
 
-**The loop.** Writer -> code checks (`check.screen`: drops options) -> Checker (picks the most
-specific option left and says why; null if none is specific) -> `check.judge`. A failed code
-check (including no option left) skips the Checker and uses the one fix; a Checker "fix" (a part not supported, no specific option, a rejected new word, a proof that is
-not an exact piece of the quote, a score of 0 or a total below 6, a listed problem) uses it too. A
-second failure holds the mail with the reasons. A Checker answer that contradicts itself
-(`check.broken`) is asked once more with the reason (a new cache key) and does not use up the
-fix; broken twice holds the mail. Both agents run at low effort; every answer is cached in
-`llm_calls` and counts against the same token budget and the shared Groq limits as Scout.
+**Safety and truth hold; style warns.** Truth and safety problems (a false or unproven claim,
+the wrong speaker, a wrong project status, another company, private data, pay, a link, a
+placeholder, text copied from a sample, a rejected new word) use the one fix and then hold the
+mail. Style problems (a low score, a pasted quote, a cliché, an awkward or too long line, a
+repeated hard_part) use the one fix and then pass with a **warning** saved in `mails.warnings`.
+The warning is shown in the preview and at approval, and in `semi` and `auto` mode a mail with
+a warning always waits for Aravind (it never becomes `approved` by itself).
+
+**The loop.** Writer -> code checks (`check.screen`: drops options) -> Checker (says which
+options are true with an exact proof, picks the most specific true one and says why) ->
+`check.judge`. In the first round, any code problem (including no option left) skips the
+Checker and uses the one fix; a Checker "fix" (a topic or opener not supported, no true
+option, a rejected new word, a proof that is not an exact piece of a quote, a score of 0 or a
+total below 6, a listed problem) uses it too. If the Checker's best option fails its proof,
+the next true option is taken before the fix is used. After the fix, truth and safety problems
+hold the mail with the reasons; style problems become warnings. A Checker answer that
+contradicts itself (`check.broken`) is asked once more with the reason (a new cache key) and
+does not use up the fix; broken twice holds the mail. Both agents run at low effort; every
+answer is cached in `llm_calls` and counts against the same token budget and the shared Groq
+limits as Scout.
 
 **Saved.** `subject`, `body` (the full mail), `linkedin_note`, `cv_version` (field id),
-`claims_json` (the 4 parts with text, Checker status, proof and reason; `fact_used`),
-`check_json` (each round: draft, code problems, Checker answer, a broken first answer if any;
-the scores; the hold reason), `tries`, `profile_version`, `not_ready`, `tokens_json`.
+`claims_json` (the 3 parts topic, opener and hard_part with text, Checker status, proof and
+reason; `fact_used`), `check_json` (each round: draft, code problems, Checker answer, a broken
+first answer if any; the scores; the warnings; the hold reason), `warnings` (JSON list or
+NULL), `tries`, `profile_version`, `not_ready`, `tokens_json`.
 
 **Preview.** `--preview ID ...` for a scouted company, or one held for a contact: "Hi
 <Company> team", saved only as `out/previews/<id>.md` under the line "PREVIEW: not in the

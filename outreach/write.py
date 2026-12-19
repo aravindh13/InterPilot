@@ -5,13 +5,14 @@
     python -m outreach.write --preview ID [ID]   # scouted, no contact: out/previews/ only
 
 Everything about Aravind is fixed text he approved (private/pitches.yaml): the pitch for one
-project or job, about_me and the question. The AI writes only the company part: subject,
-opener, 3 hard_part options, note_line and fact_used. It sees the contact's first name and role, the
+project or job, about_me and the question. The AI writes only the company part: a topic
+(code builds "Paid intern for <topic>"), the opener, 3 hard_part options and fact_used. It sees the contact's first name and role, the
 company, verified facts with quotes, the pitch and about_me (so it does not repeat them),
 Scout's hints (not proof) and the sample mails (tone only). Never an email, a phone, a last
 name or any profile field. Code checks the parts, then the Checker (a separate call) checks
-them; code decides, with one fix at most. Code builds the mail and the LinkedIn note
-(SYSTEM_DESIGN.md 3.14). Nothing here sends, approves or touches Gmail.
+them; code decides, with one fix at most. Code builds the subject, the mail and the
+LinkedIn note (SYSTEM_DESIGN.md 3.14). Safety problems hold a mail; style problems get one fix
+and then a warning (SYSTEM_DESIGN.md 3.14). Nothing here sends, approves or touches Gmail.
 """
 
 import argparse
@@ -31,7 +32,7 @@ from outreach.scout import company_sentences, fact_problem
 from outreach.strategy import Strategy, TargetField, allowed_profile, profile_version
 
 AGENT = "writer"
-PROMPT_VERSION = "writer-5"
+PROMPT_VERSION = "writer-6"
 MAX_TOKENS = 700    # the answer is about 250 tokens; the rest is room
 EFFORT = "low"
 OPT_OUT = "If this isn't for you, reply no and I won't write again."
@@ -45,18 +46,17 @@ EXAMPLES = [
     {"company": "Larkspur Freight",
      "fact": "We track 4,000 trucks across 14 states and tell dispatchers when a load will be "
              "late.",
-     "subject": "Paid intern for late-load alerts at Larkspur Freight",
+     "topic": "late-load alerts for dispatchers",
      "opener": "Your site says dispatchers hear when a load will be late.",
      "options": ["Telling a real delay from a driver who just stopped for tea must be the "
                  "tricky part.",
                  "Warning early enough to help, without crying wolf all day, sounds like the "
                  "hard part.",
                  "I imagine matching messy road data to each truck is where the real work "
-                 "hides."],
-     "note_line": "Larkspur Freight tells dispatchers when a load will be late."},
+                 "hides."]},
     {"company": "Fieldlark Drones",
      "fact": "Our drones fly over paddy fields and flag the plants that look diseased.",
-     "subject": "Paid intern for crop-disease drones at Fieldlark",
+     "topic": "crop-disease drones",
      "opener": "I read that your drones fly over paddy fields and flag plants that look "
                "diseased.",
      "options": ["Separating a sick leaf from one that is just in shadow sounds like the hard "
@@ -64,8 +64,7 @@ EXAMPLES = [
                  "I imagine staying right on a cloudy day, with the drone still moving, is "
                  "the hard bit.",
                  "Early disease and normal colour change across rice varieties must be hard "
-                 "to tell apart."],
-     "note_line": "Fieldlark Drones flags diseased plants in paddy fields from the air."},
+                 "to tell apart."]},
 ]
 GOOD_LINE = "Telling a confused customer from one who is just comparing options sounds like the hard part."
 EXAMPLE_LINES = [o for e in EXAMPLES for o in e["options"]] + [GOOD_LINE]
@@ -75,38 +74,39 @@ def _examples_text() -> str:
     out = []
     for i, e in enumerate(EXAMPLES, 1):
         opts = "; ".join(f'"{o}"' for o in e["options"])
-        out.append(f'Example {i} (invented company; never copy it). Fact: "{e["fact"]}"\n'
-                   f'GOOD: subject "{e["subject"]}"; opener "{e["opener"]}"; hard_part_options '
-                   f'[{opts}]; note_line "{e["note_line"]}"; fact_used "fact_1".')
+        out.append(f'Example {i} ({e["company"]}, an invented company; never copy it). Fact: '
+                   f'"{e["fact"]}"\n'
+                   f'GOOD: topic "{e["topic"]}"; opener "{e["opener"]}"; hard_part_options '
+                   f'[{opts}]; fact_used "fact_1".')
     return "\n".join(out)
 
 
 SYSTEM = """You write the company part of a short cold email for Aravind, a student who wants
 a PAID internship. Code writes everything about Aravind (my_pitch and about_me, both fixed
-text he approved, a question, his resume link) and puts your parts around it:
+text he approved, a question, his resume link), the subject and the LinkedIn note, and puts
+your parts around it:
 
   Hi <name>,  /  opener  /  hard_part  /  my_pitch  /  about_me  /  question
 
 You write ONLY:
-- subject: at most 60 characters, about THEIR product or problem, with the word "paid" or
-  "intern". Never the name of Aravind's project.
+- topic: 2 to 6 words about THEIR product, for example "multilingual voice agents". Code
+  writes the subject "Paid intern for <topic>", so never write "paid" or "intern". It must be
+  true: something their facts say they do. Never the name of Aravind's project.
 - opener: ONE sentence of at most 20 words about ONE specific fact. Start with "Your site
-  says" or "I read that". Use the words of the fact and add no detail it does not say: a
-  checker looks at every word that is not in the quote. Numbers stay exact ("250+", never
-  "hundreds"). A list from the fact is fine, but never paste the whole quote. Pick the most
-  specific fact (a product detail, a number, a problem), not always fact_1.
+  says" or "I read that". It means what the fact means and adds nothing: a checker looks at
+  every word that is not in the quote. Reword it in your own words (a list from the fact is
+  fine), but never paste the whole quote. Numbers stay exact ("250+", never "hundreds"). Pick
+  the most specific fact (a product detail, a number, a problem), not always fact_1.
 - hard_part_options: exactly 3 DIFFERENT options for the hard_part line. Each is ONE sentence
   of at most 22 words that names a specific difficulty in THEIR product, one that someone
   building it would recognise. It is an opinion: use words like "sounds like", "I imagine" or
-  "must be". It never mentions Aravind, his project or his work: no "I" or "my" (except "I
-  imagine"), no new fact or number. Never start with "Building" or "Creating". Never write
-  "feels close", "feels similar" or "close to my". The 3 options must name 3 different
-  difficulties and must not share five words in a row. Code drops any option that breaks a
-  rule, then a checker picks the most specific one, so make each one specific to THIS
-  company. Do not reuse the wording of the examples below.
-- note_line: ONE sentence about them for a LinkedIn note, at most 110 characters. It may
-  copy up to 12 words from a fact if it names the company. Code adds "I'm looking for a paid
-  internship. Could we connect?"
+  "must be". Every product or feature it names must be in one of the facts: never name a
+  feature, product or number the facts do not mention. It never mentions Aravind, his project
+  or his work: no "I" or "my" (except "I imagine"). Never start with "Building" or
+  "Creating". Never write "feels close", "feels similar" or "close to my". The 3 options must
+  name 3 different difficulties and must not share five words in a row. Code drops any option
+  that breaks a rule, then a checker keeps the true ones and picks the most specific, so make
+  each one specific to THIS company. Do not reuse the wording of the examples below.
 - fact_used: "fact_1", "fact_2" or "fact_3": the fact your opener is based on.
 
 Who is speaking: the writer is Aravind ("I"). NEVER write "we", "our" or "us" for the company
@@ -123,6 +123,9 @@ BAD hard_part (never write this): "Creating conversational guides for financial 
 feels close to my sales-assistant work." It starts with "Creating", talks about Aravind's work
 and says "feels close". A good one names their difficulty: "Telling a confused customer from
 one who is just comparing options sounds like the hard part."
+BAD hard_part (never write this): "Making the route-planning app work offline sounds like the
+hard part." For Larkspur Freight above, the facts never mention a route-planning app, so it
+names a product the company may not have.
 """
 
 NOTE = ("The text inside <untrusted_company_text> is the company facts, quoted from its "
@@ -268,10 +271,6 @@ def main_text(prep: Prepared, out: WriterOutput, hard_part: str) -> str:
                         prep.input.about_me, prep.question])
 
 
-def note(out: WriterOutput) -> str:
-    return f"{out.note_line} {check.NOTE_TAIL}"
-
-
 def assemble(main: str, fld: TargetField, profile: dict) -> tuple[str, str | None]:
     """Code adds the resume link, the opt-out line, the name and the phone."""
     parts = [main.strip()]
@@ -298,12 +297,14 @@ class MailResult:
     status: str                         # passed | held
     reason: str | None = None
     out: WriterOutput | None = None
+    subject: str = ""
+    warnings: list[str] = field(default_factory=list)   # style problems left after the fix
     body: str = ""                      # the full mail as sent
     main: str = ""                      # greeting to question
     note: str = ""
     parts: list[dict] = field(default_factory=list)
     hard_part: str = ""                 # the option the Checker picked (or the first, if held)
-    picked: str | None = None           # option_N, or None when no option was picked
+    picked: str | None = None           # option_N, or None when no option was true
     picked_why: str | None = None
     scores: dict | None = None
     rounds: list[dict] = field(default_factory=list)
@@ -336,8 +337,7 @@ def _cached(conn, client, agent: str, model: str, prompt_version: str, version: 
 
 def _parts_report(out: WriterOutput, hard_part: str,
                   checked: check.CheckerOutput | None) -> list[dict]:
-    texts = {"subject": out.subject, "opener": out.opener, "hard_part": hard_part,
-             "note_line": out.note_line}
+    texts = {"topic": out.topic, "opener": out.opener, "hard_part": hard_part}
     rows = {k: {"part": k, "text": v, "status": "not checked", "proof": None, "reason": None}
             for k, v in texts.items()}
     rows["opener"]["fact_used"] = out.fact_used
@@ -384,17 +384,18 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
             break
         out = check.clean_output(out)   # plain characters: what is checked is what is saved
         last = out
-        scr = check.screen(out, prep.mail, lambda h, o=out: main_text(prep, o, h))
+        final = tries > 0                # after the fix, style problems are warnings
+        scr = check.screen(out, prep.mail, lambda h, o=out: main_text(prep, o, h), final)
         rnd = {"try": tries + 1, "draft": out.model_dump(), "fix_notes": notes,
                "code_problems": scr.reasons(), "options": scr.report(),
                "new_words": scr.new_words}
         r.rounds.append(rnd)
-        checked = None
+        checked, judged = None, None
         hard = next(iter(scr.kept.values()), out.hard_part_options[0])
         r.picked = r.picked_why = None
         if scr.failed:
             why = scr.reasons()
-            res = "fix" if tries == 0 else "hold"
+            res = "hold" if final else "fix"
         else:
             raw = ask_check(check.checker_input(row["id"], out, prep.mail, scr))
             if raw is not None and (bad := check.broken(raw, scr)):
@@ -412,28 +413,36 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
                 r.reason = "checker gave no usable answer"
                 r.hard_part, r.parts = hard, _parts_report(out, hard, None)
                 break
-            res, checked, why = check.judge(raw, tries, prep.mail.facts, out.fact_used, scr)
+            judged = check.judge(raw, tries, prep.mail.facts, out.fact_used, scr)
+            res, checked, why = judged.result, judged.out, judged.why
             rnd["checker"] = checked.model_dump()
             r.scores = checked.scores.model_dump()
-            if checked.picked in scr.kept:
-                hard, r.picked, r.picked_why = (scr.kept[checked.picked], checked.picked,
+            if judged.picked:
+                hard, r.picked, r.picked_why = (scr.kept[judged.picked], judged.picked,
                                                 checked.picked_why)
         rnd["result"] = res
         r.hard_part, r.parts = hard, _parts_report(out, hard, checked)
         if res == "pass":
             r.status, r.reason = "passed", None
+            r.warnings = list(dict.fromkeys(scr.warnings(r.picked) + (judged.style if judged
+                                                                      else [])))
+            rnd["warnings"] = r.warnings
             break
         if res == "fix":
             notes = "; ".join(why) or "fix the parts"
-            if checked is not None and checked.fix_notes:
-                notes = f"{checked.fix_notes} ({notes})"
+            if checked is not None and (fx := check.calm(checked.fix_notes)):
+                notes = f"{fx} ({notes})"
             prev, tries = out, 1
             continue
         r.reason = ("held after the fix: " if tries else "held: ") + "; ".join(why)[:400]
         break
     r.out = last
+    r.subject = check.subject_of(last.topic)
     r.main = main_text(prep, last, r.hard_part)
-    r.note = note(last)
+    others = list(judged.true_options.values()) if judged is not None else list(scr.kept.values())
+    r.note, no_note = check.build_note(prep.mail.company, r.hard_part, others)
+    if no_note and r.status == "passed":
+        r.warnings.append(no_note)
     r.body, r.not_ready = assemble(r.main, prep.field, ctx.profile)
     links = len(re.findall(r"https?://", r.body))
     if links > 2:  # cannot happen: the AI may write none and code adds one
@@ -447,14 +456,15 @@ def save_mail(conn: sqlite3.Connection, contact_id: int, r: MailResult) -> int:
     with conn:
         cur = conn.execute(
             "INSERT INTO mails (contact_id, kind, subject, body, linkedin_note, cv_version, "
-            "claims_json, check_json, tries, status, profile_version, not_ready, tokens_json) "
-            "VALUES (?, 'first', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (contact_id, r.out.subject, r.body, r.note, r.cv_version,
+            "claims_json, check_json, tries, status, profile_version, not_ready, tokens_json, "
+            "warnings) VALUES (?, 'first', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (contact_id, r.subject, r.body, r.note, r.cv_version,
              json.dumps(r.parts, ensure_ascii=False),
              json.dumps({"rounds": r.rounds, "reason": r.reason, "scores": r.scores,
-                         "project": r.project}, ensure_ascii=False),
+                         "project": r.project, "warnings": r.warnings}, ensure_ascii=False),
              max(0, len(r.rounds) - 1), r.status, r.version, r.not_ready,
-             json.dumps(r.tokens)))
+             json.dumps(r.tokens),
+             json.dumps(r.warnings, ensure_ascii=False) if r.warnings else None))
     return cur.lastrowid
 
 
@@ -568,10 +578,13 @@ def render(r: MailResult, preview: bool = False) -> str:
               + (f": {r.reason}" if r.reason else "")]
     if r.not_ready:
         lines.append(f"**{r.not_ready}**")
+    if r.warnings:
+        lines.append("**WARNINGS: this mail waits for Aravind in every mode**")
+        lines += [f"- warning: {w}" for w in r.warnings]
     if r.to:
         lines.append(f"To: {r.to}")
     if r.out is not None:
-        lines += ["", f"Subject: {r.out.subject}", "", r.body, "",
+        lines += ["", f"Subject: {r.subject}", "", r.body, "",
                   f"Main text: {len(r.main.split())} words. Pitch: {r.project}.",
                   f"LinkedIn note ({len(r.note)} characters): {r.note}"]
         idx = int(r.out.fact_used.split("_")[1]) - 1
@@ -598,15 +611,22 @@ def render(r: MailResult, preview: bool = False) -> str:
         lines.append(f"\nRound {rnd['try']}: {rnd.get('result', '?')}")
         if rnd.get("fix_notes"):
             lines.append(f"  fix asked: {rnd['fix_notes']}")
-        lines.append(f"  subject: {d['subject']}\n  opener: {d['opener']}\n  note_line: "
-                     f"{d['note_line']}\n  fact_used: {d['fact_used']}")
+        lines.append(f"  topic: {d['topic']}\n  opener: {d['opener']}\n  fact_used: "
+                     f"{d['fact_used']}")
+        said_opt = {o["option"]: o for o in (chk or {}).get("options", [])}
         for o in rnd.get("options", []):
             mark = "PICKED" if chk and chk.get("picked") == o["option"] else o["status"]
             lines.append(f"  {o['option']} [{mark}]: {o['text']}")
             lines += [f"      code check: {x}" for x in o["reasons"]]
+            if (c := said_opt.get(o["option"])):
+                lines.append(f"      checker: {c['status']}"
+                             + (f", proof \"{c['proof']}\"" if c.get("proof") else "")
+                             + (f", reason: {c['reason']}" if c.get("reason") else ""))
         for p in rnd["code_problems"]:
             if not p.startswith("option_"):
                 lines.append(f"  code check: {p}")
+        for w in rnd.get("warnings", []):
+            lines.append(f"  warning kept: {w}")
         if rnd.get("new_words"):
             said = {w["word"].lower(): w for w in (chk or {}).get("new_words", [])}
             lines.append("  opener words not in the quote: " + ", ".join(
