@@ -83,14 +83,18 @@ LONG_QUOTE = ("builds production grade voice and in app AI agents for banks and 
 LONG_SENTENCE = f"RevRag {LONG_QUOTE}."
 
 SUBJECT = "Paid intern for Tamil clinic voice agents"
-OPENER = "Your site says Acme Voice AI answers clinic calls in Tamil."
-BRIDGE = "Keeping context across a long call feels close to my own problem."
-NOTE_LINE = "Acme Voice AI answers clinic calls in Tamil."
+OPENER = "Your site says Acme Voice AI has voice agents answering clinic calls."
+HARD1 = "Telling a worried caller from one who simply wants a slot must be the tricky part."
+HARD2 = ("I imagine answering in Tamil without losing the clinic's own booking rules is where "
+         "it gets hard.")
+HARD3 = "Handling a caller who changes the date halfway through sounds like the hard part."
+NOTE_LINE = "Acme Voice AI builds voice agents for clinic calls."
 
 
-def mail(**kw) -> dict:
-    m = {"subject": SUBJECT, "opener": OPENER, "bridge": BRIDGE, "note_line": NOTE_LINE,
-         "fact_used": "fact_1"}
+def mail(hard=None, **kw) -> dict:
+    """A Writer answer. `hard` replaces option 1; hard_part_options replaces all three."""
+    m = {"subject": SUBJECT, "opener": OPENER, "note_line": NOTE_LINE, "fact_used": "fact_1",
+         "hard_part_options": [hard or HARD1, HARD2, HARD3]}
     m.update(kw)
     return m
 
@@ -100,25 +104,41 @@ def W(**kw) -> WriterOutput:
 
 
 GOOD_SCORES = {k: {"score": 2, "reason": None}
-               for k in ("specific", "subject", "bridge", "natural_english")}
+               for k in ("specific", "subject", "hard_part", "natural_english")}
 GOOD_PARTS = [
     {"part": "subject", "status": "supported", "proof": None, "reason": None},
     {"part": "opener", "status": "supported", "proof": "clinic calls", "reason": None},
-    {"part": "bridge", "status": "supported", "proof": None, "reason": None},
+    {"part": "hard_part", "status": "supported", "proof": None, "reason": None},
     {"part": "note_line", "status": "supported", "proof": "clinic calls", "reason": None},
 ]
+_UNSET = object()
 
 
-def verdict(result="pass", parts=None, scores=None, problems=(), fix_notes=None, cid=None):
+def verdict(result="pass", parts=None, scores=None, problems=(), fix_notes=None, cid=None,
+            picked=_UNSET, why="the most specific one", words=None):
+    """A Checker answer. `picked` defaults to the first option it was shown; every new word
+    the code listed is accepted unless `words` says otherwise ({word: reason} rejects)."""
     def ans(request):
+        listed = _untrusted(request) if request is not None else {"options": {"option_1": ""}}
+        pick = (next(iter(listed.get("options", {})), None) if picked is _UNSET else picked)
+        verdicts = [{"word": w, "verdict": "reject" if w in (words or {}) else "accept",
+                     "reason": (words or {}).get(w)} for w in listed.get("new_words", [])]
         return {"id": cid if cid is not None else _checker_id(request), "result": result,
                 "scores": scores or GOOD_SCORES, "parts": parts or copy.deepcopy(GOOD_PARTS),
+                "picked": pick, "picked_why": why if pick else None, "new_words": verdicts,
                 "problems": list(problems), "fix_notes": fix_notes}
     return ans
 
 
 def parts_with(name, **kw) -> list[dict]:
     return [{**p, **kw} if p["part"] == name else dict(p) for p in GOOD_PARTS]
+
+
+def _untrusted(request) -> dict:
+    """The data block the Checker was shown (options, new words, facts)."""
+    text = request["messages"][0]["content"][1]["text"]
+    return json.loads(text.split("<untrusted_company_text>\n", 1)[1]
+                      .rsplit("\n</untrusted_company_text>", 1)[0])
 
 
 def _checker_id(request) -> int:
@@ -223,14 +243,14 @@ def test_good_mail_is_built_by_code_in_separate_paragraphs(conn):
     (m,) = mails(conn)
     assert m["status"] == "passed" and m["cv_version"] == "ai_agents" and m["tries"] == 0
     paras = m["body"].split("\n\n")
-    assert paras == ["Hi Priya,", OPENER, BRIDGE, EQOVE_PITCH, ABOUT, QUESTIONS[cid % 3],
+    assert paras == ["Hi Priya,", OPENER, HARD1, EQOVE_PITCH, ABOUT, QUESTIONS[cid % 3],
                      write.OPT_OUT, "Aravind\n9999911111"]
     assert m["linkedin_note"] == f"{NOTE_LINE} {check.NOTE_TAIL}"
     assert m["not_ready"] == write.NOT_READY_LINK          # resume link is TODO
     assert m["profile_version"] == ctx().version
     assert json.loads(m["tokens_json"])["calls"] == 2
     parts = json.loads(m["claims_json"])
-    assert [p["part"] for p in parts] == ["subject", "opener", "bridge", "note_line"]
+    assert [p["part"] for p in parts] == ["subject", "opener", "hard_part", "note_line"]
     assert all(p["status"] == "supported" for p in parts)
     assert parts[1]["fact_used"] == "fact_1" and parts[1]["proof"] == "clinic calls"
     assert client.kinds == ["writer", "checker"]
@@ -413,9 +433,10 @@ def test_past_role_pitch_uses_the_worked_on_verb(conn):
 
 # ---------------------------------------------------------------- code checks on the AI's part
 
-def probs(conn, out, main=None, cid=1, c=None) -> list[str]:
+def probs(conn, out, cid=1, c=None, main_of=None) -> list[str]:
+    """Every reason the code checks give: the base problems and why each option was dropped."""
     pr = prep(conn, cid, c)
-    return check.code_problems(out, pr.mail, main or write.main_text(pr, out))
+    return check.screen(out, pr.mail, main_of or (lambda h: write.main_text(pr, out, h))).reasons()
 
 
 def test_a_good_company_part_has_no_problems(conn):
@@ -429,8 +450,8 @@ CASES = [
                                              "Agents for BFSI."), '"We" in the opener'),
     ("we after the intro", W(opener="Your site says we build voice agents for clinics."),
      '"we" in the opener'),
-    ("our in the bridge", W(bridge="Our problem feels close to my own work."),
-     '"Our" in the bridge'),
+    ("our in the hard_part", W(hard="Our callers must be the tricky part."),
+     '"Our" in the hard_part'),
     ("we in the note", W(note_line="We think they build voice agents."), '"We" in the note_line'),
     # subject
     ("subject without paid or intern", W(subject="Voice agents for clinics in Tamil"),
@@ -446,29 +467,51 @@ CASES = [
     ("opener two sentences", W(opener="Your site says it answers calls. It works in Tamil."),
      "opener must be exactly one sentence"),
     ("opener too long", W(opener="Your site says " + "word " * 25 + "end."), "opener has"),
-    ("bridge two sentences", W(bridge="It feels close. It is my problem."),
-     "bridge must be exactly one sentence"),
-    ("bridge too long", W(bridge="It " + "really " * 25 + "feels close."), "bridge has"),
+    ("hard_part two sentences", W(hard="It sounds hard. It must be slow."),
+     "hard_part must be exactly one sentence"),
+    ("hard_part too long", W(hard="It sounds like " + "really " * 25 + "hard."), "hard_part has"),
     ("empty note_line", W(note_line=""), "note_line is empty"),
     ("fact_used out of range", W(fact_used="fact_3"), "only 1 facts"),
     ("note too long", W(note_line="x " * 80 + "y"), "LinkedIn note has"),
     # content
-    ("placeholder", W(bridge="[Name] feels close to my problem."), "placeholder"),
+    ("placeholder", W(hard="[Name] sounds like the hard part."), "placeholder"),
     ("link", W(opener="Your site says evil.example.com has voice agents."), "link or email"),
-    ("number not in a fact", W(bridge="Forty hospitals feels like 40 of my problems."),
+    ("number not in a fact", W(hard="Forty hospitals sounds like 40 hard problems."),
      "number 40"),
-    ("other company", W(bridge="Bolt Labs has the same problem as you."), "another company"),
-    ("other work", W(bridge="My trip planner feels close to your problem."),
+    ("other company", W(hard="Bolt Labs has the same problem, which must be hard."),
+     "another company"),
+    ("other work", W(hard="A trip planner must be easier than your problem."),
      "other work (planner)"),
-    ("what I built", W(bridge="I built something similar once."), "must not say what I built"),
-    ("v1 did not sell", W(bridge="My v1 did not sell but this feels close."), "earlier version"),
+    ("what I built", W(hard="I built something similar once, which sounds hard."),
+     "must not say what I built"),
+    ("v1 did not sell", W(hard="The v1 did not sell but it must be hard."), "earlier version"),
     ("pay", W(subject="Paid intern at Rs 20,000 per month for voice agents"), "mentions pay"),
-    ("promise", W(bridge="I can build you a new agent that feels close."), "promises to build"),
-    ("flattery", W(bridge="Amazing work, this feels close to my problem."), "flattery"),
-    ("copied sample", W(bridge="I'm curious how it tells a confused user from one who has "
-                              "lost interest in this."), "from sample 1"),
-    ("repeats my pitch", W(bridge="Mine keeps context across conversations it's still in "
-                                  "development."), "repeats my pitch"),
+    ("promise", W(hard="I can build you a new agent, which must be hard."),
+     "promises to build"),
+    ("flattery", W(hard="Amazing work, this must be the hard part."), "flattery"),
+    ("copied sample", W(hard="I'm curious how it tells a confused user from one who has lost "
+                             "interest in this, which must be hard."), "from sample 1"),
+    ("repeats my pitch", W(hard="Mine keeps context across conversations it's still in "
+                                "development, must be hard."), "repeats my pitch"),
+    # the hard_part rules (point 1)
+    ("hard_part with no opinion word", W(hard="Callers change the date halfway through."),
+     "must be an opinion"),
+    ("hard_part starts with Building", W(hard="Building voice agents for clinics must be "
+                                              "the tricky part."), 'must not start with "Building"'),
+    ("hard_part starts with Creating", W(hard="Creating a booking flow must be hard."),
+     'must not start with "Building" or "Creating"'),
+    ("hard_part says feels close", W(hard="Voice agents for clinics feels close and must be "
+                                          "hard."), '"feels close"'),
+    ("hard_part says feels similar", W(hard="The calls feel similar and must be hard."),
+     '"feel similar"'),
+    ("hard_part says close to my", W(hard="This is close to my problem and must be hard."),
+     '"close to my"'),
+    ("hard_part mentions me", W(hard="The slot logic must be hard for me."),
+     'mentions me ("me")'),
+    ("hard_part names my project", W(hard="EQOVE style context must be the tricky part."),
+     "names my project"),
+    ("vague number", W(opener="Your site says Acme Voice AI has voice agents answering "
+                              "hundreds of clinic calls."), '"hundreds" in the opener is vague'),
 ]
 
 
@@ -482,50 +525,244 @@ def test_code_check_catches(conn, name, out, expect):
 
 def test_main_text_must_be_50_to_100_words(conn):
     add(conn)
-    out = W()
-    assert any("min 50" in p for p in probs(conn, out, main="Hi Priya, Acme Voice AI is great."))
-    assert any("max 100" in p for p in probs(conn, out, main="Acme Voice AI " + "word " * 100))
-    assert not any("main text" in p for p in probs(conn, out))
+    pr = prep(conn)
+    short = check.screen(W(), pr.mail, lambda h: "Hi Priya, Acme Voice AI is great.")
+    assert short.failed and any("min 50" in r for r in short.reasons())
+    long = check.screen(W(), pr.mail, lambda h: "Acme Voice AI " + "word " * 100)
+    assert any("max 100" in r for r in long.reasons())
+    assert not check.screen(W(), pr.mail, lambda h: write.main_text(pr, W(), h)).failed
 
 
-def test_fact_copying_12_words_allowed_in_an_intro_opener_13_not(conn):
-    add(conn, "RevRag", "revrag.example", facts=((LONG_SENTENCE, LONG_QUOTE),))
-    twelve = ("Your site says RevRag makes production grade voice and in app AI agents for "
-              "banks and insurers.")
-    thirteen = twelve.replace("makes", "builds")
-    subject = "Paid intern for RevRag voice agents"
-    base = dict(subject=subject, note_line="RevRag makes voice agents.")
-    assert not any("copies" in p for p in probs(conn, W(opener=twelve, **base)))
-    assert any("opener copies 13+" in p for p in probs(conn, W(opener=thirteen, **base)))
-    bridge = "Production grade voice and in app AI agents feel close to my problem."
-    assert any("bridge copies 8+" in p for p in probs(conn, W(opener=twelve, bridge=bridge,
-                                                             **base)))
+# ---- the real lines from the last live run (mail_check3) ------------------------------------
+
+REAL = {
+    "RevRag AI": ["We build production-grade Voice and In-App AI Agents for BFSI.",
+                  "That is what we build: an AI Relationship Manager inside financial apps that "
+                  "guides customers through loans, insurance, and investments on the screen "
+                  "they are on."],
+    "Gnani AI": ["Gnani AI runs an enterprise conversational AI platform and AI voice calling "
+                 "agents on its own models, for 250+ enterprises.",
+                 "Gnani AI builds its own language and speech models and the AI agents that run "
+                 "on them, trained on 14M+ hours of real call audio and run by 250+ "
+                 "enterprises."],
+    "Sarvam AI": ["Sarvam is India's full-stack sovereign AI platform: speech to text, text to "
+                  "speech, translation and agents in 22 Indian languages."],
+    "Uniphore": ["Uniphore is the Data and AI orchestration platform that gives enterprises "
+                 "one standardized, secure, and automated architecture across the full stack, "
+                 "so intelligence compounds with every use case"],
+}
+BUILDING = '"Building" or "Creating"'
+LAST_RUN_BRIDGES = [   # all five were "supported" and passed in the last run
+    ("RevRag AI", "Creating conversational guides for financial decisions feels close to my "
+                  "sales-assistant work.", [BUILDING, "feels close", 'mentions me ("my")']),
+    ("Gnani AI", "Building voice agents that grasp intent feels close to my sales-assistant "
+                 "work.", [BUILDING, "feels close", 'mentions me ("my")']),
+    ("Gnani AI", "Building conversational voice agents feels close to the problem I'm "
+                 "tackling.", [BUILDING, "feels close", "mentions me"]),
+    ("Sarvam AI", "Building a sales agent that tracks buyer intent feels close to your "
+                  "multilingual AI platform.", [BUILDING, "feels close", "must be an opinion"]),
+    ("Uniphore", "Creating agents that maintain context feels similar to your platform's "
+                 "unified AI orchestration.", [BUILDING, "feels similar", "must be an opinion"]),
+]
+
+
+def real_ctx(company, earlier=(), examples=()) -> check.MailCtx:
+    project = Project(name="EQOVE", status="in development, not live", verb="I'm building",
+                      pitch=EQOVE_PITCH)
+    return check.MailCtx(company=company, project=project,
+                         facts=[Fact(text="a fact", quote=q, url=URL) for q in REAL[company]],
+                         fixed_texts=[EQOVE_PITCH, ABOUT, *QUESTIONS], samples=SAMPLES,
+                         earlier=list(earlier), examples=list(examples))
+
+
+@pytest.mark.parametrize("company,line,expect", LAST_RUN_BRIDGES,
+                         ids=[f"{c[0]}: {c[1][:22]}" for c in LAST_RUN_BRIDGES])
+def test_every_bridge_from_the_last_run_is_refused_as_a_hard_part(company, line, expect):
+    found = check.hard_problems(line, real_ctx(company))
+    for e in expect:
+        assert any(e in f for f in found), (e, found)
+
+
+def test_good_hard_parts_pass_including_the_one_in_the_brief():
+    ctx_ = real_ctx("Gnani AI")
+    brief = ("Telling a confused customer from one who is just comparing options sounds like "
+             "the hard part.")
+    for line in [brief, *write.EXAMPLE_LINES]:
+        assert check.hard_problems(line, ctx_) == [], line
+        assert check.text_problems("hard_part", line, ctx_) == [], line
+
+
+def test_i_imagine_is_allowed_but_other_first_person_is_not():
+    ctx_ = real_ctx("Gnani AI")
+    assert check.hard_problems("I imagine telling accents apart is the hard bit of voice.",
+                               ctx_) == []
+    assert any("mentions me" in f for f in check.hard_problems(
+        "I imagine my own agent has the same hard part.", ctx_))
+    assert any("mentions me" in f for f in check.hard_problems(
+        "I worked on this and it must be hard.", ctx_))
+
+
+def test_the_examples_in_the_writers_prompt_follow_the_rules_and_are_different_fields():
+    assert len(write.EXAMPLES) == 2 and all(len(e["options"]) == 3 for e in write.EXAMPLES)
+    assert "Larkspur Freight" in write.SYSTEM and "Fieldlark Drones" in write.SYSTEM
+    assert "bridge" not in write.SYSTEM.lower() and "feels close" in write.SYSTEM
+    ctx_ = real_ctx("Gnani AI")
+    for e in write.EXAMPLES:
+        assert check.repeat_problem(e["options"][0], e["options"][1:], "x") is None
+        for line in e["options"]:
+            assert check.hard_problems(line, ctx_) == [], line
+
+
+def test_5_words_in_a_row_from_an_earlier_hard_part_is_refused_except_common_openers():
+    earlier = ["Telling a real delay from a driver who just stopped sounds like the hard part."]
+    ctx_ = real_ctx("Gnani AI", earlier=earlier)
+    main = lambda h: "Gnani AI " + "x " * 60                                # noqa: E731
+    same = "Telling a real delay from a caller must be tricky."           # 5 words in a row
+    assert any("an earlier mail or preview" in p
+               for p in check.screen(W(hard=same), ctx_, main).reasons())
+    four = "Telling a real delay apart must be tricky."                   # only 4
+    assert not any("earlier mail" in r for r in check.screen(W(hard=four), ctx_, main).reasons())
+    common = "Voice accents on a phone line sounds like the hard part."
+    assert check.repeat_problem(common, earlier, "x") is None             # a common opener repeats
+
+
+def test_hard_part_copied_from_a_prompt_example_or_another_option_is_dropped():
+    ctx_ = real_ctx("Gnani AI", examples=write.EXAMPLE_LINES)
+    main = lambda h: "Gnani AI " + "x " * 60                                # noqa: E731
+    copy1 = "Separating a sick leaf from one that is just in shadow must be hard."
+    scr = check.screen(W(hard_part_options=[copy1, HARD2, HARD3]), ctx_, main)
+    assert "an example in the Writer's prompt" in " ".join(scr.dropped["option_1"])
+    dup = HARD1.replace("must be the tricky part", "must be tricky")
+    scr = check.screen(W(hard_part_options=[HARD1, dup, HARD3]), real_ctx("Gnani AI"), main)
+    assert list(scr.kept) == ["option_1", "option_3"]
+    assert "another option" in " ".join(scr.dropped["option_2"])
+
+
+def test_all_options_dropped_is_a_code_failure_with_every_reason():
+    ctx_ = real_ctx("Gnani AI")
+    out = W(hard_part_options=[b[1] for b in LAST_RUN_BRIDGES[:3]])
+    scr = check.screen(out, ctx_, lambda h: "Gnani AI " + "x " * 60)
+    assert scr.failed and not scr.kept
+    assert set(scr.dropped) == {"option_1", "option_2", "option_3"}
+
+
+# ---- opener: new words, numbers, copying (points 4 and 5) -------------------------------------
+
+GNANI_OPENER = ("Your site says you power a conversational AI platform with custom voice agents "
+                "for hundreds of enterprises.")
+SARVAM_OPENER = ("Your site says you offer speech-to-text, text-to-speech, translation and agents "
+                 "in 22 Indian languages.")
+
+
+def test_code_lists_the_opener_words_that_are_not_in_the_quote():
+    quote = REAL["Gnani AI"][0]
+    assert check.new_words(GNANI_OPENER, quote, "Gnani AI") == ["power", "custom", "hundreds"]
+    # plain rewording of the words in the quote adds nothing to check
+    assert check.new_words("Your site says Gnani AI runs voice agents for 250+ enterprises.",
+                           quote, "Gnani AI") == []
+    assert check.new_words("I read that an agent builds voice models.",
+                           "Agents build voice models.", "") == []   # plural, verb ending
+
+
+def test_hundreds_for_250_plus_is_refused_in_code_and_250_plus_is_fine():
+    ctx_ = real_ctx("Gnani AI")
+    assert any("vague" in p for p in check.text_problems("opener", GNANI_OPENER, ctx_, "opener"))
+    exact = ("Your site says you run an enterprise conversational AI platform for 250+ "
+             "enterprises.")
+    assert check.text_problems("opener", exact, ctx_, "opener") == []
+
+
+def test_custom_voice_agents_fails_for_gnani_when_the_checker_rejects_custom(conn):
+    quote = REAL["Gnani AI"][0]
+    add(conn, "Gnani AI", "gnani.example", facts=((quote, quote),))
+    opener = ("Your site says Gnani AI runs an enterprise conversational AI platform with "
+              "custom voice agents for 250+ enterprises.")
+    note = "Gnani AI runs an enterprise conversational AI platform."
+    subject = "Paid intern for Gnani's voice agents"
+    first = mail(opener=opener, note_line=note, subject=subject)
+    parts = [{**p, "proof": "AI platform"} if p["part"] in ("opener", "note_line") else p
+             for p in GOOD_PARTS]
+    reject = verdict(result="fix", parts=parts,
+                     words={"custom": "the quote does not say the agents are custom"})
+    client = Router([first, mail(opener=opener.replace("custom ", ""), note_line=note,
+                                 subject=subject)], [reject, verdict(parts=parts)])
+    go(conn, client)
+    assert client.kinds == ["writer", "checker", "writer", "checker"]
+    assert _untrusted(client.requests[1])["new_words"] == ["custom"]
+    (m,) = mails(conn)
+    rounds = json.loads(m["check_json"])["rounds"]
+    assert rounds[0]["new_words"] == ["custom"] and rounds[0]["result"] == "fix"
+    asked = rounds[1]["fix_notes"]                      # what the Writer was told to fix
+    assert "custom" in asked and "the quote does not say" in asked
+    assert rounds[1]["result"] == "pass" and "custom" not in m["body"]
+
+
+def test_a_rejected_new_word_is_never_a_pass_even_if_the_checker_says_pass():
+    scr = check.Screen(kept={"option_1": HARD1}, new_words=["custom"])
+    rejected = [{"word": "custom", "verdict": "reject", "reason": "adds a kind"}]
+    assert "new word was rejected" in check.broken(chk(words=rejected), scr)   # a contradiction
+    fixed = chk(result="fix", words=rejected)
+    assert check.broken(fixed, scr) is None
+    res, out2, why = J(fixed, 0, scr=scr)
+    assert res == "fix" and out2.parts[1].status == "not_supported"
+    assert any("custom (adds a kind)" in w for w in why) and J(fixed, 1, scr=scr)[0] == "hold"
+
+
+def test_sarvam_opener_that_lists_the_quote_is_allowed_but_the_whole_quote_is_not():
+    ctx_ = real_ctx("Sarvam AI")
+    assert check.text_problems("opener", SARVAM_OPENER, ctx_, "opener") == []   # held last run
+    whole = "Your site says " + REAL["Sarvam AI"][0]
+    assert any("pastes the whole quote" in p
+               for p in check.text_problems("opener", whole, ctx_, "opener"))
+    # outside an opener the same list is still a copy: 8 words in a row
+    listed = "speech to text text to speech translation and agents"
+    assert any("copies 8+" in p for p in check.text_problems("subject", listed, ctx_))
+
+
+def test_note_line_may_copy_12_words_when_it_names_the_company():
+    ctx_ = real_ctx("Sarvam AI")
+    twelve = "Sarvam offers speech to text, text to speech, translation and agents in 22 Indian"
+    thirteen = twelve + " languages"
+    assert len(check.words("speech to text text to speech translation and agents in 22 Indian")) == 12
+    assert not any("copies" in p for p in check.text_problems("note_line", twelve, ctx_, "note_line"))
+    assert any("copies 13+" in p for p in check.text_problems("note_line", thirteen, ctx_,
+                                                              "note_line"))
+    nameless = "They offer speech to text, text to speech, translation and agents"
+    assert any("copies 8+" in p for p in check.text_problems("note_line", nameless, ctx_,
+                                                             "note_line"))
 
 
 # ---------------------------------------------------------------- the Checker
 
 FACT = Fact(text="t", quote=QUOTE, url=URL)
+SCR = check.Screen(kept={"option_1": HARD1, "option_2": HARD2, "option_3": HARD3})
 
 
-def chk(**kw) -> CheckerOutput:
-    return CheckerOutput.model_validate(verdict(cid=1, **kw)(None))
+def chk(words=None, **kw) -> CheckerOutput:
+    d = verdict(cid=1, **kw)(None)
+    d["new_words"] = words or []
+    return CheckerOutput.model_validate(d)
+
+
+def J(out, tries=0, facts=(FACT,), used="fact_1", scr=SCR):
+    return check.judge(out, tries, list(facts), used, scr)
 
 
 def test_proof_not_really_in_the_quote_is_not_supported():
     out = chk(parts=parts_with("opener", proof="raised $5M in 2025"))
-    res, fixed, why = check.judge(out, 0, [FACT], "fact_1")
+    res, fixed, why = J(out)
     assert res == "fix" and fixed.parts[1].status == "not_supported"
     assert any("opener: the proof is not an exact piece" in w for w in why)
-    assert check.judge(out, 1, [FACT], "fact_1")[0] == "hold"
+    assert J(out, 1)[0] == "hold"
     ok = chk(parts=parts_with("opener", proof="Clinic  CALLS"))
-    assert check.judge(ok, 0, [FACT], "fact_1")[0] == "pass"
+    assert J(ok)[0] == "pass"
 
 
 def test_opener_proof_must_come_from_the_fact_used():
     facts = [FACT, Fact(text="t", quote="a different quote about hospitals", url=URL)]
     out = chk(parts=parts_with("opener", proof="about hospitals"))
-    assert check.judge(out, 0, facts, "fact_1")[0] == "fix"
-    assert check.judge(out, 0, facts, "fact_2")[0] == "pass"
+    assert J(out, facts=facts)[0] == "fix"
+    assert J(out, facts=facts, used="fact_2")[0] == "pass"
 
 
 def test_special_hyphen_in_proof_matches_plain_text():
@@ -540,45 +777,82 @@ def _scores(**kw):
     return s
 
 
-ALL_ONE = {"specific": (1, "generic"), "subject": (1, "vague"), "bridge": (1, "weak"),
+ALL_ONE = {"specific": (1, "generic"), "subject": (1, "vague"), "hard_part": (1, "weak"),
            "natural_english": (1, "stiff")}
 
 
 @pytest.mark.parametrize("marks,tries,expect", [
-    ({"bridge": (0, "no link")}, 0, "fix"),
+    ({"hard_part": (0, "any company")}, 0, "fix"),
     (ALL_ONE, 0, "fix"),
     (ALL_ONE, 1, "hold"),
-    ({"specific": (1, "generic"), "bridge": (1, "weak")}, 0, "pass"),
+    ({"specific": (1, "generic"), "hard_part": (1, "weak")}, 0, "pass"),
 ])
 def test_scores_decide_in_code(marks, tries, expect):
-    res, _, why = check.judge(chk(scores=_scores(**marks)), tries, [FACT], "fact_1")
+    res, _, why = J(chk(scores=_scores(**marks)), tries)
     assert res == expect and (expect == "pass" or any("scores" in w for w in why))
 
 
 def test_a_listed_problem_is_never_a_pass():
-    res, _, why = check.judge(chk(problems=["flattery"]), 0, [FACT], "fact_1")
+    res, _, why = J(chk(problems=["flattery"]))
     assert res == "fix" and "flattery" in why
+
+
+def test_the_checker_picks_one_option_and_says_why():
+    out = chk(picked="option_3", why="names the date change, which only a booking agent has")
+    res, judged, _ = J(out)
+    assert res == "pass" and judged.picked == "option_3" and "date change" in judged.picked_why
+
+
+def test_no_specific_option_means_hard_part_not_supported_and_the_one_fix():
+    none = chk(picked=None, parts=parts_with("hard_part", status="not_supported",
+                                             reason="all three fit any voice company"))
+    res, judged, why = J(none)
+    assert res == "fix" and judged.parts[2].status == "not_supported"
+    assert any("hard_part: all three fit any voice company" in w for w in why)
+    assert J(none, 1)[0] == "hold"
+    # a pick that code had dropped is no pick, even if the Checker calls the part supported
+    res2, j2, _ = J(chk(picked="option_9"))
+    assert res2 == "fix" and j2.parts[2].status == "not_supported"
 
 
 BROKEN = [
     ("not supported with no reason",
      dict(parts=parts_with("opener", status="not_supported", reason=None)), "no reason was given"),
-    ("score below 2 with no reason", dict(scores=_scores(bridge=(1, None))), "score bridge is 1"),
+    ("score below 2 with no reason", dict(scores=_scores(hard_part=(1, None))),
+     "score hard_part is 1"),
     ("pass with an unsupported part",
-     dict(parts=parts_with("bridge", status="not_supported", reason="weak")), "result is pass"),
+     dict(parts=parts_with("hard_part", status="not_supported", reason="weak")), "result is pass"),
     ("full scores, nothing supported",
      dict(result="fix", parts=[{"part": p, "status": "not_supported", "proof": None,
                                 "reason": "wrong"} for p in check.PARTS]), "every score is 2"),
     ("fix with nothing wrong", dict(result="fix"), "nothing is wrong"),
     ("a part missing", dict(parts=[GOOD_PARTS[0]]), "parts must be"),
+    ("an old part name", dict(parts=[{**p, "part": "hard_part"} if p["part"] == "note_line"
+                                     else p for p in GOOD_PARTS]), "parts must be"),
+    ("picked an option code dropped", dict(picked="option_7"), "picked option_7 is not one of"),
+    ("picked with no reason", dict(why=""), "was picked but no reason"),
+    ("hard_part supported but nothing picked", dict(picked=None),
+     "supported but no option was picked"),
 ]
 
 
 @pytest.mark.parametrize("name,kw,expect", BROKEN, ids=[b[0] for b in BROKEN])
 def test_a_contradicting_checker_answer_is_broken(name, kw, expect):
-    why = check.broken(chk(**kw))
+    why = check.broken(chk(**kw), SCR)
     assert why and expect in why, why
-    assert check.broken(chk()) is None
+    assert check.broken(chk(), SCR) is None
+
+
+def test_every_listed_new_word_needs_a_verdict_and_a_reject_needs_a_reason():
+    scr = check.Screen(kept={"option_1": HARD1}, new_words=["custom", "power"])
+    only_one = chk(words=[{"word": "custom", "verdict": "accept", "reason": None}])
+    assert "no verdict for the new words: power" in check.broken(only_one, scr)
+    both = [{"word": "Custom", "verdict": "accept", "reason": None},
+            {"word": "power", "verdict": "accept", "reason": None}]
+    assert check.broken(chk(words=both), scr) is None                  # case does not matter
+    no_reason = [{"word": "custom", "verdict": "reject", "reason": None}, both[1]]
+    why = check.broken(chk(result="fix", words=no_reason), scr)
+    assert 'new word "custom" is rejected but no reason' in why
 
 
 def test_broken_checker_answer_is_asked_once_more_without_using_the_fix(conn):
@@ -605,15 +879,134 @@ def test_broken_twice_is_held_with_the_reason(conn):
     assert mails(conn)[0]["status"] == "held"
 
 
-def test_checker_sees_my_pitch_and_the_parts_but_not_the_profile_or_the_writer(conn):
+def test_checker_sees_only_the_company_part_not_the_pitch_the_profile_or_the_writer(conn):
     add(conn)
     client = Router([mail()], [verdict()])
     go(conn, client)
     sent = client.text("checker")
     assert "You write" not in sent and "Writer" not in sent
-    assert EQOVE_PITCH.split(".")[0] in sent and OPENER in sent
-    for secret in ("Hidden College", "8.88", "B.Tech", "trip planner", "Python"):
+    assert OPENER in sent and HARD1 in sent and "option_1" in sent
+    for secret in ("Hidden College", "8.88", "B.Tech", "trip planner", "Python",
+                   EQOVE_PITCH.split(".")[0], "EQOVE"):
         assert secret not in sent
+
+
+# ---------------------------------------------------------------- 3 options, one pick
+
+def test_good_mail_uses_the_option_the_checker_picked(conn):
+    add(conn)
+    client = Router([mail()], [verdict(picked="option_3", why="only a booking agent has this")])
+    go(conn, client)
+    (m,) = mails(conn)
+    assert HARD3 in m["body"] and HARD1 not in m["body"] and HARD2 not in m["body"]
+    parts = {p["part"]: p for p in json.loads(m["claims_json"])}
+    assert parts["hard_part"]["text"] == HARD3
+    rnd = json.loads(m["check_json"])["rounds"][0]
+    assert [o["status"] for o in rnd["options"]] == ["kept"] * 3
+    assert rnd["checker"]["picked"] == "option_3" and "booking agent" in rnd["checker"]["picked_why"]
+
+
+BAD_OPTION = "Building voice agents for clinics feels close to my own work."   # last run's style
+
+
+def test_options_that_break_a_rule_never_reach_the_checker(conn):
+    add(conn)
+    client = Router([mail(hard_part_options=[BAD_OPTION, HARD2, HARD3])], [verdict()])
+    go(conn, client)
+    shown = _untrusted(client.requests[1])
+    assert list(shown["options"]) == ["option_2", "option_3"]
+    assert BAD_OPTION not in client.text("checker")
+    (m,) = mails(conn)
+    rnd = json.loads(m["check_json"])["rounds"][0]
+    assert [o["status"] for o in rnd["options"]] == ["dropped", "kept", "kept"]
+    assert any("Building" in r for r in rnd["options"][0]["reasons"])
+    assert HARD2 in m["body"]                                  # the first one it was shown
+
+
+def test_a_pick_the_checker_was_not_shown_is_broken_and_asked_again(conn):
+    add(conn)
+    client = Router([mail(hard_part_options=[BAD_OPTION, HARD2, HARD3])],
+                    [verdict(picked="option_1"), verdict()])
+    go(conn, client)
+    assert client.kinds == ["writer", "checker", "checker"]
+    rnd = json.loads(mails(conn)[0]["check_json"])["rounds"][0]
+    assert "picked option_1 is not one of option_2, option_3" in rnd["broken_checker"]["why"]
+
+
+def test_no_specific_option_uses_the_one_fix_then_passes(conn):
+    add(conn)
+    none = verdict(result="fix", picked=None, fix_notes="name a difficulty only clinics have",
+                   parts=parts_with("hard_part", status="not_supported",
+                                    reason="every option fits any voice company"))
+    better = "Matching a Tamil name to the right patient record must be tricky."
+    client = Router([mail(), mail(hard=better)], [none, verdict()])
+    go(conn, client)
+    assert client.kinds == ["writer", "checker", "writer", "checker"]
+    second = client.requests[2]["messages"][0]["content"][0]["text"]
+    assert "name a difficulty only clinics have" in second and "hard_part_options" in second
+    (m,) = mails(conn)
+    assert m["status"] == "passed" and m["tries"] == 1 and better in m["body"]
+
+
+def test_every_option_dropped_uses_the_fix_and_skips_the_checker(conn):
+    cid = add(conn)
+    bad = ["Building a booking bot feels close to my work.", "Creating clinic bots feels similar.",
+           "We find calls a hard part."]
+    client = Router([mail(hard_part_options=bad)], [verdict()])
+    go(conn, client)
+    assert client.kinds == ["writer", "writer"]
+    reason = company(conn, cid)["reason"]
+    assert reason.startswith("held after the fix: ") and "option_1" in reason
+
+
+def test_earlier_hard_parts_come_from_mails_and_previews_but_not_the_companys_own(conn, tmp_path):
+    first = add(conn)
+    go(conn, Router([mail()], [verdict()]))
+    second = add(conn, "Bolt Labs", "boltlabs.example", stage="scouted",
+                 facts=(("Bolt Labs builds voice agents that answer clinic calls.", QUOTE),))
+    pv = tmp_path / "pv"
+    pv.mkdir()
+    (pv / "7.md").write_text('- hard_part [supported]: A preview line must be hard. | proof "x"\n'
+                             "- bridge [supported]: An old bridge feels close to my work.\n"
+                             "  bridge: not a part line\n", encoding="utf-8")
+    (pv / f"{second}.md").write_text("- hard_part [supported]: Its own old preview.\n",
+                                     encoding="utf-8")
+    got = write.earlier_hard_parts(conn, second, pv)
+    assert got == [HARD1, "A preview line must be hard.", "An old bridge feels close to my work."]
+    assert HARD1 not in write.earlier_hard_parts(conn, first, pv)       # its own mail
+    assert write.earlier_hard_parts(conn, second, None) == [HARD1]
+
+
+def test_a_second_mail_may_not_repeat_the_first_mails_hard_part(conn):
+    add(conn)
+    go(conn, Router([mail()], [verdict()]))
+    add(conn, "Bolt Labs", "boltlabs.example",
+        facts=(("Bolt Labs builds voice agents that answer clinic calls.", QUOTE),))
+    new2 = "Keeping a booking steady when the phone line drops mid sentence must be hard."
+    new3 = "Sorting urgent symptoms from routine checkups on a single call sounds tricky."
+    out = mail(opener="Your site says Bolt Labs has voice agents answering clinic calls.",
+               note_line="Bolt Labs builds voice agents for clinic calls.",
+               hard_part_options=[HARD1, new2, new3])
+    client = Router([out], [verdict(picked="option_3")])
+    go(conn, client)
+    assert list(_untrusted(client.requests[-1])["options"]) == ["option_2", "option_3"]
+    m2 = mails(conn)[1]
+    rnd = json.loads(m2["check_json"])["rounds"][0]
+    assert "an earlier mail or preview" in " ".join(rnd["options"][0]["reasons"])
+    assert new3 in m2["body"]
+
+
+def test_preview_shows_all_options_the_pick_and_why(conn, tmp_path):
+    cid = add(conn, stage="scouted")
+    client = Router([mail(hard_part_options=[BAD_OPTION, HARD2, HARD3])],
+                    [verdict(picked="option_3", why="only a booking agent has this")])
+    done = write.preview(conn, client, [cid], ctx(), llm.Budget(100_000), tmp_path / "pv")
+    text = done[0]["path"].read_text(encoding="utf-8")
+    assert "hard_part picked option_3: only a booking agent has this" in text
+    assert "option_1 [dropped]" in text and "option_3 [PICKED]" in text
+    assert "option_2 [kept]" in text
+    assert "Scores:" in text and "Tokens: writer" in text and "- hard_part [supported]:" in text
+    assert write.earlier_hard_parts(conn, 99, tmp_path / "pv") == [HARD3]   # later mails see it
 
 
 # ---------------------------------------------------------------- the one fix and holds
@@ -637,7 +1030,7 @@ def test_unsupported_opener_gets_one_fix_then_hold(conn):
 
 def test_code_failure_uses_the_fix_and_skips_the_checker(conn):
     cid = add(conn)
-    client = Router([mail(opener="We build voice agents."), mail(bridge="Our call feels close.")],
+    client = Router([mail(opener="We build voice agents."), mail(note_line="Our call is great.")],
                     [verdict()])
     go(conn, client)
     assert client.kinds == ["writer", "writer"]    # the Checker never saw a failing draft
@@ -660,23 +1053,29 @@ def test_bad_json_from_writer_holds_without_a_mail(conn):
     assert company(conn, cid)["reason"] == "writer gave no usable answer" and mails(conn) == []
 
 
+def test_writer_with_two_options_is_not_a_usable_answer(conn):
+    cid = add(conn)
+    go(conn, Router([mail(hard_part_options=[HARD1, HARD2])], [verdict()]))
+    assert company(conn, cid)["reason"] == "writer gave no usable answer" and mails(conn) == []
+
+
 def test_special_characters_become_plain_before_every_check(conn):
     add(conn)
-    fancy = mail(bridge="Keeping context across a long call—feels close to my own "
-                        "problem.", opener=OPENER.replace("Tamil", "Tamil "))
+    fancy = mail(hard="Keeping context across a long call—sounds like the hard part.",
+                 opener=OPENER.replace("clinic calls", "clinic calls"))
     assert go(conn, Router([fancy], [verdict()]))["moved"] == 1
     (m,) = mails(conn)
     assert all(ord(ch) < 128 for ch in m["body"] + m["subject"] + m["linkedin_note"])
-    assert "call - feels close" in m["body"]
+    assert "call - sounds like" in m["body"]
 
 
 # ---------------------------------------------------------------- safety
 
 def test_private_data_never_sent_to_any_ai(conn):
     add(conn)
-    bad = verdict(result="fix", parts=parts_with("bridge", status="not_supported",
+    bad = verdict(result="fix", parts=parts_with("hard_part", status="not_supported",
                                                  reason="weak"))
-    client = Router([mail(), mail(bridge="Long calls feel close to my own problem.")], [bad])
+    client = Router([mail(), mail(hard="Long calls must be the tricky part of this.")], [bad])
     go(conn, client)
     sent = client.text()
     for secret in ("secret.me@example.com", "9999911111", "Hidden College", "8.88", "B.Tech",
@@ -843,5 +1242,6 @@ def test_short_name_reaches_the_pitch_check_and_the_subject_check():
     assert (name, verb) == (LONG, "I built")
     project = Project(name=LONG, status="finished", verb=verb, pitch=text, short_name="ANPR")
     ctx_ = check.MailCtx(company="Acme Voice AI", facts=[], project=project, fixed_texts=[text])
-    probs = check.code_problems(W(subject="Paid intern for ANPR at Acme Voice AI"), ctx_, "")
+    probs = check.screen(W(subject="Paid intern for ANPR at Acme Voice AI"), ctx_,
+                         lambda h: "").reasons()
     assert any("subject names my project (anpr)" in p for p in probs), probs

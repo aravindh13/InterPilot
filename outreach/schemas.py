@@ -92,7 +92,9 @@ class WriterOutput(Model):
     """Only the company part. Code builds the rest of the mail around it (SYSTEM_DESIGN 3.14)."""
     subject: str                     # max 60 characters, about their product or problem
     opener: str                      # one sentence about one specific fact
-    bridge: str                      # one sentence: why their problem is close to my pitch
+    hard_part_options: list[str] = Field(min_length=3, max_length=3)   # 3 different sentences:
+    #   a specific difficulty in THEIR product, as an opinion; never about me. Code drops the
+    #   ones that break a rule and the Checker picks the most specific.
     note_line: str                   # one sentence about them, for the LinkedIn note
     fact_used: Literal["fact_1", "fact_2", "fact_3"]
 
@@ -113,11 +115,11 @@ class CheckerInput(Model):
     id: int
     subject: str
     opener: str
-    bridge: str
+    options: dict[str, str]          # option_1.. : the hard_part lines that passed the code checks
     note_line: str
     fact_used: str
     facts: list[Fact]
-    my_pitch: str
+    new_words: list[str]             # opener words that are not in the fact_used quote (code)
     second_look: str | None = None   # set when its last answer contradicted itself
 
 
@@ -130,15 +132,21 @@ class Scores(Model):
     """Checker's marks, 0 (bad) to 2 (good). Any 0, or a total below 6, means fix (in code)."""
     specific: Mark                   # opener is about THIS company
     subject: Mark                    # subject is about their product or problem
-    bridge: Mark                     # a clear, believable reason their problem is close to mine
+    hard_part: Mark                  # names a specific difficulty someone building it knows
     natural_english: Mark            # a friendly student, not a brochure
 
 
 class PartCheck(Model):
-    part: Literal["subject", "opener", "bridge", "note_line"]
+    part: Literal["subject", "opener", "hard_part", "note_line"]
     status: Literal["supported", "not_supported"]
     proof: str | None = None         # opener, note_line: exact words from a fact quote
     reason: str | None = None        # required when not_supported (checked in code)
+
+
+class WordCheck(Model):
+    word: str                        # one of CheckerInput.new_words
+    verdict: Literal["accept", "reject"]
+    reason: str | None = None        # required for reject (checked in code)
 
 
 class CheckerOutput(Model):
@@ -146,6 +154,9 @@ class CheckerOutput(Model):
     result: Literal["pass", "fix", "hold"]
     scores: Scores
     parts: list[PartCheck]           # each of the 4 parts exactly once (checked in code)
+    picked: str | None = None        # "option_2": the most specific hard_part; null if none is
+    picked_why: str | None = None    # why that one (required when picked, checked in code)
+    new_words: list[WordCheck] = Field(default_factory=list)   # a verdict for every listed word
     problems: list[str] = Field(default_factory=list)
     fix_notes: str | None = None
 

@@ -804,11 +804,14 @@ instruction-like quote is dropped), `my_pitch` and `about_me` (so it does not re
 Scout's hints (not proof), and on a fix the notes and the previous draft. No profile, no goal.
 The facts go last, inside `<untrusted_company_text>`. The sample mails sit in the fixed prompt
 (tone only); new samples or pitches change the cache key. It returns `subject`, `opener`
-(one sentence, "Your site says ..." / "I read that ...", one specific fact reworded),
-`bridge` (one sentence, an opinion, no new fact), `note_line` and `fact_used`.
+(one sentence, "Your site says ..." / "I read that ...", one specific fact, no detail the
+quote does not say), `hard_part_options` (3 different sentences, each a specific difficulty
+in THEIR product, as an opinion, never about Aravind), `note_line` and `fact_used`. Its prompt
+holds two good examples with invented companies in different fields; code refuses an option
+that copies them.
 
 **What code builds.** The mail, in separate paragraphs: greeting ("Hi <first name>," or "Hi
-<Company> team,"), opener, bridge, pitch, about_me, question (`questions[company id % n]`, so
+<Company> team,"), opener, hard_part (the option the Checker picked), pitch, about_me, question (`questions[company id % n]`, so
 mails differ), then `My resume: <link>` (left out while it is TODO), "If this isn't for you,
 reply no and I won't write again.", the name and the phone from `code_only` (plain code only;
 never sent to an AI). The LinkedIn note is `note_line` + " I'm looking for a paid
@@ -816,16 +819,24 @@ internship. Could we connect?". At most 2 links in all. A TODO resume link still
 pass, with `not_ready` = "not ready to send: resume link missing"; the database refuses to
 approve or send it.
 
-**Code checks** (AGENT_SPECS.md; 0 tokens): on the subject, opener, bridge and note_line only;
-main text 50 to 100 words; "we / our / us" only inside a question; no 8-word copy from a fact
-quote or a sample (an opener starting like "Your site says" may copy up to 12 words of a
-fact); no 6-word repeat of the fixed text. Special dashes, hyphens, spaces and quotes become
+**Code checks** (AGENT_SPECS.md; 0 tokens): on the subject, opener, note_line and every
+hard_part option only; main text 50 to 100 words; "we / our / us" only inside a question;
+exact numbers ("250+", never "hundreds"); no 8-word copy from a sample; no 6-word repeat of the
+fixed text. Fact copying: an opener starting like "Your site says" may list from the quote and
+is refused only if it pastes the whole quote; a note_line may copy 12 words if it names the
+company; a subject or hard_part, 7. Code also lists the opener words that are not in the quote
+(the Checker must accept or reject each). A hard_part option is one sentence of at most 22
+words, an opinion, never about Aravind or his work, not starting with "Building" or "Creating",
+never "feels close / feels similar / close to my", and it must not share 5 words in a row with
+an earlier mail's or preview's hard_part, another option or a prompt example (common openers
+such as "sounds like the hard part" excepted). Options that break a rule are dropped. Special dashes, hyphens, spaces and quotes become
 plain ones in the draft, facts, profile and proofs before every check, and the saved mail is
 plain.
 
-**The loop.** Writer -> code checks -> Checker -> `check.judge`. A failed code check skips the
-Checker and uses the one fix; a Checker "fix" (a part not supported, a proof that is not an
-exact piece of the quote, a score of 0 or a total below 6, a listed problem) uses it too. A
+**The loop.** Writer -> code checks (`check.screen`: drops options) -> Checker (picks the most
+specific option left and says why; null if none is specific) -> `check.judge`. A failed code
+check (including no option left) skips the Checker and uses the one fix; a Checker "fix" (a part not supported, no specific option, a rejected new word, a proof that is
+not an exact piece of the quote, a score of 0 or a total below 6, a listed problem) uses it too. A
 second failure holds the mail with the reasons. A Checker answer that contradicts itself
 (`check.broken`) is asked once more with the reason (a new cache key) and does not use up the
 fix; broken twice holds the mail. Both agents run at low effort; every answer is cached in

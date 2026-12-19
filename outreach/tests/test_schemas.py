@@ -30,9 +30,13 @@ def test_best_field_optional():
 
 
 def test_writer_output_is_only_the_company_part():
-    ok = dict(subject="Paid intern", opener="Your site says x.", bridge="Close to mine.",
+    ok = dict(subject="Paid intern", opener="Your site says x.",
+              hard_part_options=["Sounds hard.", "Must be tricky.", "I imagine it is slow."],
               note_line="They build x.", fact_used="fact_1")
     assert WriterOutput(**ok).fact_used == "fact_1"
+    for n in (0, 2, 4):   # exactly 3 options
+        with pytest.raises(ValidationError):
+            WriterOutput(**{**ok, "hard_part_options": ["Sounds hard."] * n})
     for extra in ({"cv_version": "ai_agents"}, {"body": "free text"}, {"claims": []}):
         with pytest.raises(ValidationError):
             WriterOutput(**ok, **extra)
@@ -76,13 +80,13 @@ def test_real_quote_with_wrong_url_fails():
 
 
 MARK = {"score": 2, "reason": None}
-SCORES = {"specific": MARK, "subject": MARK, "bridge": MARK, "natural_english": MARK}
+SCORES = {"specific": MARK, "subject": MARK, "hard_part": MARK, "natural_english": MARK}
 
 
 def parts(opener="supported"):
     return [{"part": p, "status": opener if p == "opener" else "supported",
              "proof": None, "reason": "wrong" if opener != "supported" and p == "opener"
-             else None} for p in ("subject", "opener", "bridge", "note_line")]
+             else None} for p in ("subject", "opener", "hard_part", "note_line")]
 
 
 def checker(result="pass", opener="supported"):
@@ -102,7 +106,7 @@ def test_checker_clean_pass_and_hold():
 
 
 def test_checker_scores_need_a_number_from_0_to_2():
-    bad = {**SCORES, "bridge": {"score": 3, "reason": None}}
+    bad = {**SCORES, "hard_part": {"score": 3, "reason": None}}
     with pytest.raises(ValidationError):
         CheckerOutput.model_validate({"id": 1, "result": "pass", "scores": bad,
                                       "parts": parts()})
