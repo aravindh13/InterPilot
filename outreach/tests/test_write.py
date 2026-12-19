@@ -10,7 +10,7 @@ import yaml
 from outreach import check, contact, db, llm, pitches, refresh, write
 from outreach.clean import make_rules
 from outreach.read import keyword_pattern
-from outreach.schemas import CheckerOutput, Fact, WriterOutput
+from outreach.schemas import CheckerOutput, Fact, Project, WriterOutput
 from outreach.strategy import allowed_profile, parse_strategy
 from outreach.tests.fakes import api_error, reply
 
@@ -796,3 +796,52 @@ def test_refresh_never_touches_a_sent_mail(conn):
     with pytest.raises(ValueError, match="cannot be scored again"):
         db.reopen_for_rescore(conn, cid, "x")
     assert mails(conn)[0]["status"] == "sent"
+
+
+# ---- short_name: a pitch may name its project by the short name from profile.yaml ----
+LONG = "Intelligent ANPR & Large-Scale Traffic Surveillance"
+ANPR_PITCH = "I built an ANPR system that identifies vehicles automatically."
+
+
+def anpr_profile(short="ANPR") -> dict:
+    p = copy.deepcopy(PROFILE)
+    item = {"name": LONG, "details": "Automated vehicle identification and tracking.",
+            "status": "finished"}
+    if short:
+        item["short_name"] = short
+    p["projects"].append(item)
+    return p
+
+
+def anpr_problem(text, short="ANPR"):
+    ap = allowed_profile(anpr_profile(short))
+    return pitches.pitch_problem(LONG, text, pitches.work_items(ap)[LONG.lower()], ap)
+
+
+def test_short_name_is_accepted_in_the_pitch_instead_of_the_full_name():
+    assert anpr_problem(ANPR_PITCH) is None
+    assert "does not name" in anpr_problem(ANPR_PITCH, short=None)     # no short_name: refused
+    assert "does not name" in anpr_problem("I built a camera system for roads.")
+
+
+@pytest.mark.parametrize("text,expect", [
+    ("I'm building an ANPR system. It's still in development.", 'must say "I built"'),
+    ("I built an ANPR system for 500 junctions.", "number 500"),
+    ("I built an ANPR system, like my Signal Lab project.", "other work (signal)"),
+    ("I built an ANPR system, and our users like it.", '"our"'),
+], ids=["wrong verb", "number", "other work", "we"])
+def test_other_pitch_checks_still_apply_with_a_short_name(text, expect):
+    problem = anpr_problem(text)
+    assert problem and expect in problem, problem
+
+
+def test_short_name_reaches_the_pitch_check_and_the_subject_check():
+    assert allowed_profile(anpr_profile())["projects"][-1]["short_name"] == "ANPR"
+    ap = allowed_profile(anpr_profile())
+    name, status, verb, text = pitches.choose(
+        LONG, STRATEGY.fields[0], ap, make_pitches(pitches={LONG: ANPR_PITCH, "EQOVE": "TODO"}))
+    assert (name, verb) == (LONG, "I built")
+    project = Project(name=LONG, status="finished", verb=verb, pitch=text, short_name="ANPR")
+    ctx_ = check.MailCtx(company="Acme Voice AI", facts=[], project=project, fixed_texts=[text])
+    probs = check.code_problems(W(subject="Paid intern for ANPR at Acme Voice AI"), ctx_, "")
+    assert any("subject names my project (anpr)" in p for p in probs), probs

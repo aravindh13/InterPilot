@@ -156,7 +156,8 @@ def build_input(conn: sqlite3.Connection, row, contact, ctx: WriteCtx) -> Prepar
     if isinstance(chosen, str):
         raise Hold(chosen, "write")
     name, status, verb, text = chosen
-    project = Project(name=name, status=status, verb=verb, pitch=text)
+    short = pitches.work_items(ap)[name.lower()].get("short_name")
+    project = Project(name=name, status=status, verb=verb, pitch=text, short_name=short)
     person = (contact["name"] or "").strip() if contact is not None else ""
     first = person.split()[0] if person else None
     role = contact["role"] if contact is not None else None

@@ -128,7 +128,7 @@ _ALLOWED = {
     "target_roles": None,
     "education": {"degree", "status"},
     "experience": {"company", "role", "facts", "status", "tools"},
-    "projects": {"name", "details", "tools", "status", "result", "link"},
+    "projects": {"name", "short_name", "details", "tools", "status", "result", "link"},
 }
 
 

@@ -215,7 +215,8 @@ def code_problems(out: WriterOutput, ctx: MailCtx, main: str) -> list[str]:
         p.append(f"subject has {len(out.subject)} characters (max {MAX_SUBJECT})")
     if not re.search(r"\bpaid\b|\bintern", out.subject, re.I):
         p.append('subject needs "paid" or "intern"')
-    for name in project_names(ctx.project.name):
+    for name in project_names(ctx.project.name) | ({ctx.project.short_name.lower()}
+                                                  if ctx.project.short_name else set()):
         if named(name, out.subject):
             p.append(f"subject names my project ({name}): write about their product or problem")
     about = {w for f in ctx.facts for w in words(f.text + " " + f.quote)

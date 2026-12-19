@@ -67,6 +67,7 @@ def work_items(ap: dict) -> dict[str, dict]:
     for p in ap.get("projects", []):
         if p.get("name"):
             items[p["name"].lower()] = {"name": p["name"], "status": p.get("status"),
+                                        "short_name": p.get("short_name"),
                                         "text": " ".join(check.flatten(p))}
     for e in ap.get("experience", []):
         if e.get("company"):
@@ -140,7 +141,9 @@ def pitch_problem(name: str, text: str | None, item: dict, ap: dict) -> str | No
         return f"{name}: project status missing"
     status, verb = sv
     low = text.lower()
-    if not any(check.named(n, low) for n in check.project_names(name)):
+    short = item.get("short_name")
+    names = check.project_names(name) | ({short.strip().lower()} if short else set())
+    if not any(check.named(n, low) for n in names):
         return f"{name}: the pitch does not name {name}"
     if not re.search(check._VERB_RE[verb], low):
         return f'{name}: status is "{item["status"]}", the pitch must say "{verb}"'

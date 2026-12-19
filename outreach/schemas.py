@@ -79,6 +79,7 @@ class Project(Model):
     verb: str                        # "I built" | "I'm building" | "I designed" | "I work on" |
     #                                  "I worked on"
     pitch: str
+    short_name: str | None = None   # profile.yaml short_name: the pitch may use it instead
 
 
 class Hints(Model):
