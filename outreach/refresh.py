@@ -147,11 +147,13 @@ def main(argv: list[str] | None = None) -> None:
     for m in counts["replaced"]:
         log("refresh_replaced_mail", path=settings.log_path, mail_id=m["id"],
             status=m["status"], subject=m["subject"], body=m["body"],
-            old_version=m["profile_version"])
+            old_version=m["profile_version"], was_approved=m["status"] == "approved")
     w = counts["written"] or {"moved": 0, "held": 0}
     print(f"scouted {counts['moved']}, held {counts['held']}, dropped {counts['dropped']}; "
           f"{len(counts['replaced'])} unsent mails replaced; mails passed {w['moved']}, "
           f"held {w['held']}; {budget.used} tokens")
+    if n := sum(m["status"] == "approved" for m in counts["replaced"]):
+        print(f"{n} of the replaced mails were approved: they need your approval again")
     log("refresh", path=settings.log_path, moved=counts["moved"], held=counts["held"],
         dropped=counts["dropped"], replaced=len(counts["replaced"]),
         mails_passed=w["moved"], mails_held=w["held"], tokens_used=budget.used)

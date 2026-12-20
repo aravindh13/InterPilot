@@ -301,7 +301,8 @@ def test_resume_link_set_goes_in_its_own_paragraph_and_mail_is_ready(conn):
                           "Aravind\n9999911111"]
     assert m["not_ready"] is None
     with conn:  # a ready mail may be approved (Phase 7 does this)
-        conn.execute("UPDATE mails SET status = 'approved' WHERE id = ?", (m["id"],))
+        conn.execute("UPDATE mails SET status = 'approved', approved_hash = 'h' WHERE id = ?",
+                     (m["id"],))
 
 
 def test_not_ready_mail_can_never_be_approved_or_sent(conn):

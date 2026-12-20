@@ -60,3 +60,55 @@ def companies_in(request) -> list[dict]:
     block = request["messages"][0]["content"][-1]["text"]
     m = re.search(r"<untrusted_company_text>\n(.*)\n</untrusted_company_text>", block, re.S)
     return json.loads(m.group(1))
+
+
+class FakeGmail:
+    """Records what would be sent. fail: {call number: exception}. on_send: run inside a call."""
+
+    def __init__(self, fail=None, on_send=None):
+        self.sent, self.calls = [], 0
+        self.fail, self.on_send = fail or {}, on_send
+
+    def send(self, *, to, subject, body, thread_id=None):
+        self.calls += 1
+        if self.on_send:
+            self.on_send(self.calls)
+        if self.calls in self.fail:
+            raise self.fail[self.calls]
+        self.sent.append(to)
+        return {"id": f"g{self.calls}", "threadId": f"t{self.calls}"}
+
+
+LINK = "https://example.com/cv.pdf"
+BODY = ("Hi team,\n\n" + " ".join(["word"] * 60)
+        + f"\n\nMy resume: {LINK}\n\nIf this isn't for you, reply no and I won't write again."
+          "\n\nAravind")
+
+
+def seed(conn, n=1, *, status="passed", score=8, warnings=None, body=BODY, version="v1",
+         not_ready=None) -> list[int]:
+    """n companies, each with one contact and one mail. Returns the mail ids."""
+    from outreach import db
+    ids = []
+    for _ in range(n):
+        i = conn.execute("SELECT COUNT(*) FROM companies").fetchone()[0] + 1
+        with conn:
+            cid = conn.execute(
+                "INSERT INTO companies (name, domain, source, stage, score) VALUES "
+                "(?, ?, 'test', 'written', ?)", (f"Co{i}", f"co{i}.example", score)).lastrowid
+            kid = conn.execute(
+                "INSERT INTO contacts (company_id, name, email, source_url, rank) VALUES "
+                "(?, 'A B', ?, ?, 1)",
+                (cid, f"a@co{i}.example", f"https://co{i}.example/team")).lastrowid
+            mid = conn.execute(
+                "INSERT INTO mails (contact_id, kind, subject, body, status, warnings, "
+                "profile_version, cv_version, not_ready) VALUES (?, 'first', 'Paid intern', ?, "
+                "'passed', ?, ?, 'ai_agents', ?)",
+                (kid, body, json.dumps(warnings) if warnings else None, version,
+                 not_ready)).lastrowid
+            if status == "approved":
+                conn.execute("UPDATE mails SET status = 'approved', approved_hash = ? "
+                             "WHERE id = ?",
+                             (db.text_hash("Paid intern", body, f"a@co{i}.example"), mid))
+        ids.append(mid)
+    return ids

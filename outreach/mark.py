@@ -1,0 +1,70 @@
+"""Mark by hand what happened after a mail (PRD R10).
+
+    python -m outreach.mark reply|no|bounce COMPANY_ID [note]
+
+After any mark nothing more goes to that company: its unsent mails are cancelled, a company
+not yet written is held, and send.py checks the events again before every mail. A bounce
+rate over 5% sets the pause. Nothing here sends.
+"""
+
+import sqlite3
+
+from outreach import db, send
+
+KINDS = ("reply", "no", "bounce")
+
+
+def mark(conn: sqlite3.Connection, kind: str, company_id: int, note: str = "") -> dict:
+    """Saves the event, cancels the company's unsent mails, pauses if bounces are over 5%.
+    Returns {"cancelled": n, "paused": reason or None}."""
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+    if conn.execute("SELECT 1 FROM companies WHERE id = ?", (company_id,)).fetchone() is None:
+        raise ValueError(f"no company with id {company_id}")
+    last = conn.execute(
+        "SELECT m.id FROM mails m JOIN contacts k ON k.id = m.contact_id WHERE k.company_id = ? "
+        f"AND m.status IN ({','.join('?' * len(send.SENT_LIKE))}) ORDER BY m.sent_at DESC, m.id "
+        "DESC LIMIT 1", (company_id, *send.SENT_LIKE)).fetchone()
+    with conn:
+        conn.execute("INSERT INTO events (mail_id, company_id, type, note) VALUES (?, ?, ?, ?)",
+                     (last["id"] if last else None, company_id, kind, note or None))
+    cancelled = db.cancel_company(conn, company_id)
+    paused = None
+    if kind == "bounce":
+        r = send.rates(conn)
+        if r["bounce_rate"] > send.BOUNCE_LIMIT:
+            paused = f"bounce rate {r['bounce_rate']:.0%} is over {send.BOUNCE_LIMIT:.0%}"
+            send.set_pause(conn, paused)
+    return {"cancelled": cancelled, "paused": paused}
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    from outreach.config import load_settings
+    from outreach.log import log
+
+    p = argparse.ArgumentParser(prog="python -m outreach.mark")
+    p.add_argument("kind", choices=KINDS)
+    p.add_argument("company_id", type=int)
+    p.add_argument("note", nargs="*")
+    args = p.parse_args(argv)
+    settings = load_settings()
+    conn = db.connect(settings.db_path)
+    db.init_db(conn)
+    note = " ".join(args.note)
+    try:
+        res = mark(conn, args.kind, args.company_id, note)
+    except ValueError as e:
+        print(f"stopped: {e}")
+        return
+    log("mark", path=settings.log_path, kind=args.kind, company_id=args.company_id,
+        note=note, **res)
+    print(f"company {args.company_id} marked {args.kind}: {res['cancelled']} unsent mails "
+          "cancelled; nothing more will be sent to it")
+    if res["paused"]:
+        print(f"PAUSED: {res['paused']}")
+
+
+if __name__ == "__main__":
+    main()

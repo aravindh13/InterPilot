@@ -164,12 +164,15 @@ CREATE TABLE mails (
   thread_id     TEXT,                   -- Gmail thread, for the follow-up
   gmail_id      TEXT,
   sent_at       TEXT,
+  approved_hash TEXT,                   -- sha256 of the approved subject, body and address
+  approved_at   TEXT,
   UNIQUE (contact_id, kind)             -- the database itself blocks a 2nd first mail
 );
 
 CREATE TABLE events (
   id       INTEGER PRIMARY KEY,
   mail_id  INTEGER REFERENCES mails(id),
+  company_id INTEGER REFERENCES companies(id), -- a mark can come before any mail is sent
   type     TEXT NOT NULL,               -- bounce | reply | no | gmail_warning
   at       TEXT NOT NULL DEFAULT (datetime('now')),
   note     TEXT
@@ -363,12 +366,31 @@ the laptop dies between step 9 and 10, the mail stays `stuck` and is never retri
 itself. Aravind checks his Sent folder and marks it. A lost mail costs one company;
 a double mail costs trust.
 
-**Gmail errors:** 429 or quota = stop for today. Any 4xx/5xx after one retry = stop
-and set `flags.pause` with the error. Never loop on errors.
+**Gmail errors:** 429 or quota = the mail goes back to `approved`, stop for today. Any other
+error = the mail is `stuck`, set `flags.pause` with the error, stop. No retry: the mail may
+have gone.
 
 **Scopes:** `send.py` uses `gmail.send`. `inbox.py` uses `gmail.readonly` to find
 bounces (mailer-daemon) and replies in our threads. No other file imports the Gmail
 client. A test checks this (see 4.3).
+
+As built in Phase 7:
+- The lock holds its start time and is treated as old after 3 hours (no pid check).
+- Before each mail the approved hash (subject, body, address) is checked again. `claim()` also
+  matches subject, body and hash in the `UPDATE`.
+- A mail found `sending` at the start of a run becomes `stuck`.
+- Today's count is read from `mails.sent_at` (IST), so it survives a restart.
+- dry-run changes nothing: it writes `out/outbox/<mail id>.md` with the guards that would have
+  stopped the mail in real use.
+- `python -m outreach.send --clear-pause` removes the pause flag written by code.
+- There is no Gmail client yet; outside dry-run the command stops (Phase 9).
+- Approval (`approve.py`) saves `mails.approved_hash` and `approved_at`; a database trigger refuses
+  `approved` or `sending` without the hash. Any text change takes the approval away.
+- The resume link (`strategy --resume-link URL [--field ID]`) is not part of the profile version.
+  Changing it updates unsent mails by code, with no AI call, and removes their approval.
+- `mark.py` saves the event with `events.company_id` and cancels the company's unsent mails.
+- `refresh` deletes unsent mails written with an old version, including approved ones; the new
+  mail needs approval again.
 
 ### 3.6 Reading websites (`read.py`)
 - `urllib.robotparser` (standard library) before every URL. Disallowed = skip page.

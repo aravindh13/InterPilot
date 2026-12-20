@@ -59,7 +59,7 @@ its own.
   - Done when: a false claim is caught; a second failure is held; every mail is under 120 words
   - Prompt: Build Phase 6 from docs/PHASES.md using AGENT_SPECS.md. Test a mail with a false claim and one with a claim missing from the claims list.
 
-- [ ] **Phase 7 - Approve and dry-run send** (R8-R11)
+- [x] **Phase 7 - Approve and dry-run send** (R8-R11) - done 20 Dec 2026, 574 tests pass; dry run on a RevRag copy (approve, outbox file, status); no Gmail connected
   - Build: `approve.py`, `send.py`, `status.py`, mark reply / no / bounce, `PAUSE`
   - Done when: dry-run sends nothing; a `sending` mail is never resent; only `send.py` can send
   - A `passed` mail with `warnings` (RED or yellow doubts left after the Writer's fix) is shown to Aravind with its warnings and never becomes `approved` by itself in `semi` or `auto` mode (test)

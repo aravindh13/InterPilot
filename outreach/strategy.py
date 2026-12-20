@@ -7,6 +7,7 @@ quote) and it can never set a safety rule: those live in code only.
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -166,8 +167,13 @@ def allowed_profile(profile: dict) -> dict:
 
 
 def profile_version(profile: dict, strategy: Strategy) -> str:
-    """Changes when the allowed profile or the strategy changes (cache key, refresh)."""
-    blob = json.dumps({"profile": allowed_profile(profile), "strategy": strategy.model_dump()},
+    """Changes when the allowed profile or the strategy changes (cache key, refresh).
+    The resume links are left out: a new link changes no score and no AI answer; it only
+    updates the unsent mails by code (approve.relink)."""
+    data = strategy.model_dump()
+    for f in data["fields"]:
+        f["resume_link"] = "TODO"
+    blob = json.dumps({"profile": allowed_profile(profile), "strategy": data},
                       sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
@@ -282,6 +288,63 @@ def save(path: Path, text: str, backup_dir: Path) -> Path | None:
     return backup
 
 
+# ---------------------------------------------------------------- resume link (Phase 7)
+
+_LOGIN_HOSTS = {"accounts.google.com", "login.microsoftonline.com", "login.live.com"}
+_LOGIN_PATH = re.compile(r"/(login|signin|sign-in|servicelogin|sso|auth)(/|$|\?)", re.I)
+_LOGIN_FORM = re.compile(r"""type\s*=\s*["']?password""", re.I)
+
+
+def fetch_page(url: str) -> tuple[int, str, str]:
+    """(status, final url, start of the page) after redirects. The only network call here."""
+    import requests
+    r = requests.get(url, timeout=15, allow_redirects=True,
+                     headers={"User-Agent": "InternPilot-link-check"})
+    html = r.text[:50_000] if "html" in r.headers.get("content-type", "") else ""
+    return r.status_code, r.url, html
+
+
+def check_link(url: str, fetch=fetch_page) -> None:
+    """A resume link must be https and open without a login. Raises StrategyError."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(url.strip())
+    if parts.scheme != "https" or not parts.netloc or url != url.strip() or " " in url:
+        raise StrategyError("the resume link must be one https:// link")
+    try:
+        status, final, html = fetch(url)
+    except Exception as e:
+        raise StrategyError(f"could not open the link: {type(e).__name__}") from None
+    end = urlsplit(final)
+    if status != 200:
+        raise StrategyError(f"the link answers {status}: it must open without a login")
+    if end.hostname in _LOGIN_HOSTS or _LOGIN_PATH.search(end.path or "") or _LOGIN_FORM.search(html):
+        raise StrategyError("the link asks for a login: share it so anyone with the link can open")
+
+
+def set_resume_link(path: Path, profile: dict, url: str, field_id: str | None = None,
+                    fetch=fetch_page, backup_dir: Path | None = None) -> list[str]:
+    """Set resume_link for every field, or one. Edits only those lines (comments stay), checks
+    the whole file again, keeps a backup. Returns the field ids changed."""
+    check_link(url, fetch)
+    text = Path(path).read_text(encoding="utf-8")
+    ids = field_ids(parse_strategy(yaml.safe_load(text), profile))
+    if field_id is not None and field_id not in ids:
+        raise StrategyError(f"no field {field_id!r}: use one of {', '.join(ids)}")
+    out, current, changed = [], None, []
+    for line in text.splitlines(keepends=True):
+        if m := re.match(r"\s*- id:\s*(\S+)", line):
+            current = m.group(1).strip("\"'")
+        if (m := re.match(r"(\s*resume_link:)", line)) and field_id in (None, current):
+            eol = "\n" if line.endswith("\n") else ""
+            line = f"{m.group(1)} {json.dumps(url)}{eol}"
+            changed.append(current)
+        out.append(line)
+    new = "".join(out)
+    parse_strategy(yaml.safe_load(new), profile)   # the saved file passes the same checks
+    save(Path(path), new, backup_dir or Path(path).parent / "strategy.backups")
+    return changed
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -291,9 +354,27 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m outreach.strategy")
     p.add_argument("--suggest", action="store_true",
                    help="ask the AI for a strategy from the profile; save only after yes")
+    p.add_argument("--resume-link", metavar="URL",
+                   help="set the resume link (https, opens without a login); unsent mails follow")
+    p.add_argument("--field", metavar="ID", help="with --resume-link: one field only")
     args = p.parse_args(argv)
     path = ROOT / "private" / "strategy.yaml"
     profile = load_profile(ROOT / "private" / "profile.yaml")
+    if args.resume_link:
+        from outreach import approve
+        try:
+            changed = set_resume_link(path, profile, args.resume_link, args.field)
+        except StrategyError as e:
+            print(f"stopped: {e} (nothing changed)")
+            return
+        settings = load_settings()
+        conn = db.connect(settings.db_path)
+        db.init_db(conn)
+        res = approve.relink(conn, load_strategy(path, profile), set(changed))
+        print(f"resume link set for: {', '.join(changed)}")
+        print(f"{res['updated']} unsent mails updated by code (no AI); "
+              f"{res['approval_removed']} lost their approval: run python -m outreach.approve")
+        return
     current = None
     try:
         current = load_strategy(path, profile)

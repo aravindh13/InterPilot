@@ -4,7 +4,7 @@ Multi-agent pipeline that finds companies in a chosen region, writes fact-checke
 cold emails asking for a PAID internship, and sends them from Aravind's own Gmail
 with human approval.
 
-**Status (17 Dec 2026): planning finished, no code written yet.**
+**Status (20 Dec 2026): Phases 1 to 7 built. Sending is dry-run only; no Gmail connected.**
 
 Read before coding:
 1. `docs/CONTEXT.md` - decisions, reasons, sources, what is unverified

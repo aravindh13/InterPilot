@@ -1,5 +1,7 @@
 """tracker.db: tables from SYSTEM_DESIGN.md 3.1, stage moves from 3.2, step loop from 3.3."""
 
+import hashlib
+import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -159,7 +161,9 @@ _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring
 _LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
                   "contact_json")
 # mails columns added in Phase 6
-_LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json", "warnings")
+# Phase 7: approved_hash = hash of the text Aravind approved; approved_at = when
+_LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json", "warnings",
+                       "approved_hash", "approved_at")
 # Phase 6: a mail marked not ready (e.g. resume link missing) can never be approved or sent,
 # whatever code tries. Made after the columns, so an older database gets them too.
 _TRIGGERS = """
@@ -169,6 +173,13 @@ BEGIN SELECT RAISE(ABORT, 'mail is not ready to send'); END;
 CREATE TRIGGER IF NOT EXISTS mails_not_ready_update BEFORE UPDATE ON mails
 WHEN NEW.status IN ('approved','sending','sent') AND NEW.not_ready IS NOT NULL
 BEGIN SELECT RAISE(ABORT, 'mail is not ready to send'); END;
+-- Phase 7: no mail is approved (or sending) without the hash of the text that was approved.
+CREATE TRIGGER IF NOT EXISTS mails_hash_insert BEFORE INSERT ON mails
+WHEN NEW.status IN ('approved','sending') AND NEW.approved_hash IS NULL AND NEW.not_ready IS NULL
+BEGIN SELECT RAISE(ABORT, 'an approved mail needs the hash of the approved text'); END;
+CREATE TRIGGER IF NOT EXISTS mails_hash_update BEFORE UPDATE ON mails
+WHEN NEW.status IN ('approved','sending') AND NEW.approved_hash IS NULL AND NEW.not_ready IS NULL
+BEGIN SELECT RAISE(ABORT, 'an approved mail needs the hash of the approved text'); END;
 """
 # Mail statuses that were never sent and that refresh may replace.
 UNSENT = ("drafted", "passed", "held", "approved")
@@ -177,6 +188,29 @@ _LATER_CONTACT_COLUMNS = {
     "found_by": "TEXT CHECK (found_by IN ('site','skrapp','hand'))",
     "mx": "TEXT",
 }
+
+
+def text_hash(subject: str, body: str, email: str) -> str:
+    """What an approval covers: the subject, the body and the address. Any change = no approval."""
+    blob = json.dumps([subject, body, (email or "").strip().lower()], ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def cancel_company(conn: sqlite3.Connection, company_id: int) -> int:
+    """After a reply, a "no" or a bounce: every unsent mail of the company is cancelled (its
+    approval goes too) and the company is closed. Returns how many mails were cancelled."""
+    with conn:
+        n = conn.execute(
+            "UPDATE mails SET status = 'cancelled', approved_hash = NULL, approved_at = NULL "
+            f"WHERE status IN ({','.join('?' * len(UNSENT))}) AND contact_id IN "
+            "(SELECT id FROM contacts WHERE company_id = ?)", (*UNSENT, company_id)).rowcount
+        conn.execute("UPDATE companies SET stage = 'done', updated_at = datetime('now') "
+                     "WHERE id = ? AND stage = 'written'", (company_id,))
+        conn.execute("UPDATE companies SET stage = 'held', decided_by = 'rule', "
+                     "reason = 'replied, said no or bounced: do not write', "
+                     "updated_at = datetime('now') WHERE id = ? AND stage IN "
+                     "('new','cleaned','read','scouted','has_contact')", (company_id,))
+    return n
 
 
 class Drop(Exception):
@@ -228,6 +262,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         for col in _LATER_MAIL_COLUMNS:
             if col not in mcols:
                 conn.execute(f"ALTER TABLE mails ADD COLUMN {col} TEXT")
+        # Phase 7: a reply can come from a company that was never mailed
+        if "company_id" not in {r[1] for r in conn.execute("PRAGMA table_info(events)")}:
+            conn.execute("ALTER TABLE events ADD COLUMN company_id INTEGER "
+                         "REFERENCES companies(id)")
     conn.executescript(_TRIGGERS)
 
 
