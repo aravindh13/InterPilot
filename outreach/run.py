@@ -43,6 +43,7 @@ class RunCtx:
     fetcher: read.Fetcher | None = None
     client: object = None               # None while only estimating
     budget: llm.Budget | None = None
+    batch: int = scout.BATCH            # companies per Scout call (1 to 5)
 
 
 def run_all(conn: sqlite3.Connection, ctx: RunCtx, file: Path | None = None,
@@ -55,7 +56,7 @@ def run_all(conn: sqlite3.Connection, ctx: RunCtx, file: Path | None = None,
     out["clean"] = clean.run(conn, ctx.rules)
     out["read"] = read.run(conn, ctx.keywords, ctx.fetcher)
     out["scout"] = scout.run(conn, ctx.client, ctx.profile, ctx.strategy, ctx.budget,
-                             ctx.scout_model)
+                             ctx.scout_model, batch=ctx.batch)
     out["contact"] = contact.run(conn, ctx.contact_ctx, ctx.fetcher)
     out["write"] = write.run(conn, ctx.client, ctx.wctx, ctx.budget)
     return out
@@ -215,6 +216,9 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m outreach.run")
     p.add_argument("file", nargs="?", type=Path, help="import this file first (optional)")
     p.add_argument("--source", choices=sorted(find.MAPPINGS), help="needed with FILE")
+    p.add_argument("--batch", type=int, default=scout.BATCH, choices=range(1, scout.BATCH + 1),
+                   help="companies per Scout call (1-5, default 5); smaller uses fewer tokens "
+                        "a minute")
     p.add_argument("--estimate", action="store_true",
                    help="import and clean, then show the tokens; no website visit, no AI call")
     args = p.parse_args(argv)
@@ -236,6 +240,7 @@ def main(argv: list[str] | None = None) -> None:
         db.init_db(conn)
         try:
             ctx = build_ctx(settings, conn, with_client=not args.estimate)
+            ctx.batch = args.batch
         except (StrategyError, PitchError, FileNotFoundError, db.Stop) as e:
             print(f"stopped: {e}")
             return

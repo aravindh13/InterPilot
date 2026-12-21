@@ -42,7 +42,7 @@ def fake_steps(monkeypatch, calls, stop_at=None):
 
 CTX = SimpleNamespace(rules=None, keywords=None, fetcher=None, client=None, profile={},
                       strategy=None, budget=None, contact_ctx=None, wctx=None,
-                      scout_model="m")
+                      scout_model="m", batch=5)
 
 
 def test_steps_run_in_order_and_import_only_with_a_file(conn, monkeypatch):
@@ -140,3 +140,11 @@ def test_review_md_has_everything_to_check(conn, tmp_path):
                  "- [ ] right site", "- [ ] useful sentences", "- [ ] facts true"):
         assert want in text
     assert "Fresh" not in text
+
+
+def test_batch_is_passed_to_scout(conn, monkeypatch):
+    got = {}
+    fake_steps(monkeypatch, [], stop_at=("none", 0))
+    monkeypatch.setattr(run.scout, "run", lambda *a, **kw: got.update(kw) or {"moved": 0})
+    run.run_all(conn, SimpleNamespace(**{**vars(CTX), "batch": 3}))
+    assert got["batch"] == 3

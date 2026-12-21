@@ -384,3 +384,17 @@ def test_old_company_gets_can_pay_from_saved_pages(conn):
                               "Bolt Labs is backed by Accel and Sequoia in Bengaluru.\n")])
     go(conn, FakeClient(answer_all()))
     assert stage(conn, a)["can_pay"] == 1
+
+
+@pytest.mark.parametrize("delta, calls", [(-1, 2), (0, 1)])
+def test_call_over_the_minute_limit_is_split_not_stopped(conn, delta, calls):
+    from types import SimpleNamespace
+    for n in ("Agentloop AI", "Bolt Labs"):
+        add(conn, n)
+    side = scout.build_side(PROFILE, STRATEGY)
+    rows = db.rows_at_stage(conn, "read")
+    both = scout._need([scout.company_item(conn, r) for r in rows], side)
+    client = FakeClient(answer_all())
+    client.limiter = SimpleNamespace(tpm=both + delta)  # -1: two together do not fit, one does
+    assert go(conn, client)["moved"] == 2
+    assert len(client.requests) == calls

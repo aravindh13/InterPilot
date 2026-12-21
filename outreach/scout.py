@@ -223,8 +223,22 @@ def decide(row, out: ScoutOutput, facts: list[Fact], can_pay, can_pay_why,
 
 # ---------------------------------------------------------------- one batch
 
+def _need(items: list[ScoutCompany], side: Side) -> int:
+    """About the tokens one call needs, as the Groq limiter counts them."""
+    return llm.estimate_tokens(len(SYSTEM) + len(side.context()) + len(_untrusted(items)),
+                               MAX_TOKENS) + llm.reasoning_room("low")
+
+
 def _ask(client, items: list[ScoutCompany], side: Side, model: str,
          budget: llm.Budget) -> tuple[dict[int, list[ScoutOutput]], int, int]:
+    """One call, or two smaller ones (down to one company) when the call would not fit in the
+    provider's per-minute token limit (Groq free plan). Anthropic has no such limit here."""
+    tpm = getattr(getattr(client, "limiter", None), "tpm", None)
+    if tpm and len(items) > 1 and _need(items, side) > tpm:
+        half = len(items) // 2
+        a, b = (_ask(client, part, side, model, budget) for part in (items[:half], items[half:]))
+        got = {k: a[0].get(k, []) + b[0].get(k, []) for k in a[0].keys() | b[0].keys()}
+        return got, a[1] + b[1], a[2] + b[2]
     batch = ScoutInput(my_skills=side.my_skills, my_projects=side.my_projects,
                        fields=side.fields, companies=items)
     ans = llm.call_agent(client, model=model, system=SYSTEM, context=side.context(),
