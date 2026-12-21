@@ -73,6 +73,7 @@ its own.
 - [ ] **Phase 8 - Full run on 20 real companies**
   - Build: the `run.py` command (its `run_today()` comes from 7B), then run all steps in dry-run
   - Search words for Outscraper / Apify come from `strategy.yaml`, not from fixed text
+  - Status: `run.py` built (`python -m outreach.run [FILE --source S] [--estimate]`, writes out/review.md); waiting for the hand check on 20 real companies. Search words from `strategy.yaml` are not built yet (no search API code). Not ticked.
   - Done when: checked by hand: right website 20/20, useful sentences 18+/20, true facts 20/20
   - Prompt: Build run.py for Phase 8, run 20 real companies in dry-run, and make out/review.md showing each company's site, sentences, facts with URLs, score and mail for me to check.
 
