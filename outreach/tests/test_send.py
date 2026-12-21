@@ -29,7 +29,8 @@ def go(conn, tmp_path, gmail=None, at=MONDAY, mode="review", settings=None, slee
     get = s if callable(s) else lambda: s
     return send.run(conn, get, gmail, rules=rules, clock=lambda: at, out_dir=tmp_path,
                     sleep=(sleeps.append if sleeps is not None else lambda _: None),
-                    rng=lambda a, b: a, **kw)
+                    rng=lambda a, b: a, **{"sent_log": tmp_path / "sent_log.csv",
+                                           "real_db": tmp_path / "t.db", **kw})
 
 
 def status(conn, mid):
@@ -171,8 +172,8 @@ def test_claim_works_once_and_old_lock_is_replaced(conn, tmp_path):
     m = approve.load(conn, mid)
     assert send.claim(conn, m, MONDAY) and not send.claim(conn, m, MONDAY)
     lock = tmp_path / "send.lock"
-    assert send.acquire(lock, MONDAY) and not send.acquire(lock, MONDAY)
-    assert send.acquire(lock, MONDAY + timedelta(hours=4))
+    assert db.acquire_lock(lock, MONDAY) and not db.acquire_lock(lock, MONDAY)
+    assert db.acquire_lock(lock, MONDAY + timedelta(hours=4))
 
 
 def test_text_changed_after_approval(conn, tmp_path):
@@ -208,6 +209,114 @@ def test_do_not_contact_old_version_and_contacted_before(conn, tmp_path):
 def test_only_send_py_can_send():
     bad = re.compile(r"status\s*=\s*'(sending|sent)'|\.send\(to=|smtplib|googleapiclient")
     root = Path(send.__file__).parent
+    # the one allowed line: mark.py, after a person looked in Gmail, stuck -> sent
+    allowed = "UPDATE mails SET status = 'sent' WHERE id = ? AND status = 'stuck'"
     hits = [p.name for p in root.glob("*.py")
-            if p.name != "send.py" and bad.search(p.read_text(encoding="utf-8"))]
+            if p.name != "send.py"
+            and bad.search(p.read_text(encoding="utf-8").replace(allowed, ""))]
     assert hits == []
+
+
+# ---- one database, sent log, stuck mails, mode gate
+
+def test_other_database_refused_except_in_dry_run(conn, tmp_path):
+    (mid,), gmail = seed(conn, status="approved"), FakeGmail()
+    rep = go(conn, tmp_path, gmail, real_db=tmp_path / "other.db")
+    assert "not the real database" in rep.stopped and gmail.calls == 0
+    assert status(conn, mid) == "approved"
+    rep = go(conn, tmp_path, gmail, mode="dry-run", real_db=tmp_path / "other.db")
+    assert rep.stopped is None and len(rep.outbox) == 1
+
+
+def test_log_line_is_written_before_gmail_and_updated_after(conn, tmp_path):
+    (mid,), seen = seed(conn, status="approved"), []
+    log = tmp_path / "sent_log.csv"
+    gmail = FakeGmail(on_send=lambda n: seen.append(send.read_log(log)[0]["result"]))
+    go(conn, tmp_path, gmail)
+    assert seen == ["sending"]
+    (row,) = send.read_log(log)
+    assert row["result"] == "sent" and row["mail_id"] == str(mid)
+    assert row["email_hash"] == send.email_hash("A@co1.example") and "@" not in str(row)
+
+
+def test_log_blocks_same_email_and_same_domain_on_a_fresh_database(conn, tmp_path):
+    (a, b), gmail = seed(conn, 2, status="approved"), FakeGmail()
+    log = tmp_path / "sent_log.csv"
+    base = {"time": "t", "company": "X", "domain": "", "mail_id": "99", "result": "sent"}
+    send.log_line(log, {**base, "email_hash": send.email_hash("a@co1.example"),
+                        "domain": "other.example"})
+    send.log_line(log, {**base, "email_hash": "zz", "domain": "co2.example"})
+    rep = go(conn, tmp_path, gmail)
+    assert gmail.calls == 0 and set(rep.skipped) == {a, b}
+    assert "sent log" in rep.skipped[a] and "sent log" in rep.skipped[b]
+    assert status(conn, a) == "approved"
+
+
+def test_not_sent_log_line_does_not_block(conn, tmp_path):
+    (mid,), gmail = seed(conn, status="approved"), FakeGmail()
+    send.log_line(tmp_path / "sent_log.csv", {
+        "time": "t", "company": "X", "domain": "co1.example", "mail_id": "9",
+        "email_hash": send.email_hash("a@co1.example"), "result": "not-sent"})
+    assert go(conn, tmp_path, gmail).sent == [mid]
+
+
+def test_unreadable_or_unwritable_log_stops_before_gmail(conn, tmp_path):
+    (mid,), gmail = seed(conn, status="approved"), FakeGmail()
+    (tmp_path / "sent_log.csv").write_text("wrong,columns\n", encoding="utf-8")
+    rep = go(conn, tmp_path, gmail)
+    assert "cannot be read" in rep.stopped and gmail.calls == 0
+    (tmp_path / "sent_log.csv").unlink()
+    (tmp_path / "dir").mkdir()
+    rep = go(conn, tmp_path, gmail, sent_log=tmp_path / "dir")      # a folder cannot be written
+    assert gmail.calls == 0 and rep.stopped and status(conn, mid) == "approved"
+
+
+def test_gmail_failure_updates_log_result(conn, tmp_path):
+    (a,), log = seed(conn, status="approved"), tmp_path / "sent_log.csv"
+    go(conn, tmp_path, FakeGmail(fail={1: send.GmailError(500)}))
+    assert send.read_log(log)[0]["result"] == "stuck"
+    send.clear_pause(conn)
+    (c,) = seed(conn, status="approved")
+    go(conn, tmp_path, FakeGmail(fail={1: send.GmailError(429)}), at=MONDAY + timedelta(days=1))
+    assert send.read_log(log)[-1]["result"] == "not-sent" and status(conn, c) == "approved"
+
+
+def test_mark_was_sent_and_not_sent(conn, tmp_path):
+    a, b = seed(conn, 2, status="approved")
+    log = tmp_path / "sent_log.csv"
+    go(conn, tmp_path, FakeGmail(fail={1: send.GmailError(500)}))
+    assert status(conn, a) == "stuck"
+    with pytest.raises(ValueError):
+        mark.resolve(conn, b, True, log)             # not stuck
+    assert mark.resolve(conn, a, False, log) == "not-sent"
+    row = conn.execute("SELECT status, approved_hash FROM mails WHERE id = ?", (a,)).fetchone()
+    assert (row[0], row[1]) == ("passed", None)
+    assert send.read_log(log)[0]["result"] == "not-sent"
+    send.clear_pause(conn)
+    go(conn, tmp_path, FakeGmail(fail={1: send.GmailError(500)}), at=MONDAY + timedelta(days=1))
+    assert status(conn, b) == "stuck"
+    assert mark.resolve(conn, b, True, log) == "sent" and status(conn, b) == "sent"
+    assert send.read_log(log)[-1]["result"] == "sent"
+
+
+def test_mode_gate(conn):
+    assert approve.mode_problem(conn, "review") is None
+    assert "0 of 20" in approve.mode_problem(conn, "semi")
+    sent_rows(conn, 20)
+    assert approve.mode_problem(conn, "semi") is None
+    assert "20 of 50" in approve.mode_problem(conn, "auto")
+    with conn:
+        conn.execute("UPDATE mails SET fixed_by_hand = 1 WHERE id <= 3")
+    assert "3 of the first 20" in approve.mode_problem(conn, "semi")
+    with conn:
+        conn.execute("UPDATE mails SET fixed_by_hand = 0 WHERE id = 3")
+    sent_rows(conn, 30)
+    assert approve.mode_problem(conn, "auto") is None
+
+
+def test_semi_mode_is_refused_by_run_and_auto_approve_until_earned(conn, tmp_path):
+    (mid,), gmail = seed(conn, status="approved"), FakeGmail()
+    rep = go(conn, tmp_path, gmail, mode="semi")
+    assert "mode semi" in rep.stopped and gmail.calls == 0
+    (pid,) = seed(conn, status="passed")
+    assert approve.auto_approve(conn, "semi", "v1") == []

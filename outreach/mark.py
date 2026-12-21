@@ -2,12 +2,17 @@
 
     python -m outreach.mark reply|no|bounce COMPANY_ID [note]
 
+    python -m outreach.mark was-sent|not-sent MAIL_ID     (a `stuck` mail, after you looked
+                                                          in the Gmail Sent folder)
+
 After any mark nothing more goes to that company: its unsent mails are cancelled, a company
 not yet written is held, and send.py checks the events again before every mail. A bounce
 rate over 5% sets the pause. Nothing here sends.
 """
 
 import sqlite3
+
+from pathlib import Path
 
 from outreach import db, send
 
@@ -38,6 +43,27 @@ def mark(conn: sqlite3.Connection, kind: str, company_id: int, note: str = "") -
     return {"cancelled": cancelled, "paused": paused}
 
 
+def resolve(conn: sqlite3.Connection, mail_id: int, sent: bool,
+            log_path: Path = send.SENT_LOG) -> str:
+    """A `stuck` mail after you looked in Gmail. was-sent: it counts as sent. not-sent: it goes
+    back to `passed` with its approval taken away (it needs approval again)."""
+    row = conn.execute("SELECT status FROM mails WHERE id = ?", (mail_id,)).fetchone()
+    if row is None or row["status"] != "stuck":
+        raise ValueError(f"mail {mail_id} is "
+                         f"{'not found' if row is None else row['status'] + ', not stuck'}")
+    result = "sent" if sent else "not-sent"
+    send.set_result(log_path, mail_id, result)      # first: if the log fails, nothing changed
+    with conn:
+        if sent:
+            conn.execute("UPDATE mails SET status = 'sent' WHERE id = ? AND status = 'stuck'",
+                         (mail_id,))
+        else:
+            conn.execute("UPDATE mails SET status = 'passed', approved_hash = NULL, "
+                         "approved_at = NULL, sent_at = NULL WHERE id = ? AND status = 'stuck'",
+                         (mail_id,))
+    return result
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
@@ -45,14 +71,24 @@ def main(argv: list[str] | None = None) -> None:
     from outreach.log import log
 
     p = argparse.ArgumentParser(prog="python -m outreach.mark")
-    p.add_argument("kind", choices=KINDS)
-    p.add_argument("company_id", type=int)
+    p.add_argument("kind", choices=KINDS + ("was-sent", "not-sent"))
+    p.add_argument("company_id", type=int, help="company id (mail id for was-sent / not-sent)")
     p.add_argument("note", nargs="*")
     args = p.parse_args(argv)
     settings = load_settings()
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     note = " ".join(args.note)
+    if args.kind in ("was-sent", "not-sent"):
+        try:
+            result = resolve(conn, args.company_id, args.kind == "was-sent")
+        except (ValueError, OSError) as e:
+            print(f"stopped: {e}")
+            return
+        log("mark", path=settings.log_path, kind=args.kind, mail_id=args.company_id)
+        print(f"mail {args.company_id}: {result}"
+              + ("" if result == "sent" else " (needs approval again)"))
+        return
     try:
         res = mark(conn, args.kind, args.company_id, note)
     except ValueError as e:

@@ -10,7 +10,7 @@ import json
 import sqlite3
 from datetime import datetime
 
-from outreach import db, send
+from outreach import approve, db, send
 
 FIRST_N = 20     # "move on only if 2 or fewer of the first 20 mails needed fixing"
 
@@ -46,7 +46,8 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
     rt = send.rates(conn)
     pause = send.pause_reason(conn, settings)
     rep = {
-        "mode": settings.mode, "stages": stages, "mails": mails, "held": held,
+        "mode": settings.mode, "mode_problem": approve.mode_problem(conn, settings.mode),
+        "stages": stages, "mails": mails, "held": held,
         "held_mails": held_mails, "warnings": {"red": red, "yellow": yellow},
         "sent_today": send.sent_today(conn, now), "limit": send.daily_limit(conn, settings, now),
         "rates": rt, "stuck": stuck, "pause": pause,
@@ -68,10 +69,14 @@ def next_steps(r: dict) -> list[str]:
     if r["pause"]:
         todo.append(f"Paused ({r['pause']}). Fix the cause, then python -m outreach.send "
                     "--clear-pause (or set PAUSE=false in .env).")
+    if r.get("mode_problem"):
+        todo.append(f"MODE={r['mode']} is not allowed yet: {r['mode_problem']}. Sending and "
+                    "auto-approval stay off until then.")
     if r["stuck"]:
         todo.append(f"Look in your Gmail Sent folder for {len(r['stuck'])} stuck mail(s): "
                     + ", ".join(f"{s['id']} ({s['company']})" for s in r["stuck"])
-                    + ". They are never sent again by themselves.")
+                    + ". They are never sent again by themselves. After you look: python -m "
+                    "outreach.mark was-sent|not-sent MAIL_ID")
     if r["not_ready"]:
         todo.append(f"{r['not_ready']} mail(s) have no resume link: python -m outreach.strategy "
                     "--resume-link URL")

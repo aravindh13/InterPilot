@@ -74,10 +74,18 @@ def test_edit_runs_code_checks_and_counts_as_fixed_by_hand(conn):
 
 
 def test_auto_approve_skips_warnings_and_review_mode(conn):
-    seed(conn)
-    seed(conn, warnings=["yellow: long"])
+    old = seed(conn, 50)                # the review period that earns auto mode
+    with conn:
+        conn.execute("UPDATE mails SET status = 'sent'")
+    a, _ = seed(conn)[0], seed(conn, warnings=["yellow: long"])
     assert approve.auto_approve(conn, "review", "v1") == []
-    assert approve.auto_approve(conn, "auto", "v1") == [1]
+    assert approve.auto_approve(conn, "auto", "v1") == [a]
+
+
+def test_auto_approve_waits_for_the_mode_gate(conn):
+    seed(conn)
+    assert approve.auto_approve(conn, "semi", "v1") == []
+    assert "0 of 20" in approve.mode_problem(conn, "semi")
 
 
 def strategy_file(tmp_path):

@@ -124,11 +124,36 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
         raise Refused("the mail changed while you read it: look at it again")
 
 
+GATE = {"semi": 20, "auto": 50}     # mails sent in review mode before the mode may be used
+GATE_MAX_FIXED = 2                  # of the first 20 sent, at most this many fixed by hand
+
+
+def mode_problem(conn: sqlite3.Connection, mode: str) -> str | None:
+    """Why semi / auto may not be used yet (None = fine, also for review and dry-run).
+    ponytail: the first 20 sent count as the review ones; there is no per-mail mode column."""
+    need = GATE.get(mode)
+    if need is None:
+        return None
+    sent = conn.execute("SELECT COUNT(*) FROM mails WHERE status = ?", ("sent",)).fetchone()[0]
+    if sent < 20:
+        return f"{sent} of 20 sent in review mode: send 20 mails with MODE=review first"
+    fixed = conn.execute("SELECT COALESCE(SUM(fixed_by_hand), 0) FROM (SELECT fixed_by_hand "
+                         "FROM mails WHERE status = ? ORDER BY id LIMIT 20)",
+                         ("sent",)).fetchone()[0]
+    if fixed > GATE_MAX_FIXED:
+        return (f"{fixed} of the first 20 sent mails were fixed by hand "
+                f"(at most {GATE_MAX_FIXED}): improve the writer first")
+    if sent < need:
+        return f"{sent} of {need} sent: auto needs {need} sent mails"
+    return None
+
+
 def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None) -> list[int]:
-    """semi and auto mode only. A mail with any warning, or not ready, always waits for a
-    person. review and dry-run mode approve nothing by themselves."""
+    """semi and auto mode only, and only once mode_problem says the mode is earned. A mail
+    with any warning, or not ready, always waits for a person. review and dry-run mode
+    approve nothing by themselves."""
     done = []
-    if mode not in ("semi", "auto"):
+    if mode not in ("semi", "auto") or mode_problem(conn, mode):
         return done
     for m in queue(conn):
         if m["warning_list"] or m["not_ready"]:

@@ -2,8 +2,10 @@
 
 import hashlib
 import json
+import os
 import sqlite3
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 SCHEMA = """
@@ -462,6 +464,37 @@ def _main(argv: list[str] | None = None) -> None:
         print(f"company {args.company_id} released to {args.to_stage}")
     else:
         print(f"tables ready in {settings.db_path}")
+
+
+# ---------------------------------------------------------------- lock
+
+LOCK_STALE = 3 * 3600               # ponytail: a lock is old after 3 h; no pid check (os.kill on
+                                    # Windows would kill the process). Delete the lock file by hand.
+
+
+def acquire_lock(path: Path, now: datetime) -> bool:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = now.timestamp() - float(path.read_text().strip())
+            except (ValueError, OSError):
+                return False
+            if age < LOCK_STALE:
+                return False
+            path.unlink(missing_ok=True)   # old: the program that made it is gone
+            continue
+        with os.fdopen(fd, "w") as f:
+            f.write(str(now.timestamp()))
+        return True
+    return False
+
+
+def unlock(path: Path) -> None:
+    Path(path).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

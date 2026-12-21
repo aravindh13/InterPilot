@@ -11,13 +11,18 @@ Guards, cheapest first; any "no" ends the run, not just one mail:
   1 lock out/send.lock   2 MODE   3 PAUSE   4 Mon-Fri 9:30-11:30 IST   5 bounce rate over 5%,
   or 50 sent and no reply (both set the pause)   6 today's budget = min(DAILY_NEW_LIMIT,
   5 / 10 / 15 by week since the first send, 25) minus mails already sent today.
+Before the first mail: this is the one real database (out/tracker.db), the sent log
+private/sent_log.csv can be read, and the mode gate is passed (approve.mode_problem).
 Before each mail: still approved, the approved hash still matches, no reply / no / bounce from
-the company, the contact not mailed before, not in do_not_contact or contacted.csv.
-The mail is marked `sending` BEFORE Gmail is called. If the program dies in between it is
+the company, the contact not mailed before, not in do_not_contact or contacted.csv, and its email and
+company domain are not in the sent log (a new database cannot bypass that).
+The mail is marked `sending` (database, then sent log) BEFORE Gmail is called. If the program dies in between it is
 `stuck` at the next run and is never sent again by itself (a lost mail costs one company,
 a double mail costs trust).
 """
 
+import csv
+import hashlib
 import os
 import random
 import sqlite3
@@ -28,6 +33,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 
 from outreach import approve, db
+from outreach.config import ROOT
 from outreach.find import norm_name, site_key
 from outreach.log import IST, log
 
@@ -37,8 +43,6 @@ WINDOW = (time(9, 30), time(11, 30))
 BOUNCE_LIMIT = 0.05
 NO_REPLY_AFTER = 50
 GAP = (300, 600)                    # seconds between two mails
-LOCK_STALE = 3 * 3600               # ponytail: a lock is old after 3 h; no pid check (os.kill on
-                                    # Windows would kill the process). Delete out/send.lock by hand.
 SENT_LIKE = ("sent", "sending", "stuck")    # these count against today's limit
 
 
@@ -143,31 +147,81 @@ def guard_failures(conn: sqlite3.Connection, settings, now: datetime) -> list[tu
     return out
 
 
-# ---------------------------------------------------------------- lock
+# ---------------------------------------------------------------- one database, sent log
 
-def acquire(path: Path, now: datetime) -> bool:
+SENT_LOG = ROOT / "private" / "sent_log.csv"
+REAL_DB = ROOT / "out" / "tracker.db"
+LOG_COLS = ("time", "company", "domain", "email_hash", "mail_id", "result")
+LOG_BLOCKS = ("sending", "sent", "stuck")     # not-sent does not block
+
+
+def real_db_problem(conn: sqlite3.Connection, real_db: Path = REAL_DB) -> str | None:
+    """Real sending only from the one real database: a copy or a fresh file would not know
+    what was already sent."""
+    file = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not file or Path(file).resolve() != Path(real_db).resolve():
+        return f"not the real database ({Path(real_db).as_posix()}): {file or 'in memory'}"
+    return None
+
+
+def email_hash(email: str) -> str:
+    return hashlib.sha256(email.strip().lower().encode()).hexdigest()
+
+
+def read_log(path: Path) -> list[dict]:
+    """No file = no mail sent yet. A file that cannot be read raises (OSError, ValueError)."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    with open(path, newline="", encoding="utf-8") as f:
+        r = csv.DictReader(f)
+        if tuple(r.fieldnames or ()) != LOG_COLS:
+            raise ValueError(f"{path.name}: unexpected columns")
+        return list(r)
+
+
+def log_line(path: Path, row: dict) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(2):
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            try:
-                age = now.timestamp() - float(path.read_text().strip())
-            except (ValueError, OSError):
-                return False
-            if age < LOCK_STALE:
-                return False
-            path.unlink(missing_ok=True)   # old: the program that made it is gone
-            continue
-        with os.fdopen(fd, "w") as f:
-            f.write(str(now.timestamp()))
-        return True
-    return False
+    new = not path.exists()
+    with open(path, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, LOG_COLS)
+        if new:
+            w.writeheader()
+        w.writerow(row)
+        f.flush()
+        os.fsync(f.fileno())
 
 
-def unlock(path: Path) -> None:
-    Path(path).unlink(missing_ok=True)
+def set_result(path: Path, mail_id: int, result: str) -> None:
+    """Changes the result of the newest line of this mail (tmp file + replace)."""
+    rows = read_log(path)
+    for r in reversed(rows):
+        if r["mail_id"] == str(mail_id):
+            r["result"] = result
+            break
+    else:
+        raise ValueError(f"mail {mail_id} is not in the sent log")
+    tmp = Path(path).with_suffix(".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, LOG_COLS)
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, path)
+
+
+def log_row(m: dict, result: str, now: datetime) -> dict:
+    return {"time": ist(now).isoformat(timespec="seconds"), "company": m["company"],
+            "domain": site_key(m["domain"]) or "", "email_hash": email_hash(m["email"]),
+            "mail_id": m["id"], "result": result}
+
+
+def log_problem(rows: list[dict], m: dict) -> str | None:
+    h, d = email_hash(m["email"]), site_key(m["domain"])
+    for r in rows:
+        if r["result"] in LOG_BLOCKS and (r["email_hash"] == h or (d and r["domain"] == d)):
+            return f"already in the sent log (mail {r['mail_id']}, {r['result']})"
+    return None
 
 
 # ---------------------------------------------------------------- one mail
@@ -238,17 +292,24 @@ def take_back_approval(conn: sqlite3.Connection, mail_id: int) -> None:
 # ---------------------------------------------------------------- the run
 
 def dry_run(conn: sqlite3.Connection, settings, now: datetime, rules, version: str | None,
-            out_dir: Path) -> Report:
+            out_dir: Path, sent_log: Path | None = None) -> Report:
     """Writes every approved mail to out/outbox/ and says which guards would have stopped it
     in real use. Touches no mail, no flag and no Gmail."""
     rep = Report(mode="dry-run")
     rep.would_stop = guard_failures(conn, settings, now)
     left = budget(conn, settings, now)
+    try:
+        logged = read_log(sent_log) if sent_log else []
+    except (OSError, ValueError):
+        logged = []
+        rep.would_stop.append(("sent_log", "the sent log cannot be read"))
     outbox = Path(out_dir) / "outbox"
     outbox.mkdir(parents=True, exist_ok=True)
     for i, mid in enumerate(approved_ids(conn)):
         m = approve.load(conn, mid)
         problem = mail_problem(conn, m, rules, version)
+        if problem is None and (why := log_problem(logged, m)):
+            problem = (why, False)
         notes = [f"{n}: {w}" for n, w in rep.would_stop]
         if problem:
             notes.append(f"this mail would be skipped: {problem[0]}")
@@ -271,18 +332,30 @@ def dry_run(conn: sqlite3.Connection, settings, now: datetime, rules, version: s
 def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
         clock: Callable[[], datetime], out_dir: Path, version: str | None = None,
         sleep: Callable[[float], None] = _time.sleep,
-        rng: Callable[[float, float], float] = random.uniform) -> Report:
+        rng: Callable[[float, float], float] = random.uniform,
+        sent_log: Path = SENT_LOG, real_db: Path = REAL_DB) -> Report:
     """One send run. get_settings is called again before each mail, so a change of PAUSE in
     .env during the run counts. clock, sleep and rng are given so tests need no waiting."""
     settings = get_settings()
     rep = Report(mode=settings.mode)
     lock = Path(out_dir) / "send.lock"
-    if not acquire(lock, clock()):
+    if not db.acquire_lock(lock, clock()):
         rep.stopped = "another send is running (out/send.lock)"
         return rep
     try:
         if settings.mode == "dry-run":                                  # guard 2
-            return dry_run(conn, settings, clock(), rules, version, out_dir)
+            return dry_run(conn, settings, clock(), rules, version, out_dir, sent_log)
+        if why := real_db_problem(conn, real_db):
+            rep.stopped = why
+            return rep
+        if why := approve.mode_problem(conn, settings.mode):
+            rep.stopped = f"mode {settings.mode}: {why}"
+            return rep
+        try:
+            logged = read_log(sent_log)
+        except (OSError, ValueError) as e:
+            rep.stopped = f"the sent log cannot be read ({e}): nothing sent"
+            return rep
         if gmail is None:
             rep.stopped = "no Gmail client: real sending is built in Phase 9"
             return rep
@@ -300,6 +373,8 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
                 break
             m = approve.load(conn, mid)
             problem = mail_problem(conn, m, rules, version)
+            if problem is None and (why := log_problem(logged, m)):
+                problem = (why, False)
             if problem:
                 rep.skipped[mid] = problem[0]
                 if problem[1]:
@@ -310,6 +385,16 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             if not claim(conn, m, now):                                 # step 8: rowcount 1
                 rep.skipped[mid] = "another sender took this mail"
                 continue
+            row = log_row(m, "sending", now)
+            try:
+                log_line(sent_log, row)
+            except OSError as e:     # no record, no mail: back to approved
+                with conn:
+                    conn.execute("UPDATE mails SET status = 'approved', sent_at = NULL "
+                                 "WHERE id = ? AND status = 'sending'", (mid,))
+                rep.stopped = f"the sent log cannot be written ({e}): nothing sent"
+                break
+            logged.append(row)
             try:
                 answer = gmail.send(to=m["email"], subject=m["subject"], body=m["body"],
                                     thread_id=m["thread_id"])
@@ -318,11 +403,14 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
                     with conn:
                         conn.execute("UPDATE mails SET status = 'approved', sent_at = NULL "
                                      "WHERE id = ? AND status = 'sending'", (mid,))
-                    rep.stopped = f"Gmail quota (429): stop for today"
+                    _log_result(sent_log, row, "not-sent")
+                    rep.stopped = "Gmail quota (429): stop for today"
                 else:
+                    _log_result(sent_log, row, "stuck")
                     rep.stopped = _gmail_failed(conn, mid, str(e))
                 break
             except Exception as e:   # unknown: the mail may have gone, so it is never retried
+                _log_result(sent_log, row, "stuck")
                 rep.stopped = _gmail_failed(conn, mid, f"{type(e).__name__}: {e}")
                 break
             with conn:
@@ -332,6 +420,14 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
                               ist(clock()).isoformat(timespec="seconds"), mid))
             rep.sent.append(mid)
             sent_one = True
+            try:
+                set_result(sent_log, mid, "sent")
+                row["result"] = "sent"
+            except (OSError, ValueError) as e:   # mail is sent: the database says so; stop
+                why = f"mail {mid} is sent but the sent log was not updated ({e})"
+                set_pause(conn, why)
+                rep.stopped = why
+                break
         else:
             if not rep.sent and not rep.skipped:
                 fails = guard_failures(conn, settings, clock())
@@ -340,7 +436,16 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
                 rep.stopped = f"{fails[0][0]}: {fails[0][1]}" if fails else None
         return rep
     finally:
-        unlock(lock)
+        db.unlock(lock)
+
+
+def _log_result(path: Path, row: dict, result: str) -> None:
+    """Best effort: a line left at `sending` blocks that email and domain just the same."""
+    try:
+        set_result(path, row["mail_id"], result)
+        row["result"] = result
+    except (OSError, ValueError):
+        pass
 
 
 def _gmail_failed(conn: sqlite3.Connection, mail_id: int, why: str) -> str:

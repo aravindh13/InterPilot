@@ -392,6 +392,19 @@ As built in Phase 7:
 - `refresh` deletes unsent mails written with an old version, including approved ones; the new
   mail needs approval again.
 
+As built after Phase 7 (safety gaps):
+- One database: outside dry-run, `send.run` refuses any database file other than `out/tracker.db`.
+- Sent log `private/sent_log.csv` (time, company, domain, sha256 of the lower-case email, mail id,
+  result). A mail whose email or company domain is in it as `sending`, `sent` or `stuck` is skipped,
+  even on a fresh database. Order: check log, `claim`, log `sending`, Gmail, log `sent` / `stuck` /
+  `not-sent` (429). If the log line cannot be written the mail goes back to `approved` and the run
+  stops; an unreadable log stops the run before any mail.
+- `python -m outreach.mark was-sent|not-sent MAIL_ID` settles a `stuck` mail after you looked in
+  Gmail (not-sent: back to `passed`, needs approval again).
+- Mode gate (`approve.mode_problem`): `semi` needs 20 mails sent and at most 2 of the first 20 sent
+  fixed by hand; `auto` also needs 50 sent. `send.run` and `auto_approve` both check it;
+  `status` shows what is missing. The first 20 sent count as the review ones (no per-mail mode).
+
 ### 3.6 Reading websites (`read.py`)
 - `urllib.robotparser` (standard library) before every URL. Disallowed = skip page.
 - One request at a time, 3-5 s between requests to the same site, 15 s timeout,
