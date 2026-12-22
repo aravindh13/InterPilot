@@ -825,6 +825,13 @@ def test_the_checker_picks_one_option_and_says_why():
     assert "date change" in j.out.picked_why
 
 
+def test_note_has_no_doubled_period_after_a_company_name_ending_in_a_dot():
+    for hard in ("", "It sounds like the hard part."):
+        note, _ = check.build_note("SensoVision Systems Pvt. Ltd.", hard, [])
+        assert note.startswith("I read about SensoVision Systems Pvt. Ltd. ") and ".." not in note
+    assert check.build_note("Acme", "", [])[0].startswith("I read about Acme. ")
+
+
 def test_no_true_option_is_not_a_doubt_the_line_is_left_out():
     none = chk(picked=None, bad=True, scores=_scores(hard_part=(0, "any company")))
     for tries in (0, 1):

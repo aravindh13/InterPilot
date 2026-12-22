@@ -535,10 +535,10 @@ def build_note(company: str, hard: str, alternatives: list[str]) -> tuple[str, s
     """The LinkedIn note, built by code: "I read about <company>. <hard_part> I'm looking for a
     paid internship. Could we connect?" Under 200 characters: else leave out the first sentence,
     else use the shortest true option. Returns (note, warning)."""
+    intro = f"I read about {company}" + ("" if company.endswith(".") else ".")   # no "Ltd.."
     if not hard:     # no supported hard_part: the note is only the introduction
-        return (note if len(note := f"I read about {company}. {NOTE_TAIL}") < MAX_NOTE
-                else NOTE_TAIL), None
-    for text in (f"I read about {company}. {hard}", hard):
+        return (note if len(note := f"{intro} {NOTE_TAIL}") < MAX_NOTE else NOTE_TAIL), None
+    for text in (f"{intro} {hard}", hard):
         if len(note := f"{text} {NOTE_TAIL}") < MAX_NOTE:
             return note, None
     short = min([hard, *alternatives], key=len)
