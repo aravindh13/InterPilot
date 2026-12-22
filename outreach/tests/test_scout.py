@@ -180,7 +180,7 @@ def test_bad_json_twice_holds(conn):
     client = FakeClient("not json")
     go(conn, client)
     assert len(client.requests) == 2
-    assert stage(conn, a)["reason"] == "scout gave no usable answer"
+    assert stage(conn, a)["reason"] == "AI could not give valid JSON"
 
 
 # ---------------------------------------------------------------- cache

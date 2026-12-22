@@ -223,6 +223,10 @@ def decide(row, out: ScoutOutput, facts: list[Fact], can_pay, can_pay_why,
 
 # ---------------------------------------------------------------- one batch
 
+NO_JSON = object()          # result for a company the AI could not answer in valid JSON
+STREAK_STOP = 5             # this many in a row without a valid answer stops the run
+
+
 def _need(items: list[ScoutCompany], side: Side) -> int:
     """About the tokens one call needs, as the Groq limiter counts them."""
     return llm.estimate_tokens(len(SYSTEM) + len(side.context()) + len(_untrusted(items)),
@@ -244,6 +248,11 @@ def _ask(client, items: list[ScoutCompany], side: Side, model: str,
     ans = llm.call_agent(client, model=model, system=SYSTEM, context=side.context(),
                          untrusted=_untrusted(batch.companies), output_model=ScoutBatchOutput,
                          budget=budget, max_tokens=MAX_TOKENS)
+    if ans.data is None and len(items) > 1:      # no valid answer: try fewer companies
+        half = len(items) // 2
+        a, b = (_ask(client, part, side, model, budget) for part in (items[:half], items[half:]))
+        got = {k: a[0].get(k, []) + b[0].get(k, []) for k in a[0].keys() | b[0].keys()}
+        return got, ans.input_tokens + a[1] + b[1], ans.output_tokens + a[2] + b[2]
     got: dict[int, list[ScoutOutput]] = {}
     if ans.data is not None:
         for r in ans.data.results:
@@ -284,7 +293,7 @@ def score_batch(conn: sqlite3.Connection, client, rows: list, side: Side, strate
         todo = wrong if got else []   # no usable JSON at all: already retried in call_agent
         if not got:
             for cid in wrong:
-                results[cid] = None
+                results[cid] = NO_JSON
     for cid in todo:
         results[cid] = None
     return results
@@ -292,6 +301,8 @@ def score_batch(conn: sqlite3.Connection, client, rows: list, side: Side, strate
 
 def _work(conn, row, out: ScoutOutput | None, version: str):
     def work(_row):
+        if out is NO_JSON:
+            raise Hold("AI could not give valid JSON", "score", profile_version=version)
         if out is None:
             raise Hold("scout gave no usable answer", "score", profile_version=version)
         sentences = company_sentences(conn, row["id"])
@@ -325,13 +336,17 @@ def run(conn: sqlite3.Connection, client, profile: dict, strategy: Strategy,
     rows = [r for r in db.rows_at_stage(conn, "read") if ids is None or r["id"] in ids]
     rows = rows if limit is None else rows[:limit]
     counts = {"moved": 0, "dropped": 0, "held": 0}
-    batch = max(1, min(BATCH, batch))
+    batch, streak = max(1, min(BATCH, batch)), 0
     for i in range(0, len(rows), batch):
         chunk = rows[i:i + batch]
         results = score_batch(conn, client, chunk, side, strategy, version, model, budget)
         for row in chunk:  # Stop above leaves every row of this chunk unchanged
             db.step_one(conn, row, "read", "scouted", _work(conn, row, results[row["id"]],
                                                             version), counts)
+            streak = streak + 1 if results[row["id"]] is NO_JSON else 0
+            if streak >= STREAK_STOP:   # something is wrong: do not spend more tokens
+                raise llm.AccountStop(f"{STREAK_STOP} companies in a row got no valid answer "
+                                      "from the AI: stopped to save tokens")
     return counts
 
 

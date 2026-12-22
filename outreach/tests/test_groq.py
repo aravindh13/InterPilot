@@ -2,6 +2,7 @@
 Fake post and clock: no network and no real waiting."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -41,8 +42,9 @@ class Clock:
         self.said.append(text)
 
 
-def resp(status=200, content=None, headers=None, error=None, usage=None, finish="stop"):
-    body = ({"error": {"message": error or "x"}} if status != 200 else
+def resp(status=200, content=None, headers=None, error=None, usage=None, finish="stop",
+         code=None):
+    body = ({"error": {"message": error or "x", "code": code}} if status != 200 else
             {"choices": [{"message": {"content": content}, "finish_reason": finish}],
              "usage": usage or {"prompt_tokens": 500, "completion_tokens": 100}})
     return SimpleNamespace(status_code=status, headers=headers or {}, json=lambda: body)
@@ -401,3 +403,66 @@ def test_recheck_refuses_when_cache_missing(conn):
     with pytest.raises(llm.AccountStop, match="not in the cache"):
         scout.recheck(conn, PROFILE, STRATEGY, "claude-haiku-5-5", "anthropic")
     assert stage(conn, a)["stage"] == "scouted"
+
+
+# ---------------------------------------------------------------- bad JSON from Groq (400)
+
+BAD_JSON = dict(status=400, error="Failed to validate JSON. Please adjust your prompt.",
+                code="json_validate_failed")
+
+
+def test_groq_json_validate_failed_is_a_bad_answer_retried_once(conn):
+    post = FakePost(resp(**BAD_JSON), resp(content=GOOD))
+    provider, _ = groq(conn, post)
+    assert call(provider).data.n == 1 and len(post.calls) == 2
+    post = FakePost(resp(**BAD_JSON))
+    provider, _ = groq(conn, post)
+    assert call(provider).data is None and len(post.calls) == 2    # no stop, no third call
+
+
+def test_other_400_still_stops(conn):
+    provider, _ = groq(conn, FakePost(resp(400, error="bad schema", code="invalid_request")))
+    with pytest.raises(llm.AccountStop, match="refused"):
+        call(provider)
+
+
+def scout_post(good_for):
+    """A fake Groq for Scout: valid JSON only when the request has at most good_for companies;
+    a bigger request gets the 400."""
+    def post(url, headers, body):
+        text = body["messages"][1]["content"]
+        companies = json.loads(re.search(
+            r"<untrusted_company_text>\n(.*)\n</untrusted_company_text>", text, re.S).group(1))
+        if len(companies) > good_for:
+            return resp(**BAD_JSON)
+        return resp(content=json.dumps(
+            {"results": [good(c["id"], c["company"]) for c in companies]}))
+    return post
+
+
+def fast_groq(conn, post):
+    return groq(conn, post, tpm=10**9, rpm=10**4, rpd=10**6)[0]
+
+
+def test_scout_splits_a_batch_that_gets_no_valid_json(conn):
+    for n in ("Agentloop AI", "Bolt Labs", "Cedar Works"):
+        add(conn, n)
+    scout.run(conn, fast_groq(conn, scout_post(good_for=1)), PROFILE, STRATEGY,
+              llm.Budget(10**7), batch=3)
+    reasons = [r[0] for r in conn.execute("SELECT reason FROM companies")]
+    assert "AI could not give valid JSON" not in reasons
+    assert conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'read'").fetchone()[0] == 0
+
+
+def test_company_that_fails_alone_is_held_and_five_in_a_row_stop_the_run(conn):
+    for n in ("Agentloop AI", "Bolt Labs", "Cedar Works"):
+        add(conn, n)
+    provider = fast_groq(conn, scout_post(good_for=0))
+    scout.run(conn, provider, PROFILE, STRATEGY, llm.Budget(10**7), batch=3)
+    held = conn.execute("SELECT stage, reason FROM companies").fetchall()
+    assert {tuple(r) for r in held} == {("held", "AI could not give valid JSON")}
+    for i in range(7):                                    # more companies, same failure
+        add(conn, f"Extra Co{i}", sentences=[f"Extra Co{i} builds voice agents."])
+    with pytest.raises(llm.AccountStop, match="5 companies in a row"):
+        scout.run(conn, provider, PROFILE, STRATEGY, llm.Budget(10**7), batch=1)
+    assert conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'read'").fetchone()[0] == 2

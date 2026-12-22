@@ -300,6 +300,14 @@ class GroqProvider(Provider):
             return ""
 
     @staticmethod
+    def _body(resp) -> str:
+        try:
+            e = resp.json().get("error", {})
+            return f"{e.get('code', '')} {e.get('message', '')}"
+        except Exception:
+            return ""
+
+    @staticmethod
     def _retry_after(resp) -> int:
         try:
             return max(1, int(float(resp.headers.get("retry-after", 20))) + 1)
@@ -315,6 +323,10 @@ class GroqProvider(Provider):
                 raise AccountStop("this API key may not use this model (403)")
             if code >= 500:
                 raise AccountStop(f"the API is down ({code}): try again later")
+            if code == 400 and "json_validate_failed" in self._body(resp):
+                # the model wrote JSON that does not fit the schema: a bad answer, not an
+                # account problem (call_agent retries once). Any other 400 still stops.
+                return Reply("", "invalid_json", 0, 0, 0, 0)
             raise AccountStop(f"the API refused the request ({code}): {self._message(resp)}")
         data = resp.json()
         choice = data["choices"][0]
@@ -431,7 +443,9 @@ def call_agent(client, *, model: str, system: str, context: str, untrusted: str 
         answer.input_tokens += reply.input_tokens + reply.cached_tokens + reply.cache_write_tokens
         answer.output_tokens += reply.output_tokens
         error = None
-        if reply.stop_reason in ("refusal", "length"):
+        if reply.stop_reason == "invalid_json":
+            error = "the answer was not valid JSON for the schema"
+        elif reply.stop_reason in ("refusal", "length"):
             error = f"the answer stopped early ({reply.stop_reason})"
         else:
             try:
