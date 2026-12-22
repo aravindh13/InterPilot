@@ -134,11 +134,12 @@ def mode_problem(conn: sqlite3.Connection, mode: str) -> str | None:
     need = GATE.get(mode)
     if need is None:
         return None
-    sent = conn.execute("SELECT COUNT(*) FROM mails WHERE status = ?", ("sent",)).fetchone()[0]
+    sent = conn.execute("SELECT COUNT(*) FROM mails WHERE status = ? AND kind = 'first'",
+                        ("sent",)).fetchone()[0]
     if sent < 20:
         return f"{sent} of 20 sent in review mode: send 20 mails with MODE=review first"
     fixed = conn.execute("SELECT COALESCE(SUM(fixed_by_hand), 0) FROM (SELECT fixed_by_hand "
-                         "FROM mails WHERE status = ? ORDER BY id LIMIT 20)",
+                         "FROM mails WHERE status = ? AND kind = 'first' ORDER BY id LIMIT 20)",
                          ("sent",)).fetchone()[0]
     if fixed > GATE_MAX_FIXED:
         return (f"{fixed} of the first 20 sent mails were fixed by hand "
@@ -203,6 +204,10 @@ def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
         red.append("RED: the subject is empty")
     if hit := check._PLACEHOLDER.search(whole):
         red.append(f"RED: placeholder left in the mail: {hit.group(0)}")
+    if m.get("kind") == "followup":   # fixed text + a quote of our own first mail (it has the link)
+        if hit := check._PAY.search(whole):
+            red.append(f"RED: the mail mentions pay ({hit.group(0)})")
+        return red
     link = LINK_LINE.search(body)
     if not link:
         red.append("RED: the resume link line is missing")
@@ -253,7 +258,8 @@ def apply_edit(conn: sqlite3.Connection, mail_id: int, subject: str, body: str,
     if (subject, body) == (m["subject"], m["body"]):
         return {"changed": False, "warnings": m["warning_list"]}
     warnings = hand_problems(conn, m, subject, body, links)
-    not_ready = None if LINK_LINE.search(body) else write.NOT_READY_LINK
+    not_ready = (None if LINK_LINE.search(body) or m["kind"] == "followup"
+                 else write.NOT_READY_LINK)
     info = json.loads(m["check_json"] or "{}")
     info["edited_by_hand"] = True
     with conn:
@@ -300,7 +306,7 @@ def relink(conn: sqlite3.Connection, strategy, only: set[str] | None = None) -> 
             continue
         for r in conn.execute(
                 "SELECT id, body, status, not_ready, approved_hash, approved_at FROM mails "
-                f"WHERE cv_version = ? AND status IN ({','.join('?' * len(db.UNSENT))})",
+                f"WHERE cv_version = ? AND kind = 'first' AND status IN ({','.join('?' * len(db.UNSENT))})",
                 (f.id, *db.UNSENT)).fetchall():
             new = with_link(r["body"], f.resume_link)
             if new is None or (new == r["body"] and r["not_ready"] is None):

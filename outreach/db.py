@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -165,7 +166,7 @@ _LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
 # mails columns added in Phase 6
 # Phase 7: approved_hash = hash of the text Aravind approved; approved_at = when
 _LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json", "warnings",
-                       "approved_hash", "approved_at")
+                       "approved_hash", "approved_at", "message_id")   # message_id: Phase 10A
 # Phase 6: a mail marked not ready (e.g. resume link missing) can never be approved or sent,
 # whatever code tries. Made after the columns, so an older database gets them too.
 _TRIGGERS = """
@@ -404,9 +405,20 @@ def contact_by_hand(conn: sqlite3.Connection, company_id: int, contact: dict) ->
     return cur.lastrowid
 
 
+_local = threading.local()
+
+
+def set_row_guard(guard: Callable[[], None] | None) -> None:
+    """The dashboard's job thread sets a function that runs before each company (it raises Stop
+    on PAUSE or a stop request). It belongs to the calling thread only; None removes it."""
+    _local.guard = guard
+
+
 def step_one(conn: sqlite3.Connection, row: sqlite3.Row, stage: str, next_stage: str,
              work: Callable[[sqlite3.Row], dict | None], counts: dict[str, int]) -> None:
     """One row of a step: move it, drop it or hold it. Stop and Ctrl+C pass through."""
+    if guard := getattr(_local, "guard", None):
+        guard()     # may raise Stop: the row stays exactly as it was
     try:
         fields = work(row) or {}
     except Stop:
@@ -464,6 +476,19 @@ def _main(argv: list[str] | None = None) -> None:
         print(f"company {args.company_id} released to {args.to_stage}")
     else:
         print(f"tables ready in {settings.db_path}")
+
+
+# ---------------------------------------------------------------- pause flag
+
+def set_pause(conn: sqlite3.Connection, why: str) -> None:
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO flags (name, value, why) VALUES ('pause', '1', ?)",
+                     (why,))
+
+
+def clear_pause(conn: sqlite3.Connection) -> None:
+    with conn:
+        conn.execute("DELETE FROM flags WHERE name = 'pause'")
 
 
 # ---------------------------------------------------------------- lock

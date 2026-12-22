@@ -416,6 +416,29 @@ As built in Phase 9 (real Gmail):
   mode, ignoring the company list, daily limit and time window; it stops for `PAUSE=true`, and never
   opens the database or the sent log.
 
+As built in Phase 10A (inbox and follow-ups):
+- `inbox.py` reads Gmail with its own login (`gmail_read.py`, scope `gmail.readonly`, token
+  `private/gmail_read_token.json`): GET calls only, message headers only (`format=metadata`), so no
+  mail text is fetched or saved. It reads only the threads of mails we sent (`mails.thread_id`) and
+  mailer-daemon / postmaster mail whose failed address is one we sent to. A message in our thread
+  without the SENT label is a reply; one from mailer-daemon is a bounce. Each goes through
+  `mark.mark` (same rules as a hand mark); `events` keeps the type, the message's date and
+  `thread <id>`. Safe to run again: one reply and one bounce event per company at most.
+- It also saves the first mail's `Message-ID` header (`mails.message_id`); Gmail needs it
+  (In-Reply-To / References) to put a follow-up in the same thread.
+- `python -m outreach.inbox` reads, then `followup.create_due` makes one follow-up (`kind='followup'`,
+  status `passed`, same `thread_id`, subject `Re: ...`) for every first mail sent 4 or more working
+  days ago (Mon-Fri, holidays not counted) with no reply, no and bounce. Fixed text, no AI, with a
+  quote of the first mail below. UNIQUE (contact_id, kind) means never a second one, even if it was
+  rejected.
+- Follow-ups are approved and sent like any mail, but: they go after all new mails, they count in
+  the daily limit and `sent_today`, the sent log only blocks a follow-up that is itself in the log,
+  and they need no resume-link line (the quote has it). `send.run` reads the inbox before the first
+  approved follow-up (`inbox_check`); with no inbox check, or if it fails, no follow-up is sent.
+  Bounce, reply and "50 sent, no reply" rates and the mode gate count first mails only.
+- `status` shows replies, bounces, follow-ups due / waiting / sent and "REPLY TODAY" for every reply
+  until you run `python -m outreach.mark answered COMPANY_ID`.
+
 ### 3.6 Reading websites (`read.py`)
 - `urllib.robotparser` (standard library) before every URL. Disallowed = skip page.
 - One request at a time, 3-5 s between requests to the same site, 15 s timeout,

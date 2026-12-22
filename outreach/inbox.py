@@ -1,0 +1,125 @@
+"""inbox.py: read replies and bounces, then make the follow-ups that are due.
+
+    python -m outreach.inbox        # safe to run again and again
+
+READ-ONLY toward Gmail (outreach/gmail_read.py: scope gmail.readonly, headers only). Nothing here
+sends, and the text of a reply is never fetched or saved: only the type, the date and the thread
+go into `events` (through mark.mark, so the same rules apply as for a hand mark: the company's
+unsent mails are cancelled, a bounce rate over 5% sets the pause).
+
+Which messages are read: the threads of mails we sent (mails.thread_id), and mail from
+mailer-daemon / postmaster whose failed address is one we sent to. A message in our thread that
+has no SENT label and is not from mailer-daemon is a reply; one from mailer-daemon is a bounce.
+"""
+
+import re
+import sqlite3
+from datetime import date, datetime, timedelta, timezone
+
+from outreach import db, followup, mark
+from outreach.gmail_read import ReadError
+
+_DAEMON = re.compile(r"mailer-daemon|postmaster", re.I)
+
+
+def _at(ms: int) -> str:
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _has(conn: sqlite3.Connection, company_id: int, kind: str) -> bool:
+    return conn.execute("SELECT 1 FROM events WHERE company_id = ? AND type = ?",
+                        (company_id, kind)).fetchone() is not None
+
+
+def run(conn: sqlite3.Connection, reader) -> dict:
+    """Reads, records, returns {"threads", "replies", "bounces", "paused"}. A Gmail failure raises
+    (ReadError, NoLogin): what was already recorded stays, and the caller must not send follow-ups."""
+    out = {"threads": 0, "replies": [], "bounces": [], "paused": None}
+
+    def record(kind: str, company_id: int, company: str, thread: str | None, ms: int) -> None:
+        if _has(conn, company_id, kind):
+            return
+        res = mark.mark(conn, kind, company_id, f"thread {thread}" if thread else "", _at(ms))
+        out["replies" if kind == "reply" else "bounces"].append(company)
+        out["paused"] = res["paused"] or out["paused"]
+
+    sent = [dict(r) for r in conn.execute(
+        "SELECT m.id, m.gmail_id, m.thread_id, m.sent_at, k.email, c.id AS company_id, "
+        "c.name AS company FROM mails m JOIN contacts k ON k.id = m.contact_id "
+        "JOIN companies c ON c.id = k.company_id WHERE m.status = ? AND m.thread_id "
+        "IS NOT NULL ORDER BY m.id", ("sent",))]
+    if not sent:
+        return out
+    threads: dict[str, list[dict]] = {}
+    for m in sent:
+        threads.setdefault(m["thread_id"], []).append(m)
+    for tid, mails in threads.items():
+        c = mails[0]
+        try:
+            msgs = reader.thread(tid)
+        except ReadError as e:
+            if e.status == 404:      # you deleted the thread: nothing to read
+                continue
+            raise
+        out["threads"] += 1
+        for msg in msgs:
+            for m in mails:
+                if msg["id"] == m["gmail_id"] and msg["message_id"]:
+                    with conn:
+                        conn.execute("UPDATE mails SET message_id = ? WHERE id = ?",
+                                     (msg["message_id"], m["id"]))
+        theirs = [x for x in msgs if "SENT" not in x["labels"]]
+        replies = [x for x in theirs if not _DAEMON.search(x["from"])]
+        bounces = [x for x in theirs if _DAEMON.search(x["from"])]
+        if replies:
+            record("reply", c["company_id"], c["company"], tid, replies[0]["ms"])
+        if bounces:
+            record("bounce", c["company_id"], c["company"], tid, bounces[0]["ms"])
+    # bounces that did not land in our thread: matched only by the address we sent to
+    by_email = {m["email"].strip().lower(): m for m in sent}
+    first_day = min(date.fromisoformat(m["sent_at"][:10]) for m in sent) - timedelta(days=1)
+    for b in reader.bounces(first_day):
+        for addr in b["failed"]:
+            if addr in by_email and b["thread_id"] not in threads:
+                m = by_email[addr]
+                record("bounce", m["company_id"], m["company"], b["thread_id"], b["ms"])
+    return out
+
+
+def main(argv: list[str] | None = None) -> None:
+    from outreach import gmail_read
+    from outreach.config import ROOT, load_profile, load_settings
+    from outreach.log import IST, log
+    from outreach.strategy import StrategyError, load_strategy, profile_version
+
+    settings = load_settings()
+    conn = db.connect(settings.db_path)
+    db.init_db(conn)
+    try:
+        res = run(conn, gmail_read.connect_read(settings, login=True))
+    except (gmail_read.NoLogin, ReadError) as e:
+        print(f"stopped: {e}")
+        return
+    version = None
+    try:
+        profile = load_profile(ROOT / "private" / "profile.yaml")
+        version = profile_version(profile, load_strategy(ROOT / "private" / "strategy.yaml",
+                                                         profile))
+    except (StrategyError, FileNotFoundError):
+        pass
+    made = followup.create_due(conn, datetime.now(IST), version)
+    log("inbox", path=settings.log_path, threads=res["threads"], replies=len(res["replies"]),
+        bounces=len(res["bounces"]), followups=len(made))
+    print(f"read {res['threads']} threads: {len(res['replies'])} new replies, "
+          f"{len(res['bounces'])} new bounces, {len(made)} follow-ups made (python -m "
+          "outreach.approve to look at them)")
+    for name in res["replies"]:
+        print(f"  REPLY from {name}: read it in Gmail and answer today")
+    for name in res["bounces"]:
+        print(f"  BOUNCE: {name} (nothing more will be sent to it)")
+    if res["paused"]:
+        print(f"PAUSED: {res['paused']}")
+
+
+if __name__ == "__main__":
+    main()

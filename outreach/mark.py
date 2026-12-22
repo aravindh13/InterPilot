@@ -2,6 +2,8 @@
 
     python -m outreach.mark reply|no|bounce COMPANY_ID [note]
 
+    python -m outreach.mark answered COMPANY_ID          (you answered a reply: stop showing it)
+
     python -m outreach.mark was-sent|not-sent MAIL_ID     (a `stuck` mail, after you looked
                                                           in the Gmail Sent folder)
 
@@ -19,7 +21,8 @@ from outreach import db, send
 KINDS = ("reply", "no", "bounce")
 
 
-def mark(conn: sqlite3.Connection, kind: str, company_id: int, note: str = "") -> dict:
+def mark(conn: sqlite3.Connection, kind: str, company_id: int, note: str = "",
+         at: str | None = None) -> dict:
     """Saves the event, cancels the company's unsent mails, pauses if bounces are over 5%.
     Returns {"cancelled": n, "paused": reason or None}."""
     if kind not in KINDS:
@@ -31,8 +34,9 @@ def mark(conn: sqlite3.Connection, kind: str, company_id: int, note: str = "") -
         f"AND m.status IN ({','.join('?' * len(send.SENT_LIKE))}) ORDER BY m.sent_at DESC, m.id "
         "DESC LIMIT 1", (company_id, *send.SENT_LIKE)).fetchone()
     with conn:
-        conn.execute("INSERT INTO events (mail_id, company_id, type, note) VALUES (?, ?, ?, ?)",
-                     (last["id"] if last else None, company_id, kind, note or None))
+        conn.execute("INSERT INTO events (mail_id, company_id, type, note, at) VALUES "
+                     "(?, ?, ?, ?, COALESCE(?, datetime('now')))",
+                     (last["id"] if last else None, company_id, kind, note or None, at))
     cancelled = db.cancel_company(conn, company_id)
     paused = None
     if kind == "bounce":
@@ -41,6 +45,16 @@ def mark(conn: sqlite3.Connection, kind: str, company_id: int, note: str = "") -
             paused = f"bounce rate {r['bounce_rate']:.0%} is over {send.BOUNCE_LIMIT:.0%}"
             send.set_pause(conn, paused)
     return {"cancelled": cancelled, "paused": paused}
+
+
+def answered(conn: sqlite3.Connection, company_id: int) -> None:
+    """You answered the company's reply: status stops showing "reply today" for it."""
+    if conn.execute("SELECT 1 FROM events WHERE company_id = ? AND type = 'reply'",
+                    (company_id,)).fetchone() is None:
+        raise ValueError(f"company {company_id} has no reply")
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO flags (name, value, why) VALUES (?, '1', 'answered')",
+                     (f"answered:{company_id}",))
 
 
 def resolve(conn: sqlite3.Connection, mail_id: int, sent: bool,
@@ -71,7 +85,7 @@ def main(argv: list[str] | None = None) -> None:
     from outreach.log import log
 
     p = argparse.ArgumentParser(prog="python -m outreach.mark")
-    p.add_argument("kind", choices=KINDS + ("was-sent", "not-sent"))
+    p.add_argument("kind", choices=KINDS + ("was-sent", "not-sent", "answered"))
     p.add_argument("company_id", type=int, help="company id (mail id for was-sent / not-sent)")
     p.add_argument("note", nargs="*")
     args = p.parse_args(argv)
@@ -88,6 +102,14 @@ def main(argv: list[str] | None = None) -> None:
         log("mark", path=settings.log_path, kind=args.kind, mail_id=args.company_id)
         print(f"mail {args.company_id}: {result}"
               + ("" if result == "sent" else " (needs approval again)"))
+        return
+    if args.kind == "answered":
+        try:
+            answered(conn, args.company_id)
+        except ValueError as e:
+            print(f"stopped: {e}")
+            return
+        print(f"company {args.company_id}: reply marked as answered")
         return
     try:
         res = mark(conn, args.kind, args.company_id, note)

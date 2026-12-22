@@ -10,7 +10,7 @@ import json
 import sqlite3
 from datetime import datetime
 
-from outreach import approve, db, send
+from outreach import approve, db, followup, send
 
 FIRST_N = 20     # "move on only if 2 or fewer of the first 20 mails needed fixing"
 
@@ -45,7 +45,17 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
         f"('drafted','held','cancelled') ORDER BY id LIMIT {FIRST_N})").fetchall()
     rt = send.rates(conn)
     pause = send.pause_reason(conn, settings)
+    # replies nobody answered yet ("reply today"): `mark answered ID` takes one off the list
+    reply_today = [dict(r) for r in conn.execute(
+        "SELECT e.company_id, c.name AS company, MIN(e.at) AS at FROM events e JOIN companies c "
+        "ON c.id = e.company_id WHERE e.type = 'reply' AND NOT EXISTS (SELECT 1 FROM flags f "
+        "WHERE f.name = 'answered:' || e.company_id) GROUP BY e.company_id ORDER BY at")]
+    fu = _count(conn, "SELECT status, COUNT(*) FROM mails WHERE kind = 'followup' GROUP BY status")
     rep = {
+        "reply_today": reply_today,
+        "followups": {"due": len(followup.due(conn, now, need_id=False)),
+                      "waiting": fu.get("passed", 0) + fu.get("approved", 0),
+                      "sent": fu.get("sent", 0)},
         "mode": settings.mode, "mode_problem": approve.mode_problem(conn, settings.mode),
         "stages": stages, "mails": mails, "held": held,
         "held_mails": held_mails, "warnings": {"red": red, "yellow": yellow},
@@ -66,6 +76,15 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
 def next_steps(r: dict) -> list[str]:
     todo = []
     m = r["mails"]
+    for x in r["reply_today"]:
+        todo.append(f"REPLY TODAY: {x['company']} wrote back on {x['at'][:10]}. Read it in Gmail and "
+                    f"answer, then python -m outreach.mark answered {x['company_id']}")
+    f = r["followups"]
+    if f["due"]:
+        todo.append(f"{f['due']} follow-up(s) due: python -m outreach.inbox (reads replies first, "
+                    "then makes them)")
+    if f["waiting"]:
+        todo.append(f"{f['waiting']} follow-up mail(s) wait for you: python -m outreach.approve")
     if r["pause"]:
         todo.append(f"Paused ({r['pause']}). Fix the cause, then python -m outreach.send "
                     "--clear-pause (or set PAUSE=false in .env).")
@@ -97,8 +116,8 @@ def next_steps(r: dict) -> list[str]:
         todo.append("Look at the held companies / mails above; fix one and python -m "
                     "outreach.db release ID STAGE \"note\".")
     if r["sent_today"] and r["rates"]["sent"] and not r["rates"]["replies"]:
-        todo.append("After a mail goes out, mark the answer: python -m outreach.mark "
-                    "reply|no|bounce COMPANY_ID")
+        todo.append("Replies and bounces: python -m outreach.inbox. A \"no\" you mark yourself: "
+                    "python -m outreach.mark no COMPANY_ID")
     return todo or ["Nothing to do now."]
 
 
@@ -118,6 +137,13 @@ def render(r: dict) -> str:
           f"(the cap is {send.MAX_PER_DAY} a day)",
           f"Sent in total: {rt['sent']}; bounce rate {rt['bounce_rate']:.0%} "
           f"({rt['bounces']}); reply rate {rt['reply_rate']:.0%} ({rt['replies']} replies or no)"]
+    f = r["followups"]
+    L += [f"Replies {rt['replies']} (reply or no), bounces {rt['bounces']}; follow-ups: "
+          f"{f['due']} due, {f['waiting']} waiting for you, {f['sent']} sent"]
+    if r["reply_today"]:
+        L += ["", "REPLY TODAY (not answered yet):"]
+        L += [f"  {x['company']} (company {x['company_id']}), replied {x['at'][:10]}"
+              for x in r["reply_today"]]
     L += ["", f"Pause: {r['pause'] or 'off'}"]
     if r["stuck"]:
         L += ["", "Stuck mails (never sent again by themselves):"]

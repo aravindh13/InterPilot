@@ -69,8 +69,10 @@ class FakeGmail:
         self.sent, self.calls = [], 0
         self.fail, self.on_send = fail or {}, on_send
 
-    def send(self, *, to, subject, body, thread_id=None):
+    def send(self, *, to, subject, body, thread_id=None, in_reply_to=None):
         self.calls += 1
+        self.last = {"to": to, "subject": subject, "body": body, "thread_id": thread_id,
+                     "in_reply_to": in_reply_to}
         if self.on_send:
             self.on_send(self.calls)
         if self.calls in self.fail:

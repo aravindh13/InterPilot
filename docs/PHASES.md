@@ -84,5 +84,6 @@ its own.
 
 - [ ] **Phase 10 - Improve (Version 2)** - after 50 sent mails
   - Build: follow-ups, `inbox.py`, Reply Reader, Coach, README with real numbers
+  - Status: 10A built (`python -m outreach.inbox`, follow-ups, status); not tried on real mail yet. Reply Reader, Coach and the README are not built.
   - Done when: replies are found automatically; the first reply rate is measured
   - Prompt: Plan Phase 10 from docs/PHASES.md using my real results, then build follow-ups first.

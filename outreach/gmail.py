@@ -6,10 +6,9 @@ The mail is plain text, sent from the logged-in Gmail account (no From header).
 """
 
 import base64
-import os
 from email.message import EmailMessage
-from pathlib import Path
 
+from outreach.google_login import NoLogin, credentials  # noqa: F401  (NoLogin: send.py uses it)
 from outreach.send import GmailError
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
@@ -17,17 +16,17 @@ URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 LOGIN_HINT = "run python -m outreach.send --test-to-self to log in"
 
 
-class NoLogin(Exception):
-    """No usable Gmail login. The message never holds token text."""
-
-
 class Gmail:
     def __init__(self, session):
         self.session = session      # an AuthorizedSession (tests give a fake with .post)
 
-    def send(self, *, to: str, subject: str, body: str, thread_id: str | None = None) -> dict:
+    def send(self, *, to: str, subject: str, body: str, thread_id: str | None = None,
+             in_reply_to: str | None = None) -> dict:
+        """A follow-up passes the first mail's Message-ID, so Gmail puts it in the same thread."""
         msg = EmailMessage()
         msg["To"], msg["Subject"] = to, subject
+        if in_reply_to:
+            msg["In-Reply-To"] = msg["References"] = in_reply_to
         msg.set_content(body)
         payload = {"raw": base64.urlsafe_b64encode(msg.as_bytes()).decode()}
         if thread_id:
@@ -43,35 +42,9 @@ class Gmail:
         return {"id": data.get("id"), "threadId": data.get("threadId")}
 
 
-def _save(path: Path, creds) -> None:
-    tmp = Path(path).with_suffix(".tmp")
-    tmp.write_text(creds.to_json(), encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def connect(settings, login: bool = False) -> Gmail:
-    from google.auth.exceptions import GoogleAuthError
-    from google.auth.transport.requests import AuthorizedSession, Request
-    from google.oauth2.credentials import Credentials
-    from google_auth_oauthlib.flow import InstalledAppFlow
+    from google.auth.transport.requests import AuthorizedSession
 
-    token = Path(settings.gmail_token_file)
-    creds = None
-    if token.exists():
-        try:
-            creds = Credentials.from_authorized_user_file(str(token), SCOPES)
-            if not creds.valid and creds.refresh_token:
-                creds.refresh(Request())
-                _save(token, creds)
-        except (GoogleAuthError, ValueError, OSError):    # expired, refused or unreadable
-            creds = None
-    if creds is None or not creds.valid:
-        if not login:
-            raise NoLogin(f"no Gmail login ({LOGIN_HINT})")
-        cred_file = Path(settings.gmail_credentials_file)
-        if not cred_file.exists():
-            raise NoLogin(f"the Google client file is missing: save it as {cred_file}")
-        creds = InstalledAppFlow.from_client_secrets_file(str(cred_file), SCOPES
-                                                          ).run_local_server(port=0)
-        _save(token, creds)
+    creds = credentials(settings.gmail_token_file, settings.gmail_credentials_file, SCOPES,
+                        login, LOGIN_HINT)
     return Gmail(AuthorizedSession(creds))

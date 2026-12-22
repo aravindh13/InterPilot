@@ -92,7 +92,8 @@ def budget(conn: sqlite3.Connection, settings, now: datetime) -> int:
 
 
 def rates(conn: sqlite3.Connection) -> dict:
-    sent = conn.execute("SELECT COUNT(*) FROM mails WHERE status IN ('sent','stuck')").fetchone()[0]
+    sent = conn.execute("SELECT COUNT(*) FROM mails WHERE status IN ('sent','stuck') "
+                        "AND kind = 'first'").fetchone()[0]    # follow-ups are not new mails
 
     def n(*types):
         return conn.execute(f"SELECT COUNT(DISTINCT COALESCE(company_id, -id)) FROM events "
@@ -219,6 +220,9 @@ def log_row(m: dict, result: str, now: datetime) -> dict:
 
 
 def log_problem(rows: list[dict], m: dict) -> str | None:
+    if m["kind"] == "followup":    # its address is in the log from the first mail: only itself blocks
+        return next((f"already in the sent log (mail {r['mail_id']}, {r['result']})" for r in rows
+                     if r["mail_id"] == str(m["id"]) and r["result"] in LOG_BLOCKS), None)
     h, d = email_hash(m["email"]), site_key(m["domain"])
     for r in rows:
         if r["result"] in LOG_BLOCKS and (r["email_hash"] == h or (d and r["domain"] == d)):
@@ -235,7 +239,7 @@ def mail_problem(conn: sqlite3.Connection, m: dict, rules, version: str | None
         return f"mail is {m['status']}, not approved", False
     if m["approved_hash"] != db.text_hash(m["subject"], m["body"], m["email"]):
         return "the text changed after it was approved", True
-    if m["not_ready"] or not approve.LINK_LINE.search(m["body"]):
+    if m["not_ready"] or (m["kind"] == "first" and not approve.LINK_LINE.search(m["body"])):
         return "not ready to send: resume link missing", True
     if version is not None and m["profile_version"] != version:
         return "written with an older resume or strategy", True
@@ -282,7 +286,7 @@ def approved_ids(conn: sqlite3.Connection) -> list[int]:
     return [r["id"] for r in conn.execute(
         "SELECT m.id FROM mails m JOIN contacts k ON k.id = m.contact_id "
         "JOIN companies c ON c.id = k.company_id WHERE m.status = 'approved' "
-        "ORDER BY COALESCE(c.score, -1) DESC, m.id")]
+        "ORDER BY (m.kind = 'followup'), COALESCE(c.score, -1) DESC, m.id")]
 
 
 def take_back_approval(conn: sqlite3.Connection, mail_id: int) -> None:
@@ -318,7 +322,8 @@ def dry_run(conn: sqlite3.Connection, settings, now: datetime, rules, version: s
             rep.skipped[mid] = problem[0]
         if i >= left:
             notes.append(f"over today's limit ({left} left): it would wait for another day")
-        text = [f"# DRY RUN: this mail was NOT sent (mail {mid}, {m['company']}, "
+        text = [f"# DRY RUN: this {'follow-up' if m['kind'] == 'followup' else 'mail'} was NOT sent "
+                f"(mail {mid}, {m['company']}, "
                 f"score {m['score']}/10)", "",
                 f"To: {m['email']}", f"Subject: {m['subject']}",
                 f"Approved at: {m['approved_at']}", "", m["body"], "", "---",
@@ -335,9 +340,12 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
         clock: Callable[[], datetime], out_dir: Path, version: str | None = None,
         sleep: Callable[[float], None] = _time.sleep,
         rng: Callable[[float, float], float] = random.uniform,
-        sent_log: Path = SENT_LOG, real_db: Path = REAL_DB) -> Report:
+        sent_log: Path = SENT_LOG, real_db: Path = REAL_DB,
+        inbox_check: Callable[[sqlite3.Connection], None] | None = None) -> Report:
     """One send run. get_settings is called again before each mail, so a change of PAUSE in
-    .env during the run counts. clock, sleep and rng are given so tests need no waiting."""
+    .env during the run counts. clock, sleep and rng are given so tests need no waiting.
+    inbox_check reads the inbox (inbox.run) and raises if it cannot: it runs before the first
+    follow-up, and with no inbox_check, or if it fails, no follow-up is sent (new mails still go)."""
     settings = get_settings()
     rep = Report(mode=settings.mode)
     lock = Path(out_dir) / "send.lock"
@@ -362,6 +370,15 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             rep.stopped = "no Gmail client: real sending is built in Phase 9"
             return rep
         rep.stuck = sweep_stuck(conn)
+        blocked = None          # why follow-ups cannot go (a reply must be seen before one is sent)
+        if conn.execute("SELECT 1 FROM mails WHERE status = 'approved' AND kind = 'followup'"
+                        ).fetchone():
+            try:
+                if inbox_check is None:
+                    raise RuntimeError("the inbox was not read")
+                inbox_check(conn)
+            except Exception as e:      # any failure: no follow-up (the text of e has no token)
+                blocked = f"the inbox could not be read ({type(e).__name__}: {e})"
         sent_one = False
         for mid in approved_ids(conn):
             if sent_one:                                                # 5 to 10 minutes apart
@@ -375,6 +392,15 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
                 break
             m = approve.load(conn, mid)
             problem = mail_problem(conn, m, rules, version)
+            reply_to = None
+            if problem is None and m["kind"] == "followup":
+                reply_to = conn.execute("SELECT message_id FROM mails WHERE contact_id = ? AND "
+                                        "kind = 'first'", (m["contact_id"],)).fetchone()[0]
+                if blocked:
+                    problem = (f"follow-up not sent: {blocked}", False)
+                elif not reply_to:
+                    problem = ("follow-up not sent: the first mail's Message-ID is unknown "
+                               "(run python -m outreach.inbox)", False)
             if problem is None and (why := log_problem(logged, m)):
                 problem = (why, False)
             if problem:
@@ -399,7 +425,7 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             logged.append(row)
             try:
                 answer = gmail.send(to=m["email"], subject=m["subject"], body=m["body"],
-                                    thread_id=m["thread_id"])
+                                    thread_id=m["thread_id"], in_reply_to=reply_to)
             except GmailError as e:
                 if e.status == 429:    # Gmail refused: nothing was sent, try again another day
                     with conn:
@@ -481,7 +507,7 @@ def send_test_mail(settings, profile: dict, strategy, gmail) -> str:
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
-    from outreach import clean, gmail
+    from outreach import clean, gmail, gmail_read, inbox
     from outreach.config import ROOT, load_profile, load_settings
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
@@ -526,8 +552,13 @@ def main(argv: list[str] | None = None) -> None:
         done = approve.auto_approve(conn, settings.mode, version)
         print(f"{len(done)} mails approved by code ({settings.mode} mode; mails with a warning "
               "wait for you)")
+    def inbox_check(c):      # read-only login (gmail_read_token.json); never opens a browser here
+        reader = gmail_read.connect_read(settings)
+        inbox.run(c, reader)
+
     rep = run(conn, load_settings, client, rules=rules, out_dir=settings.db_path.parent,
-              version=version, clock=lambda: datetime.now(IST))
+              version=version, clock=lambda: datetime.now(IST),
+              inbox_check=None if settings.mode == "dry-run" else inbox_check)
     log("send", path=settings.log_path, mode=rep.mode, sent=len(rep.sent),
         skipped=len(rep.skipped), stopped=rep.stopped, stuck=rep.stuck)
     if rep.mode == "dry-run":

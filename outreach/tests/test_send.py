@@ -219,12 +219,17 @@ def test_only_send_py_can_send():
 
 
 def test_nothing_but_send_and_gmail_touch_gmail_or_google_login():
-    bad = re.compile(r"outreach\.gmail|from outreach import[^\n]*\bgmail\b|google_auth_oauthlib"
+    bad = re.compile(r"outreach\.gmail\b|from outreach import[^\n]*\bgmail\b|google_auth_oauthlib"
                      r"|google\.auth|google\.oauth2")
     root = Path(send.__file__).parent
-    hits = [p.name for p in root.glob("*.py") if p.name not in ("send.py", "gmail.py")
+    allowed = ("send.py", "gmail.py", "gmail_read.py", "google_login.py")   # read-only / login
+    hits = [p.name for p in root.glob("*.py") if p.name not in allowed
             and bad.search(p.read_text(encoding="utf-8"))]
     assert hits == []
+    # the send client (gmail.py) is imported by send.py only, not even by the read-only files
+    only = re.compile(r"outreach\.gmail\b|from outreach import[^\n]*\bgmail\b")
+    assert [p.name for p in root.glob("*.py") if p.name not in ("send.py", "gmail.py")
+            and only.search(p.read_text(encoding="utf-8"))] == []
 
 
 # ---- --test-to-self
