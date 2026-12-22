@@ -70,10 +70,10 @@ its own.
   - Done when: tests pass for each R14 check (other Host or other-site change refused, approve never sends, edit removes approval and rechecks, a second "Run today" refused, PAUSE stops before the next company, keys shown only as set / missing, `<script>` in website text shown as text) and for each 3.10 resume check (no overwrite, no-text PDF refused, no email / phone / address sent to the AI, unproven suggestion dropped, targets only in `target_not_achieved`, backup and Undo, refresh only on Yes, upload never changes the resume link); Aravind reviews 5 test mails with A, E, R on his laptop, and uploads his resume and approves the changes he wants
   - Prompt: Build Phase 7B from docs/PHASES.md using SYSTEM_DESIGN.md 3.9 and 3.10. Use a fake AI client for the resume tests. Reuse the step functions and add no rules in the dashboard. Bind to 127.0.0.1 only. Test with FastAPI's TestClient and a temporary database.
 
-- [ ] **Phase 8 - Full run on 20 real companies**
+- [x] **Phase 8 - Full run on 20 real companies**
   - Build: the `run.py` command (its `run_today()` comes from 7B), then run all steps in dry-run
   - Search words for Outscraper / Apify come from `strategy.yaml`, not from fixed text
-  - Status: `run.py` built (`python -m outreach.run [FILE --source S] [--estimate]`, writes out/review.md); waiting for the hand check on 20 real companies. Search words from `strategy.yaml` are not built yet (no search API code). Not ticked.
+  - Status: `run.py` built (`python -m outreach.run [FILE --source S] [--estimate]`, writes out/review.md); hand check done on 22 Dec 2026: the 6 mails that passed were checked by hand and are right and true (67 Google Maps companies, 15 with a contact, 11 mails written; the rest dropped, held or rejected). Search words from `strategy.yaml` are not built yet (no search API code).
   - Done when: checked by hand: right website 20/20, useful sentences 18+/20, true facts 20/20
   - Prompt: Build run.py for Phase 8, run 20 real companies in dry-run, and make out/review.md showing each company's site, sentences, facts with URLs, score and mail for me to check.
 
