@@ -825,12 +825,13 @@ def test_the_checker_picks_one_option_and_says_why():
     assert "date change" in j.out.picked_why
 
 
-def test_no_true_option_uses_the_one_fix_then_holds():
-    none = chk(picked=None, bad=True)
-    j = J(none)
-    assert j.result == "fix" and j.picked is None and j.out.parts[2].status == "not_supported"
-    assert any("hard_part: no option is true" in w for w in j.why)
-    assert J(none, 1).result == "pass" and J(none, 1).warnings()[0].startswith("RED: hard_part")
+def test_no_true_option_is_not_a_doubt_the_line_is_left_out():
+    none = chk(picked=None, bad=True, scores=_scores(hard_part=(0, "any company")))
+    for tries in (0, 1):
+        j = J(none, tries)
+        assert j.result == "pass" and j.picked is None and j.out.parts[2].status == "not_supported"
+        assert j.truth == [] and not any("hard_part" in w or "hard part" in w for w in j.why)
+        assert j.warnings() == []
 
 
 def test_best_option_that_fails_the_proof_check_falls_to_the_next_true_one_before_the_fix():
@@ -1023,19 +1024,21 @@ def test_a_pick_the_checker_was_not_shown_is_broken_and_asked_again(conn):
             in rnd["broken_checker"]["why"])
 
 
-def test_no_true_option_uses_the_one_fix_then_passes(conn):
+def test_no_supported_hard_part_means_no_hard_part_line_and_no_warning(conn):
     add(conn)
     none = verdict(result="fix", picked=None, bad=True,
                    fix_notes="name a difficulty only clinics have")
-    better = "Matching a Tamil name to the right clinic record must be tricky."
-    client = Router([mail(), mail(hard=better)], [none, verdict()])
+    client = Router([mail()], [none])
     go(conn, client)
-    assert client.kinds == ["writer", "checker", "writer", "checker"]
-    second = client.requests[2]["messages"][0]["content"][0]["text"]
-    assert "name a difficulty only clinics have" in second and "hard_part_options" in second
+    assert client.kinds == ["writer", "checker"]      # no fix is spent on the hard_part
     (m,) = mails(conn)
-    assert m["status"] == "passed" and m["tries"] == 1 and better in m["body"]
-    assert m["warnings"] is None
+    assert m["status"] == "passed" and m["tries"] == 0 and m["warnings"] is None
+    assert HARD1 not in m["body"] and HARD2 not in m["body"] and HARD3 not in m["body"]
+    parts = m["body"].split("\n\n")
+    assert parts[1].startswith("Your site says") and "\n" not in parts[1]
+    assert "sounds like the hard part" not in m["body"]
+    assert m["linkedin_note"].startswith("I read about ") and "paid internship" in m["linkedin_note"]
+    assert not any(x in m["linkedin_note"] for x in (HARD1, HARD2, HARD3))
 
 
 def test_best_option_with_a_false_proof_takes_the_next_true_one_without_using_the_fix(conn):

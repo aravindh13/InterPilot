@@ -535,6 +535,9 @@ def build_note(company: str, hard: str, alternatives: list[str]) -> tuple[str, s
     """The LinkedIn note, built by code: "I read about <company>. <hard_part> I'm looking for a
     paid internship. Could we connect?" Under 200 characters: else leave out the first sentence,
     else use the shortest true option. Returns (note, warning)."""
+    if not hard:     # no supported hard_part: the note is only the introduction
+        return (note if len(note := f"I read about {company}. {NOTE_TAIL}") < MAX_NOTE
+                else NOTE_TAIL), None
     for text in (f"I read about {company}. {hard}", hard):
         if len(note := f"{text} {NOTE_TAIL}") < MAX_NOTE:
             return note, None
@@ -676,6 +679,9 @@ class Judged:
         return [f"RED: {t}" for t in self.truth] + [f"yellow: {x}" for x in self.style]
 
 
+_HARD_WORDS = re.compile(r"hard[\s_\-\u2010-\u2015]*part", re.I)
+
+
 def judge(out: CheckerOutput, tries: int, facts: list[Fact], fact_used: str, scr: Screen
           ) -> Judged:
     """Code's decision on a Checker answer. A proof that is not an exact piece of a quote
@@ -733,22 +739,23 @@ def judge(out: CheckerOutput, tries: int, facts: list[Fact], fact_used: str, scr
         proof=proofs.get(chosen) if chosen else None,
         reason=None if chosen else "no option is true and specific: " + "; ".join(
             f"{k}: {r}" for k, r in refused.items())))
-    if not chosen:
-        truth.append(f"hard_part: {parts[-1].reason}")
     out = out.model_copy(update={"parts": parts, "picked": chosen, "picked_why": why_pick})
 
     style: list[str] = []
     sc = out.scores.model_dump()
     marks = {k: v["score"] for k, v in sc.items()}
+    if not chosen:      # no supported hard_part: the line is left out, so it is not a doubt
+        marks["hard_part"] = 2
     if any(v == 0 for v in marks.values()) or sum(marks.values()) < MIN_SCORE_TOTAL:
         style.append(f"scores {sum(marks.values())}/8: "
                      + "; ".join(f"{k} {v['score']} ({v['reason']})" for k, v in sc.items()
-                                 if v["score"] < 2))
-    style += [calm(x) for x in out.problems if calm(x)]
-    if out.result in ("fix", "hold") and tries == 0 and not truth and not style:
+                                 if v["score"] < 2 and (chosen or k != "hard_part")))
+    style += [calm(x) for x in out.problems if calm(x) and (chosen or not _HARD_WORDS.search(x))]
+    doubts = out.result in ("fix", "hold") and bool(chosen)
+    if doubts and tries == 0 and not truth and not style:
         style.append(calm(out.fix_notes, "the Checker asked for a rewrite"))
-    if out.result in ("fix", "hold") and tries > 0 and not truth and not style:
+    if doubts and tries > 0 and not truth and not style:
         style.append(calm(out.fix_notes, "the Checker still doubted the mail"))
     # Only code holds a mail. Round 1: any doubt uses the one fix. After it: a warning.
-    res = "fix" if (truth or style or out.result != "pass") and tries == 0 else "pass"
+    res = "fix" if (truth or style or (doubts and out.result != "pass")) and tries == 0 else "pass"
     return Judged(res, out, truth, style, chosen, true)

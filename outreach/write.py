@@ -267,8 +267,8 @@ def split_input(inp: WriterInput) -> tuple[str, str]:
 
 def main_text(prep: Prepared, out: WriterOutput, hard_part: str) -> str:
     """Greeting, opener, hard_part, pitch, about_me, question: separate paragraphs."""
-    return "\n\n".join([prep.greeting, out.opener, hard_part, prep.input.my_pitch,
-                        prep.input.about_me, prep.question])
+    return "\n\n".join(x for x in [prep.greeting, out.opener, hard_part, prep.input.my_pitch,
+                                    prep.input.about_me, prep.question] if x)
 
 
 def assemble(main: str, fld: TargetField, profile: dict) -> tuple[str, str | None]:
@@ -437,6 +437,8 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
         r.reason = ("held after the fix: " if tries else "held: ") + "; ".join(why)[:400]
         break
     r.out = last
+    if r.status == "passed" and not r.picked:
+        r.hard_part = ""     # only a supported hard_part goes in the mail: otherwise no line
     r.subject = check.subject_of(last.topic)
     r.main = main_text(prep, last, r.hard_part)
     others = list(judged.true_options.values()) if judged is not None else list(scr.kept.values())
