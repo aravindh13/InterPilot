@@ -146,6 +146,8 @@ class WriteCtx:
     writer_model: str = "claude-sonnet-5-5"
     checker_model: str = "claude-haiku-5-5"
     previews_dir: Path | None = None   # earlier previews: their hard_part lines must not repeat
+    writer_client: object = None       # per-agent provider; None = the client given to run()
+    checker_client: object = None
 
     @property
     def version(self) -> str:
@@ -359,11 +361,13 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
                    project=prep.mail.project.name)
     system, pv = ctx.system(), ctx.prompt_version()
     tries, notes, prev, last = 0, None, None, None
+    checker = ctx.checker_client or client
+    client = ctx.writer_client or client
 
     def ask_check(item):
-        return _cached(conn, client, check.AGENT, ctx.checker_model, check.PROMPT_VERSION,
+        return _cached(conn, checker, check.AGENT, ctx.checker_model, check.PROMPT_VERSION,
                        version, item.model_dump(), check.CheckerOutput,
-                       lambda: check.ask_checker(client, item, ctx.checker_model, budget),
+                       lambda: check.ask_checker(checker, item, ctx.checker_model, budget),
                        r.tokens, "checker")
 
     while True:
@@ -550,7 +554,7 @@ def estimate(conn: sqlite3.Connection, ctx: WriteCtx, provider: str = "anthropic
         rows = [r for r in db.rows_at_stage(conn, "has_contact") if ids is None or r["id"] in ids]
         rows = rows if limit is None else rows[:limit]
         rows = [(r, rank1(conn, r["id"])) for r in rows]
-    room = llm.reasoning_room(EFFORT) if provider == "groq" else 0
+    room = llm.reasoning_room(EFFORT) if provider != "anthropic" else 0
     system = ctx.system()
     n, held, typical, worst, biggest = 0, [], 0, 0, 0
     for row, contact in rows:
@@ -688,10 +692,11 @@ def main(argv: list[str] | None = None) -> None:
                    ROOT / "out" / "previews")
     conn = db.connect(settings.db_path)
     db.init_db(conn)
-    prov = settings.llm_provider
+    prov = settings.writer_provider
     est = estimate(conn, ctx, prov, args.limit, preview_ids=args.preview)
     what = "previews" if args.preview else "companies at has_contact"
-    print(f"{prov} / writer {ctx.writer_model}, checker {ctx.checker_model}: {est['mails']} "
+    print(f"writer {prov} / {ctx.writer_model}, checker {settings.checker_provider} / "
+          f"{ctx.checker_model}: {est['mails']} "
           f"{what} to write; about {est['typical_tokens']} tokens in {est['typical_calls']} "
           f"calls, at most {est['worst_tokens']} in {est['worst_calls']} calls with a fix and "
           f"second looks (limit {settings.max_tokens_per_run}); biggest single call about "
@@ -704,7 +709,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
-        client = llm.make_provider(settings, conn)
+        clients = llm.agent_providers(settings, conn)
+        client, ctx.checker_client = clients["writer"], clients["checker"]
         if args.preview:
             done = preview(conn, client, args.preview, ctx, budget, ROOT / "out" / "previews")
             for d in done:

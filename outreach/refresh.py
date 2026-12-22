@@ -124,7 +124,7 @@ def main(argv: list[str] | None = None) -> None:
     wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT / "samples"), pt,
                           settings.writer_model, settings.checker_model)
     plan = plan_refresh(conn, profile, strategy, ROOT / "private" / "contacted.csv",
-                        settings.scout_model, settings.llm_provider, wctx)
+                        settings.scout_model, settings.scout_provider, wctx)
     if not plan["ids"]:
         print("nothing to refresh: every score uses the current resume and strategy (0 tokens)")
         return
@@ -136,7 +136,9 @@ def main(argv: list[str] | None = None) -> None:
         return
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
-        client = llm.make_provider(settings, conn)
+        clients = llm.agent_providers(settings, conn)
+        client = clients["scout"]
+        wctx.writer_client, wctx.checker_client = clients["writer"], clients["checker"]
         counts = apply_refresh(conn, plan["ids"], client, profile, strategy, keywords, budget,
                                settings.scout_model, contact.load_ctx(), wctx)
     except db.Stop as e:

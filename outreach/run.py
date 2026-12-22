@@ -199,9 +199,12 @@ def build_ctx(settings, conn: sqlite3.Connection, with_client: bool) -> RunCtx:
     rules = clean.load_rules(settings.region, ROOT / "private" / "profile.yaml",
                              ROOT / "private" / "contacted.csv")
     ctx = RunCtx(rules, read.load_keywords(), profile, strategy, wctx, contact.load_ctx(),
-                 settings.scout_model, settings.llm_provider)
-    if with_client:
-        ctx.client = llm.make_provider(settings, conn)
+                 settings.scout_model, settings.scout_provider,
+                 batch=scout.default_batch(settings.scout_provider))
+    if with_client:     # every provider is checked here, before any backup or stage move
+        clients = llm.agent_providers(settings, conn)
+        ctx.client = clients["scout"]
+        wctx.writer_client, wctx.checker_client = clients["writer"], clients["checker"]
         ctx.budget = llm.Budget(settings.max_tokens_per_run)
     return ctx
 
@@ -218,9 +221,9 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m outreach.run")
     p.add_argument("file", nargs="?", type=Path, help="import this file first (optional)")
     p.add_argument("--source", choices=sorted(find.MAPPINGS), help="needed with FILE")
-    p.add_argument("--batch", type=int, default=scout.BATCH, choices=range(1, scout.BATCH + 1),
-                   help="companies per Scout call (1-5, default 5); smaller uses fewer tokens "
-                        "a minute")
+    p.add_argument("--batch", type=int, default=None, choices=range(1, scout.BATCH + 1),
+                   help="companies per Scout call (1-5, default 5, 1 with LM Studio); smaller "
+                        "uses fewer tokens a minute")
     p.add_argument("--estimate", action="store_true",
                    help="import and clean, then show the tokens; no website visit, no AI call")
     args = p.parse_args(argv)
@@ -242,7 +245,7 @@ def main(argv: list[str] | None = None) -> None:
         db.init_db(conn)
         try:
             ctx = build_ctx(settings, conn, with_client=not args.estimate)
-            ctx.batch = args.batch
+            ctx.batch = args.batch or ctx.batch
         except (StrategyError, PitchError, FileNotFoundError, db.Stop) as e:
             print(f"stopped: {e}")
             return
@@ -251,13 +254,15 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"import: {find.import_file(conn, args.source, args.file)}")
             print(f"clean: {clean.run(conn, ctx.rules)}")
             used = 0
-            if ctx.provider == "groq":
+            groq = "groq" in (settings.scout_provider, settings.writer_provider,
+                              settings.checker_provider)
+            if groq:
                 u = llm.usage_db(settings.usage_db_path)
                 used = u.execute("SELECT COALESCE(SUM(tokens), 0) FROM llm_usage WHERE "
                                  "provider = 'groq' AND at > ?",
                                  (now.timestamp() - 86_400,)).fetchone()[0]
             print(render_estimate(estimate(
-                conn, ctx, used, settings.groq_tpd if ctx.provider == "groq" else None)))
+                conn, ctx, used, settings.groq_tpd if groq else None)))
             return
         print(f"backup: {backup(conn, ROOT / 'private' / 'backups', now)}")
         try:

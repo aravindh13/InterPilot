@@ -245,9 +245,14 @@ def _ask(client, items: list[ScoutCompany], side: Side, model: str,
         return got, a[1] + b[1], a[2] + b[2]
     batch = ScoutInput(my_skills=side.my_skills, my_projects=side.my_projects,
                        fields=side.fields, companies=items)
-    ans = llm.call_agent(client, model=model, system=SYSTEM, context=side.context(),
-                         untrusted=_untrusted(batch.companies), output_model=ScoutBatchOutput,
-                         budget=budget, max_tokens=MAX_TOKENS)
+    try:
+        ans = llm.call_agent(client, model=model, system=SYSTEM, context=side.context(),
+                             untrusted=_untrusted(batch.companies),
+                             output_model=ScoutBatchOutput, budget=budget, max_tokens=MAX_TOKENS)
+    except llm.TooBig:              # does not fit LM Studio's context: fewer companies, never cut
+        if len(items) == 1:
+            raise
+        ans = llm.Answer(None)
     if ans.data is None and len(items) > 1:      # no valid answer: try fewer companies
         half = len(items) // 2
         a, b = (_ask(client, part, side, model, budget) for part in (items[:half], items[half:]))
@@ -402,6 +407,11 @@ def recheck(conn: sqlite3.Connection, profile: dict, strategy: Strategy, model: 
                ids={r["id"] for r in rows})
 
 
+def default_batch(provider: str) -> int:
+    """A local model is slow and has a small context: one company per call."""
+    return 1 if provider == "lmstudio" else BATCH
+
+
 def main(argv: list[str] | None = None) -> None:
     from outreach.config import ROOT, load_profile, load_settings
     from outreach.log import log
@@ -411,8 +421,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--limit", type=int, default=None, help="score at most N companies")
     p.add_argument("--estimate", action="store_true",
                    help="show companies and tokens; no API call")
-    p.add_argument("--batch", type=int, default=BATCH, choices=range(1, BATCH + 1),
-                   help="companies per AI call (1-5, default 5)")
+    p.add_argument("--batch", type=int, default=None, choices=range(1, BATCH + 1),
+                   help="companies per AI call (1-5, default 5; 1 with LM Studio)")
     p.add_argument("--recheck", action="store_true",
                    help="apply the current code rules to cached answers; 0 tokens")
     args = p.parse_args(argv)
@@ -426,7 +436,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
-    prov = settings.llm_provider
+    prov = settings.scout_provider
+    args.batch = args.batch or default_batch(prov)
     if args.recheck:
         try:
             counts = recheck(conn, profile, strategy, settings.scout_model, prov)
@@ -445,7 +456,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     budget = llm.Budget(settings.max_tokens_per_run)
     try:
-        client = llm.make_provider(settings, conn)
+        client = llm.make_provider(settings, conn, agent="scout")
         counts = run(conn, client, profile, strategy, budget, settings.scout_model, args.limit,
                      batch=args.batch)
     except db.Stop as e:

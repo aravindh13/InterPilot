@@ -37,7 +37,12 @@ class Settings(BaseModel):
     region: list[str] = ["Chennai", "Bengaluru", "Puducherry", "Coimbatore"]
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
 
-    llm_provider: Literal["anthropic", "groq"] = "anthropic"
+    llm_provider: Literal["anthropic", "groq", "lmstudio"] = "anthropic"
+    # Per agent; empty = LLM_PROVIDER. An lmstudio agent always uses LMSTUDIO_MODEL.
+    scout_provider: Literal["anthropic", "groq", "lmstudio"] | None = None
+    writer_provider: Literal["anthropic", "groq", "lmstudio"] | None = None
+    checker_provider: Literal["anthropic", "groq", "lmstudio"] | None = None
+    lmstudio_model: str = ""   # the model id LM Studio shows, e.g. openai/gpt-oss-20b
     scout_model: str = ""      # empty = the provider's default (DEFAULT_MODELS)
     strategy_model: str = ""
     writer_model: str = ""
@@ -69,11 +74,17 @@ class Settings(BaseModel):
     @classmethod
     def _default_models(cls, v):
         if isinstance(v, dict):
-            defaults = DEFAULT_MODELS.get(v.get("llm_provider") or "anthropic", {})
             v = {**v}
-            for name, model in defaults.items():
-                if not str(v.get(name) or "").strip():
-                    v[name] = model
+            main = v.get("llm_provider") or "anthropic"
+            for agent in ("scout", "strategy", "writer", "checker"):
+                prov = main if agent == "strategy" else (v.get(f"{agent}_provider") or main)
+                if agent != "strategy":
+                    v[f"{agent}_provider"] = prov
+                name = f"{agent}_model"
+                if prov == "lmstudio":
+                    v[name] = v.get("lmstudio_model") or ""
+                elif not str(v.get(name) or "").strip():
+                    v[name] = DEFAULT_MODELS.get(prov, {}).get(name, "")
         return v
 
     @field_validator(*KEY_FIELDS, mode="before")

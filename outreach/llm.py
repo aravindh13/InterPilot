@@ -240,14 +240,16 @@ class Limiter:
                               (self.provider, self.clock(), tokens))
 
 
-def real_post(url: str, headers: dict, body: dict):
+def real_post(url: str, headers: dict, body: dict, timeout: float = 120):
     import requests
-    return requests.post(url, headers=headers, json=body, timeout=120)
+    return requests.post(url, headers=headers, json=body, timeout=timeout)
 
 
 class GroqProvider(Provider):
     """Groq's OpenAI-compatible chat API: strict json_schema, low reasoning effort, no tools."""
     name = "groq"
+    url = GROQ_URL
+    key_hint = "the API key was not accepted (401): check GROQ_API_KEY"
 
     def __init__(self, api_key: str, limiter: Limiter | None = None, post=real_post,
                  sleep: Callable[[float], None] = time.sleep,
@@ -255,27 +257,36 @@ class GroqProvider(Provider):
         self._key, self.limiter, self.post = api_key, limiter, post
         self.sleep, self.say = sleep, say
 
-    def complete(self, *, model, system, blocks, history, schema_model, max_tokens, effort,
-                 estimate) -> Reply:
+    def _extra(self, effort: str) -> dict:
+        return {"reasoning_effort": "low" if effort in ("low", "minimal") else effort,
+                "include_reasoning": False}
+
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
+
+    def _body(self, model, system, blocks, history, schema_model, max_tokens, effort) -> dict:
         messages = [{"role": "system", "content": system},
                     {"role": "user", "content": "\n\n".join(t for t, _ in blocks)}]
         messages += [{"role": r, "content": t} for r, t in history]
-        body = {
+        return {
             "model": model, "messages": messages,
             "max_completion_tokens": max_tokens + reasoning_room(effort),  # room to think
-            "reasoning_effort": "low" if effort in ("low", "minimal") else effort,
-            "include_reasoning": False,
+            **self._extra(effort),
             "response_format": {"type": "json_schema", "json_schema": {
                 "name": schema_model.__name__, "strict": True,
                 "schema": strict_schema(schema_model)}},
         }
+
+    def complete(self, *, model, system, blocks, history, schema_model, max_tokens, effort,
+                 estimate) -> Reply:
+        body = self._body(model, system, blocks, history, schema_model, max_tokens, effort)
         est = estimate + reasoning_room(effort)
-        headers = {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"}
+        headers = self._headers()
         for attempt in range(1, 5):
             if self.limiter:
                 self.limiter.acquire(est)
             try:
-                resp = self.post(GROQ_URL, headers, body)
+                resp = self.post(self.url, headers, body)
             except Exception as e:  # network errors; the headers (key) are never shown
                 raise AccountStop(f"cannot reach the API (network: {type(e).__name__}): "
                                   "try again later") from None
@@ -300,7 +311,7 @@ class GroqProvider(Provider):
             return ""
 
     @staticmethod
-    def _body(resp) -> str:
+    def _error_text(resp) -> str:
         try:
             e = resp.json().get("error", {})
             return f"{e.get('code', '')} {e.get('message', '')}"
@@ -318,12 +329,12 @@ class GroqProvider(Provider):
         code = resp.status_code
         if code != 200:
             if code == 401:
-                raise AccountStop("the API key was not accepted (401): check GROQ_API_KEY")
+                raise AccountStop(self.key_hint)
             if code == 403:
                 raise AccountStop("this API key may not use this model (403)")
             if code >= 500:
                 raise AccountStop(f"the API is down ({code}): try again later")
-            if code == 400 and "json_validate_failed" in self._body(resp):
+            if code == 400 and "json_validate_failed" in self._error_text(resp):
                 # the model wrote JSON that does not fit the schema: a bad answer, not an
                 # account problem (call_agent retries once). Any other 400 still stops.
                 return Reply("", "invalid_json", 0, 0, 0, 0)
@@ -339,6 +350,99 @@ class GroqProvider(Provider):
         stop = "length" if choice.get("finish_reason") == "length" else "end"
         return Reply(choice["message"].get("content") or "", stop, max(0, prompt - cached),
                      out_tokens, cached, 0)
+
+
+class TooBig(AccountStop):
+    """The prompt does not fit in the context LM Studio loaded. Scout tries a smaller batch;
+    one company that does not fit stops the run (a prompt is never cut)."""
+
+
+LMSTUDIO_URL = "http://localhost:1234/v1"
+
+
+def real_get(url: str, timeout: float = 10):
+    import requests
+    return requests.get(url, timeout=timeout)
+
+
+class LMStudioProvider(GroqProvider):
+    """LM Studio's local OpenAI-compatible server: the same request as Groq (strict
+    json_schema), no key, no limits, 5 minutes per call. check() must pass first."""
+    name = "lmstudio"
+    key_hint = ("LM Studio asks for an API token (401): turn off 'Require authentication' "
+                "in its server settings")
+
+    def __init__(self, model: str, base: str = LMSTUDIO_URL, post=None, get=real_get,
+                 say: Callable[[str], None] = print):
+        super().__init__("", None, post or (lambda u, h, b: real_post(u, h, b, timeout=300)),
+                         say=say)
+        self.model, self.base, self.get = model, base.rstrip("/"), get
+        self.url = f"{self.base}/chat/completions"
+        self.context_length: int | None = None
+
+    def _extra(self, effort: str) -> dict:
+        return {"reasoning_effort": "low" if effort in ("low", "minimal") else effort}
+
+    def _headers(self) -> dict:
+        return {"Content-Type": "application/json"}
+
+    def _json(self, url: str):
+        try:
+            resp = self.get(url)
+        except Exception as e:
+            raise AccountStop(f"LM Studio is not running at {self.base} ({type(e).__name__}): "
+                              "start its server (Developer tab), nothing changed") from None
+        if resp.status_code != 200:
+            raise AccountStop(f"LM Studio answered {resp.status_code} for {url}"
+                              + (": update LM Studio to 0.4 or newer" if resp.status_code == 404
+                                 else "") + ", nothing changed")
+        return resp.json()
+
+    def check(self) -> int:
+        """The server runs and the model is loaded; returns its loaded context length."""
+        root = self.base[:-3] if self.base.endswith("/v1") else self.base
+        ids = [m.get("id") for m in self._json(f"{self.base}/models").get("data", [])]
+        if self.model not in ids:
+            raise AccountStop(f"LM Studio does not have the model '{self.model}' "
+                              f"(LMSTUDIO_MODEL); it has: {', '.join(ids) or 'none'}. "
+                              "Nothing changed")
+        for m in self._json(f"{root}/api/v1/models").get("models", []):
+            inst = m.get("loaded_instances") or []
+            mine = [i for i in inst if i.get("id") == self.model]
+            if mine or m.get("key") == self.model:
+                if not inst:
+                    break
+                ctx = ((mine or inst)[0].get("config") or {}).get("context_length")
+                if not ctx:
+                    break
+                self.context_length = int(ctx)
+                return self.context_length
+        raise AccountStop(f"LM Studio model '{self.model}' is not loaded: load it in LM Studio "
+                          "(with a context length of 16384 or more) and run again. "
+                          "Nothing changed")
+
+    def complete(self, *, model, system, blocks, history, schema_model, max_tokens, effort,
+                 estimate) -> Reply:
+        if self.context_length is None:
+            self.check()
+        ctx = self.context_length
+        # ponytail: no tokenizer endpoint, so chars // 3 (more than the usual chars // 4) plus
+        # the full answer room; use LM Studio's token count if it ever gets an endpoint.
+        chars = len(system) + sum(len(t) for t, _ in blocks) + sum(len(t) for _, t in history)
+        need = chars // 3 + max_tokens + reasoning_room(effort)
+        if need > ctx:
+            raise TooBig(f"the prompt needs about {need} tokens but LM Studio loaded "
+                         f"'{self.model}' with a context of {ctx}: load it with a context "
+                         f"length of at least {need} (nothing was cut, nothing changed)")
+        reply = super().complete(model=model, system=system, blocks=blocks, history=history,
+                                 schema_model=schema_model, max_tokens=max_tokens,
+                                 effort=effort, estimate=estimate)
+        used = reply.input_tokens + reply.cached_tokens + reply.output_tokens
+        if used >= ctx - 32:      # the context was full: the prompt may have been cut
+            raise TooBig(f"the call filled LM Studio's whole context ({used} of {ctx} "
+                         "tokens), so the prompt may have been cut: load the model with a "
+                         "bigger context length (answer not used)")
+        return reply
 
 
 def provider_name(client) -> str:
@@ -399,16 +503,38 @@ def import_usage(usage_conn: sqlite3.Connection, paths) -> int:
 
 def make_provider(settings, conn: sqlite3.Connection,
                   say: Callable[[str], None] = print,
-                  usage_conn: sqlite3.Connection | None = None) -> Provider:
-    """The provider chosen by LLM_PROVIDER. Keys come only from the .env settings.
-    Groq calls are counted in the shared usage file, not in the run database."""
-    if settings.llm_provider == "groq":
+                  usage_conn: sqlite3.Connection | None = None,
+                  agent: str | None = None) -> Provider:
+    """The provider for this agent (SCOUT_PROVIDER etc.), or LLM_PROVIDER. Keys come only from
+    the .env settings. Groq calls are counted in the shared usage file, not in the run
+    database. LM Studio is checked (running, model loaded) before anything else happens."""
+    name = getattr(settings, f"{agent}_provider") if agent else settings.llm_provider
+    if name == "lmstudio":
+        if not settings.lmstudio_model:
+            raise AccountStop("LMSTUDIO_MODEL is not set in .env")
+        p = LMStudioProvider(settings.lmstudio_model, say=say)
+        p.check()
+        return p
+    if name == "groq":
         if settings.groq_api_key is None:
             raise AccountStop("GROQ_API_KEY is not set in .env")
         limiter = Limiter(usage_conn or usage_db(settings.usage_db_path), "groq", settings.groq_rpm, settings.groq_rpd,
                           settings.groq_tpm, settings.groq_tpd, say=say)
         return GroqProvider(settings.groq_api_key.get_secret_value(), limiter, say=say)
     return AnthropicProvider(make_client(settings))
+
+
+def agent_providers(settings, conn: sqlite3.Connection,
+                    say: Callable[[str], None] = print) -> dict[str, Provider]:
+    """{scout, writer, checker} -> Provider; agents with the same provider share one."""
+    made: dict[str, Provider] = {}
+    out = {}
+    for agent in ("scout", "writer", "checker"):
+        name = getattr(settings, f"{agent}_provider")
+        if name not in made:
+            made[name] = make_provider(settings, conn, say=say, agent=agent)
+        out[agent] = made[name]
+    return out
 
 
 @dataclass
