@@ -123,8 +123,9 @@ def test_estimate_makes_no_ai_call_and_no_visit(conn, monkeypatch):
 
 
 def test_review_md_has_everything_to_check(conn, tmp_path):
-    (mid,) = seed(conn, score=7)
+    (mid,) = seed(conn, score=7, warnings=["RED: topic is too long", "yellow: one more"])
     with conn:
+        conn.execute("UPDATE mails SET check_json = '{\"project\": \"Planner X\"}'")
         conn.execute("UPDATE companies SET website = 'https://co1.example' WHERE id = 1")
         conn.execute("INSERT INTO sentences (company_id, url, text, score) VALUES "
                      "(1, 'https://co1.example/a', 'We build robots.', 2.0)")
@@ -137,7 +138,9 @@ def test_review_md_has_everything_to_check(conn, tmp_path):
     text = path.read_text(encoding="utf-8")
     for want in ("Co1", "https://co1.example", "We build robots. (https://co1.example/a)",
                  'quote: "We build robots."', "a@co1.example", "Subject: Paid intern",
-                 "- [ ] right site", "- [ ] useful sentences", "- [ ] facts true"):
+                 "- [ ] right site", "- [ ] useful sentences", "- [ ] facts true",
+                 "Field: ai_agents", "Pitch used: Planner X",
+                 "- RED: topic is too long", "- yellow: one more"):
         assert want in text
     assert "Fresh" not in text
 

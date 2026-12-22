@@ -14,6 +14,7 @@ company that was read, for your hand check (right site? useful sentences? facts 
 """
 
 import argparse
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
@@ -166,12 +167,13 @@ def make_review(conn: sqlite3.Connection, path: Path) -> int:
         out += [f"- {p['name'] or '(no name)'}, {p['role'] or 'no role'}, {p['email']} "
                 f"(found by {p['found_by']}: {p['source_url']})" for p in people] or ["- none"]
         for p in people:
-            for m in conn.execute("SELECT subject, body, status, warnings FROM mails WHERE "
+            for m in conn.execute("SELECT subject, body, status, warnings, cv_version, check_json FROM mails WHERE "
                                   "contact_id = ? AND kind = 'first'", (p["id"],)):
                 out += ["", f"Mail to {p['email']} ({m['status']}):", f"Subject: {m['subject']}",
                         "", *[f"> {line}" for line in m["body"].splitlines()]]
-                if m["warnings"]:
-                    out += ["", f"Warnings: {m['warnings']}"]
+                pitch = json.loads(m["check_json"] or "{}").get("project")
+                out += ["", f"Field: {m['cv_version']}  ", f"Pitch used: {pitch}", "", "Warnings:"]
+                out += [f"- {w}" for w in json.loads(m["warnings"] or "[]")] or ["- none"]
         out += ["", "- [ ] right site", "- [ ] useful sentences", "- [ ] facts true", ""]
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)

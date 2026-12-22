@@ -1505,7 +1505,6 @@ STYLE = [
     ("opener without an intro", W(opener="Acme Voice AI answers clinic calls in Tamil.")),
     ("opener of two sentences", W(opener="Your site says it answers calls. It works in Tamil.")),
     ("a pasted quote", W(opener="Your site says Acme Voice AI " + QUOTE + ".")),
-    ("topic of one word", W(topic="agents")),
     ("repeats my pitch", W(hard_part_options=[
         "Mine keeps context across conversations it's still in development, must be hard.",
         "Yours keeps context across conversations it's still in development, must be hard.",
@@ -1588,6 +1587,36 @@ def test_safety_problem_after_the_fix_holds_without_a_checker_call(conn):
     go(conn, client)
     assert client.kinds == ["writer", "writer"]
     assert "held after the fix" in company(conn, cid)["reason"]
+
+
+SENSO = "vision-based solutions for automotive, fasteners, food and beverage industries"
+
+
+def test_topic_too_long_gets_one_fix_and_never_passes_as_a_warning(conn):
+    cid = add(conn)
+    client = Router([mail(topic=SENSO)], [verdict()])      # SensoVision's topic, twice
+    go(conn, client)
+    assert client.kinds == ["writer", "writer"]
+    reason = company(conn, cid)["reason"]
+    assert reason.startswith("held after the fix: ") and "topic has 9 words" in reason
+    assert [m["status"] for m in mails(conn)] == ["held"]
+
+
+def test_topic_too_long_is_saved_by_a_shorter_topic_in_the_fix(conn):
+    add(conn)
+    go(conn, Router([mail(topic=SENSO), mail(topic="vision inspection for factories")],
+                    [verdict()]))
+    (m,) = mails(conn)
+    assert m["status"] == "passed" and m["subject"] == "Paid intern for vision inspection for factories"
+
+
+def test_a_common_word_in_another_companys_name_is_not_naming_it(conn):
+    add(conn)
+    add(conn, "AI Powered App development Company", "pow.example", stage="scouted")
+    safe = W(opener="Your site says Acme Voice AI has agents powered by voice for clinics.")
+    assert not any("another company" in p for p in probs(conn, safe))
+    named = W(opener="Your site says AI Powered App development Company has voice agents.")
+    assert any("another company" in p for p in probs(conn, named))
 
 
 def test_a_mail_with_a_warning_is_marked_and_shown_for_aravind(conn, tmp_path):

@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field
 
 from outreach import llm
-from outreach.read import main_word
+from outreach.read import _GENERIC, main_word
 from outreach.schemas import (CheckerInput, CheckerOutput, Fact, PartCheck, Project, WriterOutput,
                               clean)
 
@@ -214,6 +214,11 @@ def ngrams(ws: list[str], n: int) -> set[tuple]:
     return {tuple(ws[i:i + n]) for i in range(len(ws) - n + 1)}
 
 
+# words that are not a company's own name: a mail naming one is not naming that company
+COMMON = _GENERIC | {"powered", "company", "development", "platform", "based", "smart", "cloud",
+                     "intelligence", "automation", "enterprise", "robotics", "vision", "labs"}
+
+
 def named(name: str, text: str) -> bool:
     return bool(name) and re.search(rf"(?<![\w]){re.escape(name.lower())}(?![\w])",
                                     text.lower()) is not None
@@ -330,7 +335,8 @@ def text_problems(label: str, text: str, ctx: MailCtx, kind: str = "other"
     own = ctx.company.lower()
     for other in ctx.other_companies:
         for nm in {other, main_word(other) or ""}:
-            if len(nm) >= 4 and nm.lower() not in own and named(nm, text):
+            if len(nm) >= 4 and nm.lower() not in COMMON and nm.lower() not in own \
+                    and named(nm, text):
                 p.append(f"names another company: {nm}")
                 break
     for w in sorted(ctx.other_work):
@@ -461,13 +467,13 @@ def screen(out: WriterOutput, ctx: MailCtx, main_of, final: bool = False) -> Scr
         p.append("topic is empty")
     else:
         n = len(out.topic.split())
-        if not MIN_TOPIC <= n <= MAX_TOPIC:
-            st.append(f"topic has {n} words (it must be {MIN_TOPIC} to {MAX_TOPIC})")
+        if not MIN_TOPIC <= n <= MAX_TOPIC:   # safety: after the one fix it holds the mail
+            p.append(f"topic has {n} words (it must be {MIN_TOPIC} to {MAX_TOPIC})")
         if re.search(r"\bpaid\b|\bintern", out.topic, re.I):
             st.append(f'topic must not say "paid" or "intern": code writes "{SUBJECT_PREFIX}…"')
         subject = subject_of(out.topic)
         if len(subject) > MAX_SUBJECT:
-            st.append(f"subject has {len(subject)} characters (max {MAX_SUBJECT}): shorten the "
+            p.append(f"subject has {len(subject)} characters (max {MAX_SUBJECT}): shorten the "
                       "topic")
         for name in _short_names(ctx.project):
             if named(name, out.topic):
