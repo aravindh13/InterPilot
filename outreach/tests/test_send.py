@@ -3,6 +3,7 @@
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -215,6 +216,57 @@ def test_only_send_py_can_send():
             if p.name != "send.py"
             and bad.search(p.read_text(encoding="utf-8").replace(allowed, ""))]
     assert hits == []
+
+
+def test_nothing_but_send_and_gmail_touch_gmail_or_google_login():
+    bad = re.compile(r"outreach\.gmail|from outreach import[^\n]*\bgmail\b|google_auth_oauthlib"
+                     r"|google\.auth|google\.oauth2")
+    root = Path(send.__file__).parent
+    hits = [p.name for p in root.glob("*.py") if p.name not in ("send.py", "gmail.py")
+            and bad.search(p.read_text(encoding="utf-8"))]
+    assert hits == []
+
+
+# ---- --test-to-self
+
+PROFILE = {"name": "Aravind", "code_only": {"email": "me@gmail.example", "phone": "9597243871"}}
+STRATEGY = SimpleNamespace(fields=[SimpleNamespace(resume_link="https://example.com/cv.pdf")])
+
+
+@pytest.mark.parametrize("mode,pause", [("dry-run", False), ("review", False)])
+def test_test_mail_goes_to_my_address_only_in_any_mode(mode, pause):
+    gmail = FakeGmail()
+    out = send.send_test_mail(Settings(mode=mode, pause=pause), PROFILE, STRATEGY, gmail)
+    assert gmail.sent == ["me@gmail.example"] and "me@gmail.example" in out
+    from outreach import write
+    body = write.assemble(send.TEST_TEXT, STRATEGY.fields[0], PROFILE)[0]
+    assert body.endswith("Aravind\n9597243871") and "My resume: https://example.com/cv.pdf" in body
+    assert write.OPT_OUT in body
+
+
+def test_test_mail_refuses_when_paused_or_no_email():
+    gmail = FakeGmail()
+    assert "PAUSE" in send.send_test_mail(Settings(pause=True), PROFILE, STRATEGY, gmail)
+    assert "no email" in send.send_test_mail(Settings(), {"name": "A"}, STRATEGY, gmail)
+    assert gmail.calls == 0
+
+
+def test_test_to_self_never_opens_the_database(monkeypatch, capsys):
+    from outreach import config, gmail as real_gmail, strategy
+    gmail = FakeGmail()
+    gmail.subjects = []
+    orig = gmail.send
+    gmail.send = lambda **kw: gmail.subjects.append(kw["subject"]) or orig(**kw)
+    monkeypatch.setattr(config, "load_settings", lambda: Settings(mode="dry-run"))
+    monkeypatch.setattr(config, "load_profile", lambda *a: PROFILE)
+    monkeypatch.setattr(strategy, "load_strategy", lambda *a: STRATEGY)
+    monkeypatch.setattr(real_gmail, "connect", lambda settings, login=False: gmail if login else 1 / 0)
+
+    def no_db(*a, **k):
+        raise AssertionError("the database was opened")
+    monkeypatch.setattr(db, "connect", no_db)
+    send.main(["--test-to-self"])
+    assert gmail.subjects == ["InternPilot test"] and "test mail sent" in capsys.readouterr().out
 
 
 # ---- one database, sent log, stuck mails, mode gate

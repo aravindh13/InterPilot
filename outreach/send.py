@@ -3,9 +3,11 @@
     python -m outreach.send            # dry-run: writes out/outbox/*.md, sends nothing
     python -m outreach.send --clear-pause
 
-No AI agent can reach this file. The Gmail client is given to run() from outside; Phase 7 has
-only a fake one (tests), real Gmail comes in Phase 9. A test reads every other module and fails
-if one of them can send or sets a mail to `sending` / `sent`.
+    python -m outreach.send --test-to-self   # one mail to my own address; no database
+
+No AI agent can reach this file. The Gmail client is given to run() from outside (the real one is
+outreach/gmail.py, made in main(); tests use a fake). A test reads every other module and fails
+if one of them can send, imports the Gmail client or sets a mail to `sending` / `sent`.
 
 Guards, cheapest first; any "no" ends the run, not just one mail:
   1 lock out/send.lock   2 MODE   3 PAUSE   4 Mon-Fri 9:30-11:30 IST   5 bounce rate over 5%,
@@ -32,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from pathlib import Path
 
-from outreach import approve, db
+from outreach import approve, db, write
 from outreach.config import ROOT
 from outreach.find import norm_name, site_key
 from outreach.log import IST, log
@@ -456,18 +458,50 @@ def _gmail_failed(conn: sqlite3.Connection, mail_id: int, why: str) -> str:
     return f"Gmail error: mail {mail_id} is stuck (check the Sent folder), paused"
 
 
+TEST_SUBJECT = "InternPilot test"
+TEST_TEXT = ("Hi,\n\nThis is a test of the InternPilot sender, sent only to my own address. "
+             "Check the line breaks, the resume link and the signature below. "
+             "No company was mailed.")
+
+
+def send_test_mail(settings, profile: dict, strategy, gmail) -> str:
+    """One mail to my own address (profile.yaml code_only.email, no other). Ignores MODE, the
+    company list, the daily limit and the time window; touches no database. Built like a real
+    mail (write.assemble), so line breaks, resume link, opt-out line and signature are real."""
+    if settings.pause:
+        return "stopped: PAUSE=true in .env"
+    to = (profile.get("code_only") or {}).get("email")
+    if not to:
+        return "stopped: no email in profile.yaml (code_only: email)"
+    body, not_ready = write.assemble(TEST_TEXT, strategy.fields[0], profile)
+    gmail.send(to=to, subject=TEST_SUBJECT, body=body)
+    return f"test mail sent to {to}" + (f" (note: {not_ready})" if not_ready else "")
+
+
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
-    from outreach import clean
+    from outreach import clean, gmail
     from outreach.config import ROOT, load_profile, load_settings
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
     p = argparse.ArgumentParser(prog="python -m outreach.send")
     p.add_argument("--clear-pause", action="store_true",
                    help="remove the pause flag written by code (not PAUSE=true in .env)")
+    p.add_argument("--test-to-self", action="store_true",
+                   help="send one test mail to my own address (logs in the first time); "
+                        "no database, any mode")
     args = p.parse_args(argv)
     settings = load_settings()
+    if args.test_to_self:
+        try:
+            profile = load_profile(ROOT / "private" / "profile.yaml")
+            strategy = load_strategy(ROOT / "private" / "strategy.yaml", profile)
+            print(send_test_mail(settings, profile, strategy,
+                                 gmail.connect(settings, login=True)))
+        except (StrategyError, FileNotFoundError, gmail.NoLogin, GmailError) as e:
+            print(f"stopped: {e}")
+        return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     if args.clear_pause:
@@ -483,11 +517,16 @@ def main(argv: list[str] | None = None) -> None:
         print(f"stopped: {e}")
         return
     version = profile_version(profile, strategy)
+    try:
+        client = None if settings.mode == "dry-run" else gmail.connect(settings)
+    except gmail.NoLogin as e:
+        print(f"stopped: {e}")
+        return
     if settings.mode in ("semi", "auto"):
         done = approve.auto_approve(conn, settings.mode, version)
         print(f"{len(done)} mails approved by code ({settings.mode} mode; mails with a warning "
               "wait for you)")
-    rep = run(conn, load_settings, None, rules=rules, out_dir=settings.db_path.parent,
+    rep = run(conn, load_settings, client, rules=rules, out_dir=settings.db_path.parent,
               version=version, clock=lambda: datetime.now(IST))
     log("send", path=settings.log_path, mode=rep.mode, sent=len(rep.sent),
         skipped=len(rep.skipped), stopped=rep.stopped, stuck=rep.stuck)

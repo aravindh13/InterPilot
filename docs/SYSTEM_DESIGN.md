@@ -383,7 +383,7 @@ As built in Phase 7:
 - dry-run changes nothing: it writes `out/outbox/<mail id>.md` with the guards that would have
   stopped the mail in real use.
 - `python -m outreach.send --clear-pause` removes the pause flag written by code.
-- There is no Gmail client yet; outside dry-run the command stops (Phase 9).
+- Outside dry-run `main()` makes the Gmail client (`outreach/gmail.py`, Phase 9); without a saved login it stops.
 - Approval (`approve.py`) saves `mails.approved_hash` and `approved_at`; a database trigger refuses
   `approved` or `sending` without the hash. Any text change takes the approval away.
 - The resume link (`strategy --resume-link URL [--field ID]`) is not part of the profile version.
@@ -404,6 +404,17 @@ As built after Phase 7 (safety gaps):
 - Mode gate (`approve.mode_problem`): `semi` needs 20 mails sent and at most 2 of the first 20 sent
   fixed by hand; `auto` also needs 50 sent. `send.run` and `auto_approve` both check it;
   `status` shows what is missing. The first 20 sent count as the review ones (no per-mail mode).
+
+As built in Phase 9 (real Gmail):
+- `outreach/gmail.py` is the real client: scope `gmail.send` only, plain text, no From header (Gmail
+  uses the logged-in account), one HTTPS call. Only `send.py` imports it (test).
+- First login opens the browser (`python -m outreach.send --test-to-self`); the token is saved in
+  `private/gmail_token.json` and is never printed or logged. A normal run never opens a browser: with
+  no usable login it stops and says so. Google expires the login after 7 days while the consent
+  screen is in "Testing".
+- `--test-to-self` sends one mail "InternPilot test" to `profile.yaml code_only.email` only, in any
+  mode, ignoring the company list, daily limit and time window; it stops for `PAUSE=true`, and never
+  opens the database or the sent log.
 
 ### 3.6 Reading websites (`read.py`)
 - `urllib.robotparser` (standard library) before every URL. Disallowed = skip page.
