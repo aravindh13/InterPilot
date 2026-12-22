@@ -1,0 +1,488 @@
+"""Phase 7B: the dashboard (R14). TestClient, a temporary folder and database, fake steps.
+
+Nothing here opens the real tracker.db, reads .env or calls an AI or Gmail.
+"""
+
+import re
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from outreach import db, run
+from outreach.config import Settings
+from outreach.dashboard import app as dash
+from outreach.tests.fakes import BODY, seed
+
+HOME = "http://127.0.0.1:8765"
+HX = {"HX-Request": "true", "Sec-Fetch-Site": "same-origin"}
+PROFILE = """\
+# Facts about Aravind (a comment that must survive)
+name: Aravind
+code_only:
+  email: me@example.com
+  phone: "9999911111"
+skills: [Python]
+projects:
+  - {name: Agent Planner, details: Built an AI trip planner.}
+"""
+KEY = "sk-ant-SECRET-VALUE-0123456789"
+
+
+class Env:
+    def __init__(self, tmp_path, **settings):
+        (tmp_path / "private").mkdir()
+        (tmp_path / "private" / "profile.yaml").write_text(PROFILE, encoding="utf-8")
+        self.root = tmp_path
+        self.settings = Settings(db_path=tmp_path / "out" / "tracker.db",
+                                 log_path=tmp_path / "out" / "log.jsonl", **settings)
+        self.steps = lambda conn, ctx, on_step=None: {}
+        self.ai = None
+        self.app = dash.create_app(
+            lambda: self.settings, tmp_path, ctx_builder=lambda s, c: SimpleNamespace(),
+            run_steps=lambda *a, **kw: self.steps(*a, **kw),
+            ai_factory=lambda s, c: self.ai, refresh_deps=lambda s, c: None)
+        self.client = TestClient(self.app, base_url=HOME)
+        self.conn = db.connect(self.settings.db_path)
+
+    def get(self, url, **kw):
+        return self.client.get(url, **kw)
+
+    def post(self, url, **kw):
+        return self.client.post(url, headers=HX, **kw)
+
+    def wait(self):
+        t = getattr(self.app.state, "thread", None)
+        if t:
+            t.join(10)
+            assert not t.is_alive()
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+def add_fact(conn, url, quote="We build agents for banks every day"):
+    """A fact the Writer saw: its quote must be in one of the company's own sentences."""
+    with conn:
+        conn.execute("INSERT INTO sentences (company_id, url, text, score) VALUES (1, ?, ?, 1)",
+                     (url, quote + "."))
+        conn.execute("INSERT INTO facts (company_id, text, quote, url) VALUES (1, 'builds agents', "
+                     "?, ?)", (quote, url))
+
+
+def status_of(env, mid=1):
+    return env.conn.execute("SELECT status, approved_hash FROM mails WHERE id = ?",
+                            (mid,)).fetchone()
+
+
+# ---------------------------------------------------------------- the 5 screens, PAUSE everywhere
+
+@pytest.mark.parametrize("url", ["/", "/review", "/companies", "/profile", "/results"])
+def test_every_screen_opens_and_has_pause_and_the_mode(env, url):
+    r = env.get(url)
+    assert r.status_code == 200
+    assert 'hx-post="/pause"' in r.text and "MODE: <b>dry-run</b>" in r.text
+    assert r.headers["content-security-policy"] == "default-src 'self'; frame-ancestors 'none'"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_static_files_are_saved_locally_and_modules_load(env):
+    js = env.get("/static/orb-status.js")
+    assert js.status_code == 200 and "javascript" in js.headers["content-type"]
+    assert env.get("/static/vendor/htmx/htmx.min.js").status_code == 200
+    assert "http" not in re.sub(r"http://127|https?://[^\"' ]*w3\.org[^\"' ]*", "",
+                                env.get("/").text.split("<main>")[0])    # no CDN in the head
+
+
+# ---------------------------------------------------------------- Host and other websites
+
+def test_wrong_host_gets_400(tmp_path):
+    e = Env(tmp_path)
+    for host in ("evil.example", "127.0.0.1:9999", "localhost.evil.example:8765"):
+        c = TestClient(e.app, base_url=f"http://{host}")
+        assert c.get("/").status_code == 400
+    assert TestClient(e.app, base_url="http://localhost:8765").get("/").status_code == 200
+
+
+@pytest.mark.parametrize("headers", [
+    {},                                                       # no HX-Request
+    {"HX-Request": "true"},                                   # no proof of the same site
+    {"HX-Request": "true", "Sec-Fetch-Site": "cross-site"},
+    {"HX-Request": "true", "Origin": "http://evil.example"},
+    {"Sec-Fetch-Site": "same-origin"},                        # a plain form post, no HX-Request
+])
+def test_a_change_from_another_site_gets_403_and_changes_nothing(env, headers):
+    (mid,) = seed(env.conn)
+    r = env.client.post(f"/review/{mid}/approve", headers=headers)
+    assert r.status_code == 403
+    assert env.client.post("/pause", headers=headers).status_code == 403
+    assert status_of(env)["status"] == "passed"
+    assert db.pause_reason(env.conn, env.settings) is None
+
+
+def test_own_origin_is_accepted_and_get_never_changes_anything(env):
+    seed(env.conn)
+    assert env.client.post("/pause", headers={"HX-Request": "true",
+                                              "Origin": HOME}).status_code == 200
+    db.clear_pause(env.conn)
+    for url in ("/", "/review", "/companies", "/results", "/run/status", "/resume/status",
+                "/review/1/edit", "/pause", "/run"):
+        env.get(url)
+    assert db.pause_reason(env.conn, env.settings) is None
+    assert status_of(env)["status"] == "passed" and not env.app.state.run.running
+
+
+# ---------------------------------------------------------------- approve, never send
+
+def test_approve_sets_approved_and_sends_nothing(env):
+    (mid,) = seed(env.conn)
+    r = env.post(f"/review/{mid}/approve")
+    assert "Approved. Nothing was sent." in r.text
+    row = status_of(env)
+    assert row["status"] == "approved" and row["approved_hash"]
+    assert env.conn.execute("SELECT COUNT(*) FROM mails WHERE status IN "
+                            "('sending','sent')").fetchone()[0] == 0
+    assert not (env.root / "out" / "outbox").exists()
+    assert "No mails are waiting" in r.text         # the next mail (none left) is shown
+
+
+def test_no_dashboard_file_imports_send_or_gmail_or_writes_sql():
+    folder = Path(dash.__file__).parent
+    files = [p for p in folder.rglob("*") if p.suffix in (".py", ".html", ".js")
+             and "vendor" not in p.parts]
+    assert len(files) > 10
+    bad_import = re.compile(r"outreach\.send|from outreach import[^\n]*\bsend\b|outreach\.gmail"
+                            r"|\bgmail\b\s*,|import[^\n]*\bgmail\b|google|smtplib")
+    bad_sql = re.compile(r"\b(INSERT|UPDATE|DELETE)\b")
+    for p in files:
+        text = p.read_text(encoding="utf-8")
+        if p.suffix == ".py":
+            # the words in comments and strings of this file's own docstring are fine
+            text = re.sub(r'""".*?"""', "", text, flags=re.S)
+            assert not bad_import.search(re.sub(r"gmail_login|gmail_token_file", "", text)), p.name
+        assert not bad_sql.search(text.replace("INSERT/UPDATE", "")), p.name
+        assert not re.search(r"status\s*=\s*'(sending|sent)'", text), p.name
+
+
+def test_red_warning_needs_a_clear_yes(env):
+    (mid,) = seed(env.conn, warnings=["RED: the number 40 is not in a fact"])
+    page = env.get("/review").text
+    assert 'name="red_ok"' in page and "required" in page
+    assert "not approved" not in env.post(f"/review/{mid}/approve").text
+    assert status_of(env)["status"] == "passed"                  # no yes: refused
+    r = env.post(f"/review/{mid}/approve", data={"red_ok": "yes"})
+    assert status_of(env)["status"] == "approved" and "Approved" in r.text
+
+
+def test_reject_needs_a_reason(env):
+    (mid,) = seed(env.conn)
+    assert "reason is needed" in env.post(f"/review/{mid}/reject", data={"reason": " "}).text
+    assert status_of(env)["status"] == "passed"
+    env.post(f"/review/{mid}/reject", data={"reason": "wrong company"})
+    assert status_of(env)["status"] == "rejected"
+
+
+def test_review_page_has_the_keys_and_the_facts_next_to_the_mail(env):
+    (mid,) = seed(env.conn)
+    add_fact(env.conn, "https://co1.example/about")
+    page = env.get("/review").text
+    for key in ("btn-approve", "btn-edit", "btn-reject", "reject-reason"):
+        assert f'id="{key}"' in page
+    assert "We build agents for banks every day" in page
+    assert 'href="https://co1.example/about" rel="noopener noreferrer"' in page
+    assert "a@co1.example" in page and "https://co1.example/team" in page
+    keys = env.get("/static/keys.js").text
+    assert all(f'"{k}"' in keys or f"{k}:" in keys for k in "are")
+
+
+def test_a_javascript_link_is_text_not_a_link(env):
+    (mid,) = seed(env.conn)
+    add_fact(env.conn, "javascript:alert(1)")
+    page = env.get("/review").text
+    assert "javascript:alert(1)" in page and 'href="javascript' not in page
+
+
+# ---------------------------------------------------------------- edit
+
+def test_editing_an_approved_mail_removes_the_approval_and_checks_again(env):
+    (mid,) = seed(env.conn, status="approved")
+    assert status_of(env)["status"] == "approved"
+    assert "Subject:" in env.get(f"/review/{mid}/edit").text
+    new = "Subject: Paid intern\n\n" + BODY.replace("Hi team", "Hello team")
+    r = env.post(f"/review/{mid}/edit", data={"text": new})
+    row = env.conn.execute("SELECT status, approved_hash, body, warnings, fixed_by_hand FROM "
+                           "mails WHERE id = ?", (mid,)).fetchone()
+    assert row["status"] == "passed" and row["approved_hash"] is None
+    assert "Hello team" in row["body"] and row["fixed_by_hand"] == 1
+    assert "approval removed" in r.text
+    # the checks run again: removing the opt-out line gives a RED warning
+    bad = "Subject: Paid intern\n\n" + BODY.replace("If this isn't for you, reply no and I won't "
+                                                    "write again.", "Bye")
+    env.post(f"/review/{mid}/edit", data={"text": bad})
+    assert "RED" in env.conn.execute("SELECT warnings FROM mails WHERE id = 1").fetchone()[0]
+
+
+def test_a_bad_edit_is_refused_with_the_reason(env):
+    (mid,) = seed(env.conn)
+    r = env.post(f"/review/{mid}/edit", data={"text": "no subject line\n\nbody"})
+    assert "must start with" in r.text and "<textarea" in r.text
+
+
+# ---------------------------------------------------------------- Run today
+
+def test_a_second_run_today_is_refused_and_the_lock_is_freed(env):
+    gate, started = threading.Event(), threading.Event()
+
+    def steps(conn, ctx, on_step=None):
+        on_step("scout")
+        started.set()
+        gate.wait(10)
+        return {}
+    env.steps = steps
+    assert "refused" not in env.post("/run").text
+    assert started.wait(10)
+    assert (env.root / "out" / "run.lock").exists()
+    assert "already going" in env.post("/run").text
+    assert 'data-step="scout"' in env.get("/run/status").text
+    gate.set()
+    env.wait()
+    assert not (env.root / "out" / "run.lock").exists()
+    assert not env.app.state.run.running
+    assert "already going" not in env.post("/run").text      # a new run may start now
+    env.wait()
+
+
+def test_a_terminal_run_holds_the_same_lock(env):
+    from datetime import datetime
+    db.acquire_lock(env.root / "out" / "run.lock", datetime.now())
+    r = env.post("/run")
+    assert "run.lock" in r.text and not env.app.state.run.running
+
+
+def test_the_run_panel_shows_the_real_step_and_count(env):
+    st = env.app.state.run
+    st.running, st.step, st.done, st.total = True, "scout", 3, 12
+    html = env.get("/run/status").text
+    assert 'data-step="scout"' in html and "Scoring: 3 of 12" in html
+    st.running, st.step, st.last_error = False, "error", "RuntimeError: boom"
+    assert "Last error: RuntimeError: boom" in env.get("/run/status").text
+    st.step, st.last_error = "done", None
+
+
+def add_companies(conn, n):
+    for i in range(n):
+        db.add_company(conn, f"Co{i}", f"co{i}.example", "test")
+
+
+def stepper(env, seen):
+    """A fake step that does what every real one does: db.run_step over the rows."""
+    def steps(conn, ctx, on_step=None):
+        on_step("clean")
+
+        def work(row):
+            seen.append(row["id"])
+            if len(seen) == 1:
+                env.after_first()
+        return {"clean": db.run_step(conn, "new", "cleaned", work)}
+    return steps
+
+
+def test_stop_then_continue_has_no_duplicates(env):
+    add_companies(env.conn, 4)
+    seen = []
+    env.steps = stepper(env, seen)
+    env.after_first = env.app.state.run.stop.set          # "Stop" pressed during company 1
+    env.post("/run")
+    env.wait()
+    assert seen == [1]                                    # it finished the one it was on
+    assert env.conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'cleaned'"
+                            ).fetchone()[0] == 1
+    assert "Press Run today to continue" in env.app.state.run.result
+    env.after_first = lambda: None
+    env.post("/run")
+    env.wait()
+    assert sorted(seen) == [1, 2, 3, 4] and len(seen) == len(set(seen))
+    assert (env.root / "out" / "review.md").exists()
+
+
+def test_the_stop_button_sets_the_flag(env):
+    env.app.state.run.running, env.app.state.run.step = True, "scout"
+    assert "(stopping)" in env.post("/run/stop").text
+    env.app.state.run.running, env.app.state.run.step = False, "done"
+    env.app.state.run.stop.clear()
+
+
+def test_pause_stops_the_job_before_the_next_company(env):
+    add_companies(env.conn, 3)
+    seen = []
+    env.steps = stepper(env, seen)
+    env.after_first = lambda: env.post("/pause")          # PAUSE pressed while company 1 works
+    env.post("/run")
+    env.wait()
+    assert seen == [1]                                    # company 1 finished, 2 never started
+    assert env.app.state.run.step == "paused"
+    assert env.conn.execute("SELECT stage FROM companies WHERE id = 2").fetchone()[0] == "new"
+    assert db.pause_reason(env.conn, env.settings) == "paused from dashboard"
+
+
+def test_pause_from_env_is_shown_and_cannot_be_cleared_here(tmp_path):
+    e = Env(tmp_path, pause=True)
+    page = e.get("/").text
+    assert "PAUSED: PAUSE=true in .env" in page and "hx-post=\"/unpause\"" not in page
+    e.post("/unpause")
+    assert "PAUSED" in e.get("/").text
+
+
+def test_unpause_asks_first_and_clears_only_the_flag(env):
+    env.post("/pause")
+    page = env.get("/").text
+    assert "hx-confirm" in page and "paused from dashboard" in page
+    env.post("/unpause")
+    assert db.pause_reason(env.conn, env.settings) is None
+
+
+def test_a_crash_in_a_step_is_shown_and_frees_the_lock(env):
+    def boom(conn, ctx, on_step=None):
+        raise RuntimeError("no internet")
+    env.steps = boom
+    env.post("/run")
+    env.wait()
+    assert env.app.state.run.last_error == "RuntimeError: no internet"
+    assert not (env.root / "out" / "run.lock").exists()
+
+
+# ---------------------------------------------------------------- keys and mode
+
+def test_keys_show_set_or_missing_and_never_the_value(tmp_path):
+    e = Env(tmp_path, anthropic_api_key=KEY, mode="review")
+    for url in ("/", "/review", "/companies", "/profile", "/results", "/resume"):
+        assert KEY not in e.get(url).text and "SECRET-VALUE" not in e.get(url).text
+    home = e.get("/").text
+    assert re.search(r"anthropic_api_key</td><td class=\"yes\">set<", home)
+    assert re.search(r"groq_api_key</td><td class=\"no\">missing<", home)
+    assert "MODE: <b>review</b>" in home
+
+
+def test_there_is_no_route_that_changes_the_mode_or_reads_env(env):
+    paths = {getattr(r, "path", "") for r in env.app.routes}
+    assert not [p for p in paths if "mode" in p or "env" in p or "settings" in p]
+    assert env.post("/mode", data={"mode": "auto"}).status_code in (404, 405)
+    assert env.post("/settings", data={"mode": "auto"}).status_code in (404, 405)
+    assert env.settings.mode == "dry-run"
+    src = Path(dash.__file__).read_text(encoding="utf-8")
+    assert "dotenv" not in src and '".env"' not in src
+
+
+# ---------------------------------------------------------------- website text is text
+
+XSS = "<script>alert(1)</script>"
+
+
+def test_website_text_is_always_shown_as_text(env):
+    (mid,) = seed(env.conn)
+    with env.conn:
+        env.conn.execute("UPDATE companies SET name = ?, reason = ?, website = ? WHERE id = 1",
+                         (f"Co {XSS}", XSS, "javascript:" + XSS))
+        env.conn.execute("INSERT INTO sentences (company_id, url, text, score) VALUES "
+                         "(1, 'https://x.example/a', ?, 1)", (XSS,))
+        env.conn.execute("INSERT INTO facts (company_id, text, quote, url) VALUES (1, 't', ?, "
+                         "'https://x.example/b')", (f"We build {XSS} things for banks",))
+        env.conn.execute("UPDATE mails SET body = body || ?, warnings = ? WHERE id = 1",
+                         (XSS, f'["yellow: {XSS}"]'))
+    for url in ("/review", "/companies", "/"):
+        page = env.get(url).text
+        assert XSS not in page, url
+        assert "&lt;script&gt;" in page or url == "/", url
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in env.get("/companies").text
+    assert "<script>alert" not in env.get("/review").text
+    assert 'href="javascript' not in env.get("/companies").text
+
+
+def test_templates_never_use_safe_or_inline_scripts():
+    for p in (Path(dash.__file__).parent / "templates").glob("*.html"):
+        text = p.read_text(encoding="utf-8")
+        assert "|safe" not in text and "| safe" not in text and "autoescape" not in text, p.name
+        assert "hx-on" not in text and not re.search(r"<script(?![^>]*\bsrc=)", text), p.name
+        assert not re.search(r"\sstyle=|\sonclick=", text), p.name
+
+
+# ---------------------------------------------------------------- companies, home, results
+
+def test_release_a_held_company_with_a_note(env):
+    cid = db.add_company(env.conn, "Held Co", "held.example", "test")
+    db.move(env.conn, cid, "cleaned")
+    db.hold(env.conn, cid, "needs a look")
+    page = env.get("/companies").text
+    assert "needs a look" in page and "Release" in page
+    assert "needs a note" in env.post(f"/companies/{cid}/release",
+                                      data={"to_stage": "cleaned", "note": " "}).text
+    assert "released" in env.post(f"/companies/{cid}/release",
+                                  data={"to_stage": "cleaned", "note": "checked by hand"}).text
+    assert env.conn.execute("SELECT stage FROM companies WHERE id = ?", (cid,)
+                            ).fetchone()[0] == "cleaned"
+
+
+def test_companies_search_and_stage_filter(env):
+    add_companies(env.conn, 3)
+    assert "Co1" in env.get("/companies?q=co1").text and "Co2" not in env.get("/companies?q=co1").text
+    assert "No companies match" in env.get("/companies?stage=held").text
+
+
+def test_home_shows_sent_today_the_limit_and_reply_alerts(env):
+    seed(env.conn)
+    with env.conn:
+        env.conn.execute("INSERT INTO events (mail_id, company_id, type, note) VALUES "
+                         "(1, 1, 'reply', 'wants a call')")
+    page = env.get("/").text
+    assert "0 of 5" in page and "Reply today" in page
+    assert "Co1</b> wrote back" in page
+    assert "I answered" in page
+    env.post("/companies/1/answered")
+    assert "No reply is waiting" in env.get("/").text
+    assert "Mails ready for review: <b>1</b>" in page
+
+
+def test_mark_a_reply_cancels_unsent_mails(env):
+    seed(env.conn, status="approved")
+    assert "1 unsent mails cancelled" in env.post("/companies/1/mark", data={"kind": "reply"}).text
+    assert status_of(env)["status"] == "cancelled"
+    assert "no company" in env.post("/companies/99/mark", data={"kind": "reply"}).text
+
+
+def test_profile_screen_marks_todo_and_targets(env):
+    (env.root / "private" / "profile.yaml").write_text(
+        PROFILE.replace("{name: Agent Planner, details: Built an AI trip planner.}",
+                        "{name: Agent Planner, details: TODO, target_not_achieved: targeting 30%}"),
+        encoding="utf-8")
+    page = env.get("/profile").text
+    assert '<span class="todo">TODO</span>' in page
+    assert "not achieved, never used in mails" in page and "targeting 30%" in page
+    assert not env.post("/profile").status_code == 200
+
+
+def test_results_shows_the_status_numbers(env):
+    seed(env.conn, status="approved")
+    page = env.get("/results").text
+    assert "Bounce rate" in page and "Reply rate" in page and "Fixed by hand" in page
+    assert "AI tokens" in page
+
+
+def test_home_renders_while_a_run_is_going_and_while_a_refresh_is_going(env):
+    st = env.app.state
+    st.run.running, st.run.step, st.run.done, st.run.total = True, "contact", 2, 9
+    assert "Finding contacts: 2 of 9" in env.get("/").text
+    st.refresh.step = "scores"
+    assert "Refreshing after the new resume: scores" in env.get("/").text
+    st.run.running, st.run.step, st.refresh.step = False, "done", "idle"
+
+
+def test_keys_still_work_after_clicking_a_tick_box_or_button():
+    js = (Path(dash.__file__).parent / "static" / "keys.js").read_text(encoding="utf-8")
+    # only typing fields stop the keys; the RED "yes" tick box keeps the A key working
+    assert "input:not([type=checkbox])" in js and "textarea" in js and "select" in js
+    assert "/^(INPUT" not in js

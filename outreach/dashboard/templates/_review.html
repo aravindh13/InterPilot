@@ -1,0 +1,67 @@
+<div id="review">
+{% if note %}<p class="{{ 'err' if bad else 'okmsg' }}" role="status">{{ note }}</p>{% endif %}
+{% if not m %}
+  <p class="card">No mails are waiting for your review.</p>
+{% else %}
+  {% set red = m.red %}
+  <div class="card">
+    <h2>{{ m.company }} <small>mail {{ m.id }} · company score {{ m.score }}/10 · status {{ m.status }}{% if not editing and total %} · {{ n + 1 }} of {{ total }}{% endif %}</small></h2>
+    <p>To: <b>{{ m.contact_name or '' }}</b>{% if m.role %} ({{ m.role }}){% endif %} &lt;{{ m.email }}&gt;<br>
+       <small>address found by {{ m.found_by or '?' }}, source:
+       {% if m.source_url is http %}<a href="{{ m.source_url }}" rel="noopener noreferrer" target="_blank">{{ m.source_url }}</a>{% else %}{{ m.source_url }}{% endif %}</small></p>
+    {% if m.not_ready %}<p class="err">{{ m.not_ready }}</p>{% endif %}
+    {% if m.warning_list %}
+      <div class="warnbox {{ 'red' if red }}">
+        <b>Warnings ({{ red | length }} RED, {{ m.warning_list | length - m.red | length }} yellow)</b>
+        <ul>{% for w in m.warning_list %}<li class="{{ 'redw' if w.startswith('RED') else 'yellow' }}">{{ w }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+    {% if not editing and m.status == 'passed' %}
+    <div class="actions">
+      <form hx-post="/review/{{ m.id }}/approve" hx-target="#review" hx-swap="outerHTML">
+        {% if red %}<label class="redok"><input type="checkbox" name="red_ok" value="yes" required> Yes: I read the RED warnings and I still approve this mail.</label>{% endif %}
+        <button id="btn-approve" class="good"><kbd>A</kbd> Approve</button>
+      </form>
+      <button id="btn-edit" hx-get="/review/{{ m.id }}/edit" hx-target="#review" hx-swap="outerHTML"><kbd>E</kbd> Edit</button>
+      <form hx-post="/review/{{ m.id }}/reject" hx-target="#review" hx-swap="outerHTML">
+        <input id="reject-reason" name="reason" placeholder="Why reject?" required>
+        <button id="btn-reject" class="danger"><kbd>R</kbd> Reject</button>
+      </form>
+      {% if n + 1 < total %}<a href="/review?n={{ n + 1 }}">Next mail →</a>{% endif %}
+    </div>
+    <p><small>Keys: A approve, E edit, R reject (the cursor must not be in a text box). Approve never sends.</small></p>
+    {% endif %}
+    <div class="cols">
+      <div class="mailbox">
+        {% if editing %}
+          <form hx-post="/review/{{ m.id }}/edit" hx-target="#review" hx-swap="outerHTML">
+            <textarea name="text" rows="20" spellcheck="false">{{ edit_text }}</textarea>
+            <div class="row"><button class="good">Save edit</button> <a href="/review">Cancel</a></div>
+            <small>Saving removes the approval and runs the code checks again.</small>
+          </form>
+        {% else %}
+          <p><b>Subject:</b> {{ m.subject }}</p>
+          <pre class="mail">{{ m.body }}</pre>
+          <p><small>LinkedIn note (you send it by hand):</small></p>
+          <pre class="mail small">{{ m.linkedin_note }}</pre>
+        {% endif %}
+      </div>
+      <aside class="facts">
+        <h3>Facts the writer saw (quote and URL)</h3>
+        {% for f in facts %}
+          <blockquote class="{{ 'used' if loop.index0 == used }}">"{{ f.quote }}"<br>
+            {% if f.url is http %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.url }}</a>{% else %}{{ f.url }}{% endif %}
+            {% if loop.index0 == used %}<br><small>the opener uses this one</small>{% endif %}</blockquote>
+        {% else %}<p>(no facts saved)</p>{% endfor %}
+      </aside>
+    </div>
+  </div>
+{% endif %}
+{% if approved %}
+  <div class="card">
+    <h3>Approved, waiting for <span class="mono">python -m outreach.send</span> ({{ approved | length }})</h3>
+    <ul>{% for a in approved %}<li>mail {{ a.id }}, {{ a.company }}
+      <button hx-get="/review/{{ a.id }}/edit" hx-target="#review" hx-swap="outerHTML">Edit (removes approval)</button></li>{% endfor %}</ul>
+  </div>
+{% endif %}
+</div>

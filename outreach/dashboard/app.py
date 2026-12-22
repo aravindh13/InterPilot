@@ -1,0 +1,521 @@
+"""The local dashboard (SYSTEM_DESIGN.md 3.9, PRD R14). Screens, no rules of its own.
+
+Every button calls the function the matching command calls: approve.*, db.release, mark.*,
+status.report, run.run_today, resume.*. This package never sends and never imports send.py or
+the Gmail client, and it writes nothing to the database itself (a test reads the source).
+It serves 127.0.0.1 only. The page code is async so a request and its sqlite connection stay
+on one thread (ponytail: a slow AI call in the resume upload holds the page; fine for one user).
+"""
+
+import json
+import mimetypes
+import sqlite3
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import yaml
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from outreach import approve, db, llm, mark, resume, run, status
+from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
+from outreach.log import IST, log
+from outreach.strategy import StrategyError, _todo, load_strategy, profile_version
+
+HOST, PORT = "127.0.0.1", 8765          # fixed in code on purpose: never read from settings
+OWN_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+OWN_ORIGINS = {f"http://{h}" for h in OWN_HOSTS}
+HERE = Path(__file__).parent
+CSP = "default-src 'self'; frame-ancestors 'none'"
+mimetypes.add_type("text/javascript", ".js")   # Windows can say text/plain: a module would not load
+
+
+@dataclass
+class Paths:
+    root: Path
+    out: Path
+
+    @property
+    def profile(self): return self.root / "private" / "profile.yaml"
+    @property
+    def strategy(self): return self.root / "private" / "strategy.yaml"
+    @property
+    def resumes(self): return self.root / "private" / "resumes"
+    @property
+    def profile_backups(self): return self.root / "private" / "profile.backups"
+    @property
+    def strategy_backups(self): return self.root / "private" / "strategy.backups"
+    @property
+    def sent_log(self): return self.root / "private" / "sent_log.csv"
+    @property
+    def lock(self): return self.out / "run.lock"
+    @property
+    def snapshot(self): return self.out / "refresh-snapshot"
+
+
+def _is_http(url) -> bool:
+    return isinstance(url, str) and url.lower().startswith(("http://", "https://"))
+
+
+def real_refresh_deps(paths: Paths) -> Callable:
+    """What the refresh needs, built from the real files (tests give their own)."""
+    def build(s, conn) -> resume.RefreshDeps:
+        from outreach import contact, pitches, write
+        pt = pitches.load_pitches(paths.root / "private" / "pitches.yaml")
+        samples = write.load_samples(paths.root / "samples")
+        return resume.RefreshDeps(
+            client=llm.make_provider(s, conn), budget=llm.Budget(s.max_tokens_per_run),
+            profile_path=paths.profile, strategy_path=paths.strategy,
+            strategy_backups=paths.strategy_backups, scout_model=s.scout_model,
+            strategy_model=s.strategy_model, cctx=contact.load_ctx(),
+            wctx_factory=lambda profile, strat: write.WriteCtx(
+                profile, strat, samples, pt, s.writer_model, s.checker_model),
+            contacted_path=paths.root / "private" / "contacted.csv", provider=s.llm_provider)
+    return build
+
+
+def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
+               ctx_builder: Callable | None = None, run_steps: Callable = run.run_all,
+               ai_factory: Callable | None = None, refresh_deps: Callable | None = None,
+               clock: Callable[[], datetime] = lambda: datetime.now(IST)) -> FastAPI:
+    """get_settings, ctx_builder, run_steps, ai_factory and refresh_deps can be replaced
+    (tests give fakes and a temporary folder); the defaults are the real ones."""
+    s0 = get_settings()
+    paths = Paths(Path(root), Path(s0.db_path).parent)
+    ctx_builder = ctx_builder or (lambda s, c: run.build_ctx(s, c, with_client=True))
+    ai_factory = ai_factory or (lambda s, c: llm.make_provider(s, c))
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    templates = Jinja2Templates(directory=HERE / "templates")   # autoescape is on for .html
+    templates.env.tests["http"] = _is_http
+    refresh_deps = refresh_deps or real_refresh_deps(paths)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+    init = db.connect(s0.db_path)
+    db.init_db(init)
+    init.close()
+
+    state = app.state
+    state.run = run.RunState()
+    state.run_lock = threading.Lock()
+    state.refresh = resume.RefreshState()
+    state.pending = None            # the resume review waiting for Save (in memory: lost on restart)
+    state.saved = None              # what the last Save did (for the token estimate, Undo)
+    state.paths = paths
+
+    # ------------------------------------------------------------ security
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        if request.headers.get("host", "") not in OWN_HOSTS:
+            return PlainTextResponse("bad host", status_code=400)
+        if request.method not in ("GET", "HEAD"):
+            h = request.headers
+            site = h.get("sec-fetch-site")
+            same = site == "same-origin" if site else h.get("origin") in OWN_ORIGINS
+            if h.get("hx-request") != "true" or not same:
+                return PlainTextResponse("refused: not from this page", status_code=403)
+        resp = await call_next(request)
+        resp.headers["Content-Security-Policy"] = CSP
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+    @app.get("/favicon.ico")
+    async def favicon():
+        return Response(status_code=204)      # no icon: stops a 404 line in the browser console
+
+    # ------------------------------------------------------------ helpers
+    def conn_of() -> sqlite3.Connection:
+        return db.connect(get_settings().db_path)
+
+    def version_of():
+        try:
+            p = load_profile(paths.profile)
+            return profile_version(p, load_strategy(paths.strategy, p))
+        except (StrategyError, FileNotFoundError, yaml.YAMLError):
+            return None
+
+    def links_of() -> set[str] | None:
+        try:
+            return {f.resume_link for f in load_strategy(paths.strategy,
+                                                         load_profile(paths.profile)).fields}
+        except (StrategyError, FileNotFoundError, yaml.YAMLError):
+            return None
+
+    def page(request: Request, conn, name: str, active: str = "", status_code: int = 200,
+             **data) -> HTMLResponse:
+        s = get_settings()
+        return templates.TemplateResponse(request, name, {
+            "active": active, "mode": s.mode, "pause": db.pause_reason(conn, s),
+            "env_pause": s.pause, **data}, status_code=status_code)
+
+    def msg(request, text: str, bad: bool = False) -> HTMLResponse:
+        return templates.TemplateResponse(request, "_msg.html", {"text": text, "bad": bad})
+
+    # ------------------------------------------------------------ pause (every screen)
+    @app.post("/pause")
+    async def pause(request: Request):
+        conn = conn_of()
+        try:
+            db.set_pause(conn, "paused from dashboard")
+            log("pause", path=get_settings().log_path, by="dashboard")
+            return page(request, conn, "_pause.html")
+        finally:
+            conn.close()
+
+    @app.post("/unpause")
+    async def unpause(request: Request):
+        conn = conn_of()
+        try:
+            s = get_settings()
+            if not s.pause:            # PAUSE=true in .env cannot be cleared from here
+                db.clear_pause(conn)
+                log("unpause", path=s.log_path, by="dashboard")
+            return page(request, conn, "_pause.html")
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------ Home
+    @app.get("/", response_class=HTMLResponse)
+    async def home(request: Request):
+        conn, s = conn_of(), get_settings()
+        try:
+            rep = status.report(conn, s, clock(), version_of())
+            try:
+                fields = [(f.name, f.resume_link) for f in load_strategy(
+                    paths.strategy, load_profile(paths.profile)).fields]
+            except (StrategyError, FileNotFoundError, yaml.YAMLError):
+                fields = []
+            keys = {k: getattr(s, k) is not None for k in KEY_FIELDS}     # set / missing only
+            keys["gmail_login"] = Path(s.gmail_token_file).exists()
+            return page(request, conn, "home.html", "home", rep=rep, keys=keys,
+                        fields=fields, summary=run.summary(conn), run=state.run,
+                        refresh=state.refresh,
+                        lock=paths.lock.exists(), pending=state.pending is not None)
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------ Run today
+    def _job(kind: str):
+        """Runs in a thread with its own connection; unlocks out/run.lock at the end."""
+        s = get_settings()
+        conn = db.connect(s.db_path)
+        try:
+            if kind == "run":
+                try:
+                    ctx = ctx_builder(s, conn)
+                except Exception as e:
+                    state.run.step, state.run.last_error = "error", f"{type(e).__name__}: {e}"
+                    state.run.result, state.run.running = "Could not start.", False
+                    return
+                run.run_today(conn, ctx, state.run, paths.out, clock(),
+                              pause_check=lambda: db.pause_reason(conn, get_settings()),
+                              steps=run_steps)
+            else:
+                deps = refresh_deps(s, conn)
+                resume.refresh(conn, deps, state.refresh, paths.snapshot)
+        finally:
+            conn.close()
+            db.unlock(paths.lock)
+            state.run.running = False
+
+    def start(kind: str) -> str | None:
+        """Why it cannot start, or None. One job at a time, here and in the terminal (lock)."""
+        with state.run_lock:
+            if state.run.running:
+                return "A run is already going."
+            if not db.acquire_lock(paths.lock, clock()):
+                return "Another run holds out/run.lock (a terminal run?). If none is going, delete the file."
+            state.run.running = True
+            state.run.stop.clear()
+            if kind == "run":
+                state.run.step, state.run.done, state.run.total = "clean", 0, 0
+            else:
+                state.refresh.step, state.refresh.error, state.refresh.summary = "strategy", None, {}
+            state.thread = threading.Thread(target=_job, args=(kind,), daemon=True)
+            state.thread.start()
+        return None
+
+    def run_panel(request: Request, note: str | None = None):
+        return templates.TemplateResponse(request, "_run.html", {
+            "run": state.run, "note": note, "lock": paths.lock.exists(),
+            "refresh": state.refresh})
+
+    @app.post("/run")
+    async def run_today(request: Request):
+        return run_panel(request, start("run"))
+
+    @app.post("/run/stop")
+    async def run_stop(request: Request):
+        state.run.stop.set()
+        return run_panel(request)
+
+    @app.get("/run/status")
+    async def run_status(request: Request):
+        return run_panel(request)
+
+    # ------------------------------------------------------------ Review mails
+    def review_ctx(conn, n: int = 0, note: str | None = None, bad=False,
+                   edit_id: int | None = None) -> dict:
+        items = approve.queue(conn)
+        n = min(max(n, 0), max(len(items) - 1, 0))
+        m = items[n] if items else None
+        if edit_id is not None:
+            m = approve.load(conn, edit_id) or m
+        facts, used = approve.facts_of(conn, m) if m else ([], None)
+        if m:
+            m["red"] = [w for w in m["warning_list"] if w.startswith("RED")]
+        approved = [approve.load(conn, r["id"]) for r in conn.execute(
+            "SELECT id FROM mails WHERE status = 'approved' ORDER BY id")]
+        return {"m": m, "n": n, "total": len(items), "facts": facts, "used": used, "note": note,
+                "bad": bad, "editing": edit_id is not None, "approved": approved,
+                "edit_text": approve.edit_text(m) if m and edit_id is not None else ""}
+
+    def review_panel(request: Request, conn, *a, **kw):
+        return templates.TemplateResponse(request, "_review.html", review_ctx(conn, *a, **kw))
+
+    @app.get("/review", response_class=HTMLResponse)
+    async def review(request: Request, n: int = 0):
+        conn = conn_of()
+        try:
+            return page(request, conn, "review.html", "review", **review_ctx(conn, n))
+        finally:
+            conn.close()
+
+    async def _act(request: Request, mail_id: int, fn: Callable, ok: str, edit_back=False):
+        conn = conn_of()
+        try:
+            note, bad = ok, False
+            try:
+                note = fn(conn, await request.form()) or ok
+            except (approve.Refused, ValueError) as e:
+                note, bad = str(e), True
+            return review_panel(request, conn, 0, note, bad,
+                                edit_id=mail_id if (bad and edit_back) else None)
+        finally:
+            conn.close()
+
+    @app.post("/review/{mail_id}/approve")
+    async def do_approve(request: Request, mail_id: int):
+        def go(conn, form):
+            approve.approve(conn, mail_id, version_of(), red_ok=form.get("red_ok") == "yes")
+            log("approve", path=get_settings().log_path, mail_id=mail_id, by="dashboard")
+        return await _act(request, mail_id, go, "Approved. Nothing was sent.")
+
+    @app.post("/review/{mail_id}/reject")
+    async def do_reject(request: Request, mail_id: int):
+        return await _act(request, mail_id, lambda c, f: approve.reject(
+            c, mail_id, str(f.get("reason", ""))), "Rejected.")
+
+    @app.get("/review/{mail_id}/edit")
+    async def edit_form(request: Request, mail_id: int):
+        conn = conn_of()
+        try:
+            return review_panel(request, conn, 0, edit_id=mail_id)
+        finally:
+            conn.close()
+
+    @app.post("/review/{mail_id}/edit")
+    async def do_edit(request: Request, mail_id: int):
+        def go(conn, form):
+            subject, body = approve.parse_edit(str(form.get("text", "")))
+            res = approve.apply_edit(conn, mail_id, subject, body, links_of())
+            return ("Changed: approval removed, code checks run again. It needs A again."
+                    if res["changed"] else "No change.")
+        return await _act(request, mail_id, go, "Changed.", edit_back=True)
+
+    # ------------------------------------------------------------ Companies
+    @app.get("/companies", response_class=HTMLResponse)
+    async def companies(request: Request, q: str = "", stage: str = ""):
+        conn = conn_of()
+        try:
+            rows = conn.execute(
+                "SELECT c.*, (SELECT COUNT(*) FROM pages p WHERE p.company_id = c.id) AS n_pages "
+                "FROM companies c WHERE (? = '' OR c.stage = ?) AND (? = '' OR c.name LIKE ? "
+                "OR c.domain LIKE ?) ORDER BY c.id DESC LIMIT 200",
+                (stage, stage, q, f"%{q}%", f"%{q}%")).fetchall()
+            sentences = {r["id"]: conn.execute(
+                "SELECT url, text FROM sentences WHERE company_id = ? ORDER BY score DESC LIMIT 5",
+                (r["id"],)).fetchall() for r in rows}
+            return page(request, conn, "companies.html", "companies", rows=rows, q=q, stage=stage,
+                        sentences=sentences, stages=run.STAGES, to_stages=sorted(db.RELEASE_TO),
+                        note=None)
+        finally:
+            conn.close()
+
+    @app.post("/companies/{cid}/release")
+    async def release(request: Request, cid: int):
+        conn, form = conn_of(), await request.form()
+        try:
+            try:
+                db.release(conn, cid, str(form.get("to_stage", "")), str(form.get("note", "")))
+                log("release", path=get_settings().log_path, company_id=cid, by="dashboard")
+                return msg(request, f"Company {cid} released.")
+            except ValueError as e:
+                return msg(request, str(e), True)
+        finally:
+            conn.close()
+
+    @app.post("/companies/{cid}/mark")
+    async def do_mark(request: Request, cid: int):
+        conn, form = conn_of(), await request.form()
+        try:
+            try:
+                res = mark.mark(conn, str(form.get("kind", "")), cid, str(form.get("note", "")))
+                log("mark", path=get_settings().log_path, company_id=cid, by="dashboard", **res)
+                return msg(request, f"Marked. {res['cancelled']} unsent mails cancelled."
+                           + (f" PAUSED: {res['paused']}" if res["paused"] else ""))
+            except ValueError as e:
+                return msg(request, str(e), True)
+        finally:
+            conn.close()
+
+    @app.post("/companies/{cid}/answered")
+    async def answered(request: Request, cid: int):
+        conn = conn_of()
+        try:
+            try:
+                mark.answered(conn, cid)
+                return msg(request, "Marked as answered.")
+            except ValueError as e:
+                return msg(request, str(e), True)
+        finally:
+            conn.close()
+
+    @app.post("/mails/{mail_id}/stuck")
+    async def stuck(request: Request, mail_id: int):
+        conn, form = conn_of(), await request.form()
+        try:
+            try:
+                r = mark.resolve(conn, mail_id, form.get("result") == "was-sent", paths.sent_log)
+                return msg(request, f"Mail {mail_id}: {r}.")
+            except (ValueError, OSError) as e:
+                return msg(request, str(e), True)
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------ My profile, Results
+    @app.get("/profile", response_class=HTMLResponse)
+    async def profile(request: Request):
+        conn = conn_of()
+        try:
+            try:
+                data = load_profile(paths.profile)
+            except (FileNotFoundError, yaml.YAMLError) as e:
+                data = {"problem": f"{type(e).__name__}"}
+            return page(request, conn, "profile.html", "profile", data=data,
+                        todo=_todo)
+        finally:
+            conn.close()
+
+    @app.get("/results", response_class=HTMLResponse)
+    async def results(request: Request):
+        conn, s = conn_of(), get_settings()
+        try:
+            rep = status.report(conn, s, clock(), version_of())
+            tokens = conn.execute(
+                "SELECT agent, COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS i, "
+                "COALESCE(SUM(output_tokens), 0) AS o FROM llm_calls GROUP BY agent").fetchall()
+            return page(request, conn, "results.html", "results", rep=rep, tokens=tokens)
+        finally:
+            conn.close()
+
+    # ------------------------------------------------------------ Resume upload (Home, 3.10)
+    @app.post("/resume/upload")
+    async def upload(request: Request):
+        size = request.headers.get("content-length")
+        if size is None or not size.isdigit() or int(size) > resume.MAX_BYTES + 65_536:
+            return msg(request, "The file is over 5 MB (or has no size).", True)   # nothing read
+        form = await request.form(max_files=1, max_fields=5)
+        up = form.get("file")
+        if up is None or isinstance(up, str):
+            return msg(request, "Choose a PDF file first.", True)
+        data = await up.read(resume.MAX_BYTES + 1)
+        conn, s = conn_of(), get_settings()
+        try:
+            try:
+                path = resume.save_upload(data, paths.resumes, clock())
+                text = resume.text_of(path)
+            except resume.Refused as e:
+                return msg(request, str(e), True)
+            profile_now = load_profile(paths.profile)
+            lines = resume.clean_text(text)
+            try:
+                items = resume.suggest(ai_factory(s, conn), lines, profile_now,
+                                       llm.Budget(s.max_tokens_per_run), s.strategy_model)
+            except db.Stop as e:
+                return msg(request, f"The AI stopped: {e}. The file is saved: {path.name}.", True)
+            kept, dropped = resume.check_all(items, lines, profile_now)
+            kept += resume.code_only_changes(resume.private_details(text), profile_now)
+            state.pending = {"file": path.name, "changes": kept, "dropped": len(dropped),
+                             "missing": resume.missing(profile_now, text)}
+            state.saved = None
+            log("resume_upload", path=s.log_path, file=path.name, suggested=len(items),
+                kept=len(kept))
+            return Response(status_code=200, headers={"HX-Redirect": "/resume"})
+        finally:
+            conn.close()
+
+    @app.get("/resume", response_class=HTMLResponse)
+    async def resume_page(request: Request):
+        conn = conn_of()
+        try:
+            return page(request, conn, "resume.html", "home", pending=state.pending,
+                        saved=state.saved, refresh=state.refresh, run=state.run,
+                        counts=resume.counts(conn) if state.saved else None,
+                        can_undo=(paths.profile_backups.is_dir()
+                                  and not (paths.profile_backups / "undone").exists()
+                                  and any(paths.profile_backups.glob("profile-*.yaml"))))
+        finally:
+            conn.close()
+
+    @app.post("/resume/save")
+    async def resume_save(request: Request):
+        form, pend = await request.form(), state.pending
+        if pend is None:
+            return msg(request, "Nothing to save: upload a resume first.", True)
+        ticked = set(form.getlist("take"))
+        changes = [c for c in pend["changes"] if c["id"] in ticked]
+        removals = [m for m in pend["missing"] if form.get(m["id"]) == "remove"]   # Keep = default
+        conn = conn_of()
+        try:
+            try:
+                before = load_profile(paths.profile)
+                backup = resume.save(paths.profile, changes, removals, paths.profile_backups,
+                                     clock())
+            except resume.Refused as e:
+                return msg(request, str(e), True)
+            n = resume.unapprove_mails(conn, changes, removals, before)
+            state.saved = {"changes": len(changes), "removed": len(removals), "backup": backup.name,
+                           "unapproved": n}
+            state.pending = None
+            log("resume_save", path=get_settings().log_path, **state.saved)
+            return Response(status_code=200, headers={"HX-Redirect": "/resume"})
+        finally:
+            conn.close()
+
+    @app.post("/resume/undo")
+    async def resume_undo(request: Request):
+        try:
+            back = resume.undo(paths.profile, paths.profile_backups)
+        except resume.Refused as e:
+            return msg(request, str(e), True)
+        state.saved = None
+        return msg(request, f"Profile put back from {back.name}.")
+
+    @app.post("/resume/refresh")
+    async def resume_refresh(request: Request):
+        form = await request.form()
+        if form.get("yes") != "yes":
+            return msg(request, "Nothing started: press Yes to refresh.", True)
+        why = start("refresh")
+        return msg(request, why or "Refresh started.", bool(why))
+
+    @app.get("/resume/status")
+    async def resume_status(request: Request):
+        return templates.TemplateResponse(request, "_refresh.html", {
+            "refresh": state.refresh, "run": state.run})
+
+    return app

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Results</h1>
+<div class="grid">
+<section class="card"><h2>Mails</h2>
+  <table class="tight">
+    <tr><td>Sent in total</td><td class="num">{{ rep.rates.sent }}</td></tr>
+    <tr><td>Bounce rate</td><td class="num">{{ '%.0f' | format(rep.rates.bounce_rate * 100) }}% ({{ rep.rates.bounces }})</td></tr>
+    <tr><td>Reply rate</td><td class="num">{{ '%.0f' | format(rep.rates.reply_rate * 100) }}% ({{ rep.rates.replies }} replies or no)</td></tr>
+    <tr><td>Fixed by hand in the first {{ rep.fixed_by_hand.of }}</td><td class="num">{{ rep.fixed_by_hand.fixed }} of {{ rep.fixed_by_hand.of }}</td></tr>
+    <tr><td>Sent today</td><td class="num">{{ rep.sent_today }} of {{ rep.limit }}</td></tr>
+  </table>
+  <p><small>Move on only if 2 or fewer of the first 20 mails needed fixing.</small></p>
+</section>
+<section class="card"><h2>Mails per status</h2>
+  <table class="tight">{% for k, v in rep.mails.items() | sort %}<tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>{% else %}<tr><td>none yet</td></tr>{% endfor %}</table>
+  <p>Warnings on passed / approved mails: {{ rep.warnings.red }} RED, {{ rep.warnings.yellow }} yellow</p>
+</section>
+<section class="card"><h2>AI tokens</h2>
+  <table class="tight"><tr><th>agent</th><th>calls</th><th>in</th><th>out</th></tr>
+  {% for t in tokens %}<tr><td>{{ t.agent }}</td><td class="num">{{ t.calls }}</td><td class="num">{{ t.i }}</td><td class="num">{{ t.o }}</td></tr>{% else %}<tr><td>no AI calls yet</td></tr>{% endfor %}</table>
+</section>
+</div>
+{% endblock %}

@@ -16,7 +16,9 @@ company that was read, for your hand check (right site? useful sentences? facts 
 import argparse
 import json
 import sqlite3
-from dataclasses import dataclass
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -47,20 +49,105 @@ class RunCtx:
     batch: int = scout.BATCH            # companies per Scout call (1 to 5)
 
 
+STEP_STAGE = {"clean": "new", "read": "cleaned", "scout": "read", "contact": "scouted",
+              "write": "has_contact"}       # step -> the stage whose companies it takes
+
+
 def run_all(conn: sqlite3.Connection, ctx: RunCtx, file: Path | None = None,
-            source: str | None = None) -> dict:
+            source: str | None = None, on_step: Callable[[str], None] | None = None) -> dict:
     """Every step on whatever waits at its stage. A db.Stop (including llm.DailyLimit) goes to
-    the caller; what finished stays finished. Never approves, never sends."""
+    the caller; what finished stays finished. Never approves, never sends. on_step(name) is
+    called before each step (the dashboard shows it)."""
+    note = on_step or (lambda name: None)
     out = {}
     if file is not None:
+        note("find")
         out["import"] = find.import_file(conn, source, file)
+    note("clean")
     out["clean"] = clean.run(conn, ctx.rules)
+    note("read")
     out["read"] = read.run(conn, ctx.keywords, ctx.fetcher)
+    note("scout")
     out["scout"] = scout.run(conn, ctx.client, ctx.profile, ctx.strategy, ctx.budget,
                              ctx.scout_model, batch=ctx.batch)
+    note("contact")
     out["contact"] = contact.run(conn, ctx.contact_ctx, ctx.fetcher)
+    note("write")
     out["write"] = write.run(conn, ctx.client, ctx.wctx, ctx.budget)
     return out
+
+
+@dataclass
+class RunState:
+    """What the dashboard shows while run_today works (read by another thread; plain values)."""
+    step: str = "done"              # find clean read scout contact write paused done error
+    done: int = 0                   # companies finished in this step
+    total: int = 0                  # companies waiting when the step began
+    held: int = 0                   # companies held since the run began
+    last_error: str | None = None
+    result: str | None = None       # one line when the run ended
+    running: bool = False
+    stop: threading.Event = field(default_factory=threading.Event)
+
+    def text(self) -> str:
+        if self.running and self.step in STEP_STAGE:
+            word = {"clean": "Cleaning", "read": "Reading sites", "scout": "Scoring",
+                    "contact": "Finding contacts", "write": "Writing mails"}[self.step]
+            return f"{word}: {self.done} of {self.total}" + (" (stopping)" if self.stop.is_set()
+                                                           else "")
+        return self.result or "Idle"
+
+
+def run_today(conn: sqlite3.Connection, ctx: RunCtx, state: RunState, out_dir: Path,
+              now: datetime, pause_check: Callable[[], str | None] = lambda: None,
+              steps: Callable = run_all, keep_backups: bool = True) -> RunState:
+    """The same work as the terminal command, for the dashboard. The caller holds out/run.lock.
+    Before each company the guard checks the stop flag and PAUSE (so work already started
+    finishes, and the next company waits). A db.Stop ends the run quietly: run it again to
+    continue, nothing is done twice. Never approves, never sends."""
+    held0 = conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'held'").fetchone()[0]
+    calls = 0
+
+    def on_step(name: str) -> None:
+        nonlocal calls
+        state.step, state.done, calls = name, 0, 0
+        state.total = (conn.execute("SELECT COUNT(*) FROM companies WHERE stage = ?",
+                                    (STEP_STAGE[name],)).fetchone()[0]
+                       if name in STEP_STAGE else 0)
+
+    def guard() -> None:
+        nonlocal calls
+        if state.stop.is_set():
+            raise db.Stop("stopped from the dashboard")
+        if why := pause_check():
+            raise db.Stop(f"paused: {why}")
+        state.done, calls = calls, calls + 1
+        state.held = conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'held'"
+                                  ).fetchone()[0] - held0
+
+    state.running, state.last_error, state.result = True, None, None
+    db.set_row_guard(guard)
+    try:
+        if keep_backups:
+            backup(conn, out_dir.parent / "private" / "backups", now)
+        res = steps(conn, ctx, on_step=on_step)
+        state.step = "done"
+        state.result = f"Finished: {res.get('write', {}).get('moved', 0)} mails written. " \
+            "Now review them."
+    except db.Stop as e:
+        state.step = "paused" if str(e).startswith("paused") else "done"
+        state.result = f"Stopped: {e}. Press Run today to continue."
+    except Exception as e:     # a crash must not leave the page waiting for ever
+        state.step, state.last_error = "error", f"{type(e).__name__}: {e}"
+        state.result = "Stopped by an error."
+    finally:
+        db.set_row_guard(None)
+        state.running = False
+        try:
+            make_review(conn, out_dir / "review.md")
+        except Exception:
+            pass    # review.md is a convenience; the run result stands
+    return state
 
 
 # ---------------------------------------------------------------- backup, summary

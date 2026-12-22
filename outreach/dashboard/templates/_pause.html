@@ -1,0 +1,15 @@
+<div id="pausebar" class="pausebar{{ ' paused' if pause }}">
+  <span>MODE: <b>{{ mode }}</b> <small>(changed only in .env)</small></span>
+  {% if pause %}
+    <span class="why">PAUSED: {{ pause }}</span>
+    {% if env_pause %}
+      <span><small>PAUSE=true is set in .env: edit .env to clear it</small></span>
+    {% else %}
+      <button hx-post="/unpause" hx-target="#pausebar" hx-swap="outerHTML"
+              hx-confirm="It was paused because: {{ pause }}. Are you sure you want to unpause?">Unpause</button>
+    {% endif %}
+  {% else %}
+    <span>Not paused</span>
+    <button class="danger" hx-post="/pause" hx-target="#pausebar" hx-swap="outerHTML">PAUSE</button>
+  {% endif %}
+</div>

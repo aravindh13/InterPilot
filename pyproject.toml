@@ -17,10 +17,16 @@ dependencies = [
     "anthropic>=2.20",
     "google-auth>=2.30",            # Gmail login (outreach/gmail.py only)
     "google-auth-oauthlib>=1.2",
+    "fastapi>=0.110",               # dashboard (outreach/dashboard/)
+    "uvicorn>=0.29",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",      # resume upload
+    "pypdf>=4.0",                   # resume text (outreach/resume.py)
+    "ruamel.yaml>=0.18",            # saves profile.yaml with its comments
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "reportlab>=4"]   # reportlab makes the test PDFs
 
 [tool.setuptools]
 packages = ["outreach"]

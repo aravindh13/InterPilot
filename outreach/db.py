@@ -479,6 +479,7 @@ def _main(argv: list[str] | None = None) -> None:
 
 
 # ---------------------------------------------------------------- pause flag
+# Same lines as send.set_pause / clear_pause / pause_reason: the dashboard may not import send.py.
 
 def set_pause(conn: sqlite3.Connection, why: str) -> None:
     with conn:
@@ -489,6 +490,14 @@ def set_pause(conn: sqlite3.Connection, why: str) -> None:
 def clear_pause(conn: sqlite3.Connection) -> None:
     with conn:
         conn.execute("DELETE FROM flags WHERE name = 'pause'")
+
+
+def pause_reason(conn: sqlite3.Connection, settings) -> str | None:
+    """Same answer as send.pause_reason: PAUSE=true in .env, or the pause flag."""
+    if settings.pause:
+        return "PAUSE=true in .env"
+    r = conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()
+    return None if r is None else (r["why"] or "pause flag set")
 
 
 # ---------------------------------------------------------------- lock

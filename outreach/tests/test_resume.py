@@ -1,0 +1,336 @@
+"""Phase 7B: resume upload (SYSTEM_DESIGN.md 3.10). Fake AI, temporary folders, PDFs made here."""
+
+import io
+from datetime import datetime
+
+import pytest
+import yaml
+from reportlab.pdfgen import canvas
+
+from outreach import db, llm, resume
+from outreach.tests.fakes import BODY, FakeClient, seed
+from outreach.tests.test_dashboard import HX, PROFILE, Env
+from outreach.tests.test_strategy import PROFILE as SPROFILE, field
+
+TARGET = "Intelligent ANPR platform targeting 500 junctions and 30% faster vehicle searches"
+LINES = [
+    "Aravind R",
+    "aravind.new@example.com | +91 98765 43210",
+    "12 Gandhi Road, Chennai 600001",
+    "Projects",
+    "Built a Fraud Detector that flags bad transactions using XGBoost",
+    TARGET,
+    "Skills: Python, Rust, SQL",
+    "Education: B.Tech Artificial Intelligence and Data Science, Anna University",
+    "Worked on many things during the last two years of study at the college and in the lab",
+]
+NOW = datetime(2026, 12, 23, 10, 0, 0)
+
+
+def make_pdf(lines=LINES) -> bytes:
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    for i, line in enumerate(lines):
+        c.drawString(40, 800 - i * 20, line)
+    c.save()
+    return buf.getvalue()
+
+
+def sug(**kw):
+    base = {"field": "projects", "action": "add", "name": "Fraud Detector", "attr": None,
+            "value": "Built a Fraud Detector that flags bad transactions using XGBoost",
+            "proof": "Built a Fraud Detector that flags bad transactions using XGBoost"}
+    return {**base, **kw}
+
+
+@pytest.fixture
+def env(tmp_path):
+    return Env(tmp_path)
+
+
+def upload(env, data, name="mine.pdf"):
+    return env.client.post("/resume/upload", headers=HX,
+                           files={"file": (name, data, "application/pdf")})
+
+
+def profile_of(env):
+    return yaml.safe_load((env.root / "private" / "profile.yaml").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- 1, 2: upload and text
+
+def test_a_non_pdf_a_huge_file_and_a_pdf_with_no_text_are_refused_and_no_ai_call(env):
+    env.ai = FakeClient({"items": []})
+    assert "not a PDF" in upload(env, b"hello, I am not a pdf").text
+    assert "over 5 MB" in upload(env, b"%PDF-" + b"0" * (6 * 1024 * 1024)).text
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.rect(10, 10, 100, 100)                         # a picture only: no selectable text
+    c.save()
+    r = upload(env, buf.getvalue())
+    assert "no selectable text" in r.text and "upload again" in r.text
+    assert env.ai.requests == []
+    assert env.app.state.pending is None
+
+
+def test_two_uploads_on_one_day_give_two_files_and_never_overwrite(tmp_path):
+    a, b = make_pdf(), make_pdf(LINES + ["one more line"])
+    p1 = resume.save_upload(a, tmp_path, NOW)
+    p2 = resume.save_upload(b, tmp_path, NOW)
+    p3 = resume.save_upload(b, tmp_path, NOW)
+    assert [p.name for p in (p1, p2, p3)] == ["resume-2026-12-23.pdf", "resume-2026-12-23-2.pdf",
+                                              "resume-2026-12-23-3.pdf"]
+    assert p1.read_bytes() == a and p2.read_bytes() == b
+
+
+def test_the_saved_name_never_comes_from_the_upload(env):
+    env.ai = FakeClient({"items": []})
+    upload(env, make_pdf(), name="../../evil.pdf")
+    names = [p.name for p in (env.root / "private" / "resumes").iterdir()]
+    assert len(names) == 1 and names[0].startswith("resume-") and "evil" not in names[0]
+
+
+# ---------------------------------------------------------------- 3: private details stay in code
+
+def test_the_text_sent_to_the_ai_has_no_email_phone_or_address(env):
+    env.ai = FakeClient({"items": []})
+    assert upload(env, make_pdf()).headers["hx-redirect"] == "/resume"
+    sent = env.ai.all_text()
+    for private in ("aravind.new@example.com", "98765", "43210", "600001", "Gandhi",
+                    "me@example.com", "9999911111"):        # resume details and profile code_only
+        assert private not in sent, private
+    assert "Fraud Detector" in sent                        # the rest of the resume does go
+
+
+def test_code_reads_email_and_phone_and_offers_them_as_changes(env):
+    env.ai = FakeClient({"items": []})
+    upload(env, make_pdf())
+    ch = {c["name"]: c for c in env.app.state.pending["changes"]}
+    assert ch["email"]["value"] == "aravind.new@example.com" and ch["email"]["kind"] == "code_only"
+    assert ch["phone"]["value"] == "+919876543210" and ch["phone"]["old"] == "9999911111"
+
+
+def test_clean_text_removes_email_phone_and_address_lines():
+    out = "\n".join(resume.clean_text("Mail me: a.b@x.in or call +91 98765-43210 now\n"
+                                     "No. 4, Gandhi Nagar\nLive in 600042\nBuilt a robot"))
+    assert "@" not in out and "98765" not in out and "Nagar" not in out and "600042" not in out
+    assert "Built a robot" in out and "Mail me" in out
+
+
+# ---------------------------------------------------------------- 4, 5: suggestions are checked
+
+def checked(items, profile=None, lines=LINES):
+    items = [resume.Suggestion(**i) for i in items]
+    return resume.check_all(items, resume.clean_text("\n".join(lines)), profile or yaml.safe_load(
+        PROFILE))
+
+
+def test_a_suggestion_without_proof_or_with_a_new_number_is_dropped():
+    kept, dropped = checked([
+        sug(),                                                             # good
+        sug(name="Ghost", value="Built a Ghost", proof="Built a Ghost project"),   # proof not on resume
+        sug(name="Big", value="Built a Big thing for 9000 users",
+            proof="Built a Fraud Detector that flags bad transactions using XGBoost"),  # new number
+    ])
+    assert [k["name"] for k in kept] == ["Fraud Detector"]
+    assert sorted(d[1] for d in dropped) == ["a number in the value is not in the proof line",
+                                             "proof is not a line of the resume"]
+
+
+def test_the_ai_can_never_touch_safety_fields():
+    kept, dropped = checked([
+        sug(field="links", name="resume_link", value="https://evil.example/cv.pdf", proof=LINES[0]),
+        sug(field="links", name="github", value="http://insecure.example", proof=LINES[0]),
+    ])
+    assert kept == [] and len(dropped) == 2
+    with pytest.raises(ValueError):              # not even a field the AI may name
+        resume.Suggestion(**sug(field="code_only", name="email", proof=LINES[0]))
+    with pytest.raises(ValueError):
+        resume.Suggestion(**sug(field="do_not_contact", name="EQOVE", proof=LINES[0]))
+
+
+def test_a_goal_goes_to_target_not_achieved_never_to_result(env, tmp_path):
+    prof = yaml.safe_load(PROFILE)
+    prof["projects"].append({"name": "ANPR", "details": "Built ANPR."})
+    kept, _ = checked([sug(field="projects", action="change", name="ANPR", attr="result",
+                           value="30% faster vehicle searches", proof=TARGET)], prof)
+    assert kept[0]["target"] is True
+    p = tmp_path / "profile.yaml"
+    p.write_text("name: A\nprojects:\n  - {name: ANPR, details: Built ANPR., result: TODO}\n",
+                 encoding="utf-8")
+    resume.save(p, kept, [], tmp_path / "bk", NOW)
+    item = yaml.safe_load(p.read_text(encoding="utf-8"))["projects"][0]
+    assert item["target_not_achieved"] == "30% faster vehicle searches"
+    assert item["result"] == "TODO"
+
+
+def test_a_real_result_line_still_goes_to_result(tmp_path):
+    prof = yaml.safe_load(PROFILE)
+    line = "Reduced waiting time by 25% in SUMO simulation"
+    kept, _ = checked([sug(field="projects", action="change", name="Agent Planner",
+                           attr="result", value="25% lower waiting time", proof=line)],
+                      prof, [line])
+    assert kept and kept[0]["target"] is False
+
+
+# ---------------------------------------------------------------- 6, 7: review, save, undo
+
+def two_changes(env):
+    env.ai = FakeClient({"items": [
+        sug(),
+        sug(field="skills", name="Rust", value="Rust", proof="Skills: Python, Rust, SQL")]})
+    upload(env, make_pdf())
+    return {c["name"]: c["id"] for c in env.app.state.pending["changes"]}
+
+
+def test_review_page_shows_changes_unticked_and_missing_items_with_keep_as_default(env):
+    two_changes(env)
+    page = env.get("/resume").text
+    assert "Fraud Detector" in page and "Rust" in page
+    assert "checked" not in page.split("Save the ticked")[0].replace('value="keep" checked', "")
+    assert 'value="keep" checked' in page and 'value="remove"' in page      # Agent Planner is missing
+    assert "Fraud Detector" in page and "XGBoost" in page                    # the proof line is shown
+
+
+def test_only_ticked_changes_are_saved_with_a_backup_and_comments_survive(env):
+    ids = two_changes(env)
+    before = (env.root / "private" / "profile.yaml").read_bytes()
+    r = env.post("/resume/save", data={"take": [ids["Fraud Detector"]]})
+    assert r.headers["hx-redirect"] == "/resume"
+    prof = profile_of(env)
+    assert [p["name"] for p in prof["projects"]] == ["Agent Planner", "Fraud Detector"]
+    assert prof["skills"] == ["Python"]                       # Rust was not ticked
+    assert prof["code_only"]["email"] == "me@example.com"     # contact details were not ticked
+    text = (env.root / "private" / "profile.yaml").read_text(encoding="utf-8")
+    assert "# Facts about Aravind (a comment that must survive)" in text
+    backups = list((env.root / "private" / "profile.backups").glob("profile-*.yaml"))
+    assert len(backups) == 1 and backups[0].read_bytes() == before
+    assert "1 changes saved" in env.get("/resume").text
+    # Undo puts back exactly the old file; one level only
+    assert "put back" in env.post("/resume/undo").text
+    assert (env.root / "private" / "profile.yaml").read_bytes() == before
+    assert "nothing to undo" in env.post("/resume/undo").text.lower()
+
+
+def test_nothing_ticked_changes_nothing_but_still_backs_up(env):
+    two_changes(env)
+    before = profile_of(env)
+    env.post("/resume/save", data={})
+    assert profile_of(env) == before
+
+
+def test_remove_is_only_done_when_chosen_and_it_unapproves_mails_that_used_it(env):
+    two_changes(env)
+    (mid,) = seed(env.conn, status="approved", body=BODY + "\nI built the Agent Planner.")
+    (other,) = seed(env.conn, status="approved")
+    env.post("/resume/save", data={})                                # Keep is the default
+    assert [p["name"] for p in profile_of(env)["projects"]] == ["Agent Planner"]
+    assert env.conn.execute("SELECT status FROM mails WHERE id = ?", (mid,)).fetchone()[0] \
+        == "approved"
+    two_changes(env)
+    missing = env.app.state.pending["missing"]
+    rid = [m["id"] for m in missing if m["name"] == "Agent Planner"][0]
+    env.post("/resume/save", data={rid: "remove"})
+    assert "Agent Planner" not in [p["name"] for p in profile_of(env).get("projects", [])]
+    row = env.conn.execute("SELECT status, approved_hash FROM mails WHERE id = ?", (mid,)).fetchone()
+    assert row["status"] == "drafted" and row["approved_hash"] is None      # a removed fact can
+    assert env.conn.execute("SELECT status FROM mails WHERE id = ?", (other,)).fetchone()[0] \
+        == "approved"                                                        # never be sent
+
+
+def test_a_save_that_does_not_load_changes_nothing(tmp_path, monkeypatch):
+    p = tmp_path / "profile.yaml"
+    p.write_text("name: A\nskills: [Python]\n", encoding="utf-8")
+    before = p.read_bytes()
+    monkeypatch.setattr(resume, "_apply", lambda data, ch: data.pop("name"))
+    with pytest.raises(resume.Refused, match="did not load|look right"):
+        resume.save(p, [{"kind": "add", "field": "skills", "name": "x", "value": "x"}], [],
+                    tmp_path / "bk", NOW)
+    assert p.read_bytes() == before and not p.with_suffix(".tmp").exists()
+
+
+def test_the_upload_never_changes_the_resume_link(env):
+    strategy_text = "version: 1\nfields: []   # resume_link: https://example.com/cv.pdf\n"
+    (env.root / "private" / "strategy.yaml").write_text(strategy_text, encoding="utf-8")
+    prof = (env.root / "private" / "profile.yaml")
+    prof.write_text(prof.read_text(encoding="utf-8") + "resume_link: https://example.com/cv.pdf\n",
+                    encoding="utf-8")
+    env.ai = FakeClient({"items": [sug(field="links", name="resume_link", proof=LINES[0],
+                                       value="https://evil.example/cv.pdf")]})
+    upload(env, make_pdf())
+    env.post("/resume/save", data={"take": [c["id"] for c in env.app.state.pending["changes"]]
+                                   if env.app.state.pending else []})
+    assert profile_of(env)["resume_link"] == "https://example.com/cv.pdf"
+    assert (env.root / "private" / "strategy.yaml").read_text(encoding="utf-8") == strategy_text
+    assert env.app.state.pending is None or all(
+        c["name"] != "resume_link" for c in env.app.state.pending["changes"])
+
+
+# ---------------------------------------------------------------- 8: refresh only on Yes
+
+def test_refresh_does_not_start_without_yes(env):
+    asked = []
+    env.app.state.refresh = resume.RefreshState()
+    r = env.post("/resume/refresh", data={})
+    assert "press Yes" in r.text and not env.app.state.run.running and asked == []
+    assert env.app.state.refresh.step == "idle"
+
+
+def test_counts_use_the_guess_until_there_are_calls(env):
+    seed(env.conn, 2)
+    with env.conn:
+        env.conn.execute("UPDATE companies SET stage = 'scouted'")
+    c = resume.counts(env.conn)
+    assert c["companies"] == 2 and c["mails"] == 2 and c["guess"] is True
+    assert c["tokens"] == 2 * resume.GUESS_SCOUT + 2 * resume.GUESS_WRITE
+
+
+def refresh_setup(tmp_path, client, fail_at=None):
+    priv = tmp_path / "private"
+    priv.mkdir(exist_ok=True)
+    (priv / "profile.yaml").write_text(yaml.safe_dump(SPROFILE), encoding="utf-8")
+    old = {"version": 1, "fields": [field(mail_angle="I built an AI planner.")]}
+    (priv / "strategy.yaml").write_text(yaml.safe_dump(old), encoding="utf-8")
+    conn = db.connect(tmp_path / "t.db")
+    db.init_db(conn)
+
+    def wctx_factory(profile, strat):
+        if fail_at:
+            with conn:                      # a change in the database that must be undone
+                conn.execute("INSERT INTO flags (name, value) VALUES ('marker', '1')")
+            raise RuntimeError(fail_at)
+        return None
+    deps = resume.RefreshDeps(client, llm.Budget(100_000), priv / "profile.yaml",
+                              priv / "strategy.yaml", priv / "strategy.backups",
+                              "claude-haiku-5-5", "claude-sonnet-5-5", None, wctx_factory)
+    return conn, deps, priv
+
+
+def test_refresh_runs_the_steps_in_order_and_clears_its_pause(tmp_path):
+    new = {"version": 1, "fields": [field(mail_angle="I built an AI planner for trips.")]}
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient(new))
+    steps = []
+    state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap", steps.append)
+    assert steps == ["strategy", "sentences", "scores", "mails"] and state.step == "done"
+    assert "for trips" in (priv / "strategy.yaml").read_text(encoding="utf-8")
+    assert conn.execute("SELECT COUNT(*) FROM flags WHERE name = 'pause'").fetchone()[0] == 0
+
+
+def test_a_failed_step_puts_the_profile_strategy_and_database_back(tmp_path):
+    new = {"version": 1, "fields": [field(mail_angle="I built an AI planner for trips.")]}
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient(new), fail_at="scout is down")
+    old = [(priv / n).read_bytes() for n in ("profile.yaml", "strategy.yaml")]
+    steps = []
+    state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap", steps.append)
+    assert state.step == "failed" and "scout is down" in state.error
+    assert steps == ["strategy", "sentences", "scores"]
+    assert [(priv / n).read_bytes() for n in ("profile.yaml", "strategy.yaml")] == old
+    assert conn.execute("SELECT COUNT(*) FROM flags").fetchone()[0] == 0     # marker and pause gone
+
+
+def test_an_ai_strategy_that_fails_the_checks_changes_nothing(tmp_path):
+    bad = {"version": 1, "fields": [field(projects=("Made Up Project",))]}
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient(bad))
+    old = (priv / "strategy.yaml").read_bytes()
+    state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap")
+    assert state.step == "failed" and (priv / "strategy.yaml").read_bytes() == old

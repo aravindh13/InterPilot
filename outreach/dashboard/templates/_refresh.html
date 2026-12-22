@@ -1,0 +1,9 @@
+<div id="refresh" hx-get="/resume/status" hx-trigger="every 2s" hx-swap="outerHTML">
+  {% if run.running and refresh.step not in ['idle', 'done', 'failed'] %}
+    <span class="orb-status" data-step="refresh">Refreshing: {{ refresh.step }} (strategy, then sentences, scores, unsent mails)</span>
+  {% elif refresh.step == 'done' %}
+    <span class="orb-status" data-step="done">Refresh finished: {{ refresh.summary.companies }} companies scored again, {{ refresh.summary.replaced }} unsent mails replaced.</span>
+  {% elif refresh.step == 'failed' %}
+    <span class="orb-status" data-step="error">Refresh failed, the old profile, strategy and database were put back. {{ refresh.error }}</span>
+  {% endif %}
+</div>

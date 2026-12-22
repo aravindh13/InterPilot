@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>New resume</h1>
+{% if pending %}
+<form hx-post="/resume/save" hx-target="#save-msg" hx-swap="innerHTML">
+  <div class="card">
+    <h2>{{ pending.file }}: changes to your profile</h2>
+    <p><small>Nothing is ticked. Only ticked changes are saved, after a backup of the old profile. {{ pending.dropped }} AI suggestions were dropped because their proof did not check out.</small></p>
+    {% for c in pending.changes %}
+      <label class="change"><input type="checkbox" name="take" value="{{ c.id }}">
+        <b>{{ 'New' if c.kind == 'add' else ('Contact detail' if c.kind == 'code_only' else 'Changed') }}</b>
+        {{ c.field }}: <b>{{ c.name }}</b>{% if c.attr and c.kind != 'add' %} → {{ c.attr }}{% endif %}
+        {% if c.target %}<span class="tag">a goal: saved as target_not_achieved, never as a result</span>{% endif %}
+        <br>{% if c.kind != 'add' %}<small>old:</small> <span class="old">{{ c.old }}</span><br>{% endif %}
+        <small>new:</small> <span class="new">{{ c.value }}</span><br>
+        <small>proof from the resume: "{{ c.proof }}"</small></label>
+    {% else %}<p>The AI found nothing new.</p>{% endfor %}
+  </div>
+  {% if pending.missing %}
+  <div class="card">
+    <h2>In your profile, not found in the new resume</h2>
+    {% for m in pending.missing %}
+      <p><b>{{ m.field }}: {{ m.name }}</b>
+        <label><input type="radio" name="{{ m.id }}" value="keep" checked> Keep</label>
+        <label><input type="radio" name="{{ m.id }}" value="remove"> Remove</label></p>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="note-strategy"><small>The new strategy is made after you Save and say Yes to the refresh (step 1 of 4), so it is built from the profile you actually saved.</small></p>
+  <button class="good big">Save the ticked changes</button>
+  <div id="save-msg"></div>
+</form>
+{% elif saved %}
+<div class="card">
+  <h2>Saved</h2>
+  <p>{{ saved.changes }} changes saved, {{ saved.removed }} items removed. Backup: <span class="mono">{{ saved.backup }}</span>.
+     {{ saved.unapproved }} unsent mails that used a changed or removed item went back to "drafted" and need a new check and a new A.</p>
+  <h3>Refresh with the new profile?</h3>
+  <p>{{ counts.companies }} companies (scouted or with a contact) need new scores and {{ counts.mails }} unsent mails need a new check.
+     About <b>{{ counts.tokens }}</b> tokens{% if counts.guess %} <span class="tag">guess: no AI calls recorded yet</span>{% endif %}.
+     Order: strategy, sentences, scores, unsent mails. Until it ends, sending is paused. If a step fails, the old profile, strategy and database come back.</p>
+  <form hx-post="/resume/refresh" hx-target="#refresh-msg" hx-swap="innerHTML">
+    <button class="good" name="yes" value="yes">Yes, refresh</button> <a href="/">No, later (python -m outreach.refresh)</a>
+  </form>
+  <div id="refresh-msg"></div>
+  {% include "_refresh.html" %}
+</div>
+{% else %}
+<p class="card">No resume is waiting. Upload one on <a href="/">Home</a>.</p>
+{% endif %}
+{% if can_undo %}
+<form hx-post="/resume/undo" hx-target="#undo-msg" hx-swap="innerHTML" hx-confirm="Put back the profile from before the last save?">
+  <button>Undo the last save</button><span id="undo-msg"></span></form>
+{% endif %}
+{% endblock %}

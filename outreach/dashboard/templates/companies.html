@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Companies</h1>
+<form class="row" method="get" action="/companies">
+  <input name="q" value="{{ q }}" placeholder="Search name or domain">
+  <select name="stage"><option value="">all stages</option>
+    {% for s in stages %}<option value="{{ s }}" {{ 'selected' if s == stage }}>{{ s }}</option>{% endfor %}</select>
+  <button>Search</button>
+</form>
+<p><small>{{ rows | length }} shown (newest first, at most 200).</small></p>
+{% for c in rows %}
+<div class="card" id="co{{ c.id }}">
+  <h3>#{{ c.id }} {{ c.name }} <small>{{ c.stage }}{% if c.score is not none %} · score {{ c.score }}/10{% endif %} · {{ c.n_pages }} pages</small></h3>
+  <p><small>{% if c.website is http %}<a href="{{ c.website }}" rel="noopener noreferrer" target="_blank">{{ c.website }}</a>{% else %}{{ c.website or c.domain or '-' }}{% endif %}</small></p>
+  {% if c.reason %}<p class="{{ 'err' if c.stage == 'held' }}">{{ c.reason }}</p>{% endif %}
+  {% if sentences[c.id] %}
+  <details><summary>Sentences ({{ sentences[c.id] | length }})</summary>
+    <ul>{% for s in sentences[c.id] %}<li class="site-text">{{ s.text }} <small>({{ s.url }})</small></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  <div class="row">
+  {% if c.stage == 'held' %}
+    <form class="row" hx-post="/companies/{{ c.id }}/release" hx-target="#res{{ c.id }}" hx-swap="innerHTML">
+      <select name="to_stage">{% for s in to_stages %}<option>{{ s }}</option>{% endfor %}</select>
+      <input name="note" placeholder="Why release it?" required>
+      <button>Release</button>
+    </form>
+  {% endif %}
+  {% for kind in ['reply', 'no', 'bounce'] %}
+    <form hx-post="/companies/{{ c.id }}/mark" hx-target="#res{{ c.id }}" hx-swap="innerHTML" hx-confirm="Mark company {{ c.id }} as {{ kind }}? Its unsent mails will be cancelled.">
+      <input type="hidden" name="kind" value="{{ kind }}"><button class="small">mark {{ kind }}</button></form>
+  {% endfor %}
+  </div>
+  <div id="res{{ c.id }}"></div>
+</div>
+{% else %}
+<p class="card">No companies match.</p>
+{% endfor %}
+{% endblock %}
