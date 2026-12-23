@@ -282,7 +282,7 @@ def build_ctx(settings, conn: sqlite3.Connection, with_client: bool) -> RunCtx:
     if not samples:
         raise FileNotFoundError("no sample mails in samples/")
     wctx = write.WriteCtx(profile, strategy, samples, pt, settings.writer_model,
-                          settings.checker_model, ROOT / "out" / "previews")
+                          settings.checker_model, ROOT / "out" / "previews", sign=settings)
     rules = clean.load_rules(settings.region, ROOT / "private" / "profile.yaml",
                              ROOT / "private" / "contacted.csv")
     ctx = RunCtx(rules, read.load_keywords(), profile, strategy, wctx, contact.load_ctx(),

@@ -499,7 +499,7 @@ def send_test_mail(settings, profile: dict, strategy, gmail) -> str:
     to = (profile.get("code_only") or {}).get("email")
     if not to:
         return "stopped: no email in profile.yaml (code_only: email)"
-    body, not_ready = write.assemble(TEST_TEXT, strategy.fields[0], profile)
+    body, not_ready = write.assemble(TEST_TEXT, strategy.fields[0], profile, settings)
     gmail.send(to=to, subject=TEST_SUBJECT, body=body)
     return f"test mail sent to {to}" + (f" (note: {not_ready})" if not_ready else "")
 
@@ -549,7 +549,8 @@ def main(argv: list[str] | None = None) -> None:
         print(f"stopped: {e}")
         return
     if settings.mode in ("semi", "auto"):
-        done = approve.auto_approve(conn, settings.mode, version)
+        done = approve.auto_approve(conn, settings.mode, version,
+                                    write.code_links(profile, strategy, settings))
         print(f"{len(done)} mails approved by code ({settings.mode} mode; mails with a warning "
               "wait for you)")
     def inbox_check(c):      # read-only login (gmail_read_token.json); never opens a browser here

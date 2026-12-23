@@ -173,39 +173,39 @@ def make_due(conn, sent=MON):
 
 def test_follow_up_is_due_on_the_4th_working_day_not_before(conn):
     make_due(conn)
-    assert followup.create_due(conn, MON + timedelta(days=3), "v1") == []       # Thursday: 3
-    (fid,) = followup.create_due(conn, MON + timedelta(days=4), "v1")           # Friday: 4
+    assert followup.create_due(conn, MON + timedelta(days=3), "v1", "Asha Rao") == []  # Thursday: 3
+    (fid,) = followup.create_due(conn, MON + timedelta(days=4), "v1", "Asha Rao")      # Friday: 4
     f = conn.execute("SELECT * FROM mails WHERE id = ?", (fid,)).fetchone()
     assert f["kind"] == "followup" and f["status"] == "passed" and f["subject"] == "Re: Paid intern"
     assert f["thread_id"] == "T1" and f["profile_version"] == "v1"
     assert f["body"].startswith("Hi A,\n\nJust following up on my note below. I'd still love to "
                                 "hear if a paid internship could work. If not, no problem at all."
-                                "\n\nAravind\n\nOn 21 Dec 2026 I wrote:\n> ")
+                                "\n\nAsha Rao\n\nOn 21 Dec 2026 I wrote:\n> ")
 
 
 def test_follow_up_after_a_weekend(conn):
     make_due(conn, sent=MON + timedelta(days=4))                                # sent Friday 25th
-    assert followup.create_due(conn, MON + timedelta(days=8), "v1") == []       # Tue 29: 2 days
-    assert len(followup.create_due(conn, MON + timedelta(days=10), "v1")) == 1  # Thu 31: 4 days
+    assert followup.create_due(conn, MON + timedelta(days=8), "v1", "Asha Rao") == []  # Tue 29: 2 days
+    assert len(followup.create_due(conn, MON + timedelta(days=10), "v1", "Asha Rao")) == 1  # Thu 31: 4 days
 
 
 def test_no_second_follow_up_even_if_the_first_was_rejected(conn):
     make_due(conn)
-    (fid,) = followup.create_due(conn, MON + timedelta(days=7), "v1")
+    (fid,) = followup.create_due(conn, MON + timedelta(days=7), "v1", "Asha Rao")
     approve.reject(conn, fid, "no")
-    assert followup.create_due(conn, MON + timedelta(days=14), "v1") == []
+    assert followup.create_due(conn, MON + timedelta(days=14), "v1", "Asha Rao") == []
     assert conn.execute("SELECT COUNT(*) FROM mails WHERE kind = 'followup'").fetchone()[0] == 1
 
 
 def test_a_reply_or_a_bounce_stops_the_follow_up(conn):
     a = make_due(conn)
     inbox.run(conn, Reader({f"T{a}": [ours(a), msg("r1")]}))
-    assert followup.create_due(conn, MON + timedelta(days=7), "v1") == []
+    assert followup.create_due(conn, MON + timedelta(days=7), "v1", "Asha Rao") == []
 
 
 def test_no_follow_up_without_the_first_mails_message_id(conn):
     sent_mail(conn)                                                              # inbox not read
-    assert followup.create_due(conn, MON + timedelta(days=7), "v1") == []
+    assert followup.create_due(conn, MON + timedelta(days=7), "v1", "Asha Rao") == []
     assert len(followup.due(conn, MON + timedelta(days=7), need_id=False)) == 1
 
 
@@ -221,7 +221,7 @@ def go(conn, tmp_path, gmail, inbox_check, at=None):
 
 def ready_followup(conn):
     make_due(conn)
-    (fid,) = followup.create_due(conn, MON + timedelta(days=7), "v1")
+    (fid,) = followup.create_due(conn, MON + timedelta(days=7), "v1", "Asha Rao")
     with conn:
         conn.execute("UPDATE mails SET status = 'approved', approved_hash = ? WHERE id = ?",
                      (db.text_hash(*conn.execute("SELECT subject, body FROM mails WHERE id = ?",

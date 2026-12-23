@@ -92,9 +92,10 @@ def render(conn: sqlite3.Connection, m: dict, pos: int = 1, total: int = 1) -> s
 # ---------------------------------------------------------------- approve / reject
 
 def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
-            red_ok: bool = False, now: datetime | None = None) -> None:
-    """passed -> approved, with the hash of the text. Raises Refused. A preview is not a row
-    here, so it can never get this far."""
+            red_ok: bool = False, now: datetime | None = None,
+            links: set[str] | None = None) -> None:
+    """passed -> approved, with the hash of the text. Raises Refused. links: write.code_links().
+    A preview is not a row here, so it can never get this far."""
     m = load(conn, mail_id)
     if m is None:
         raise Refused(f"no mail {mail_id} in the database (a preview can never be approved)")
@@ -109,6 +110,8 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
     if not LINK_LINE.search(m["body"]):
         raise Refused("not ready to send: the resume link is missing "
                       "(python -m outreach.strategy --resume-link URL)")
+    if m["kind"] == "first" and (why := write.link_problem(m["body"], links)):
+        raise Refused(f"link rule: {why}")
     if version is not None and m["profile_version"] != version:
         raise Refused("written with an older resume or strategy: run python -m outreach.refresh")
     if any(w.startswith("RED") for w in m["warning_list"]) and not red_ok:
@@ -149,7 +152,8 @@ def mode_problem(conn: sqlite3.Connection, mode: str) -> str | None:
     return None
 
 
-def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None) -> list[int]:
+def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None,
+                 links: set[str] | None = None) -> list[int]:
     """semi and auto mode only, and only once mode_problem says the mode is earned. A mail
     with any warning, or not ready, always waits for a person. review and dry-run mode
     approve nothing by themselves."""
@@ -160,7 +164,7 @@ def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None
         if m["warning_list"] or m["not_ready"]:
             continue
         try:
-            approve(conn, m["id"], version)
+            approve(conn, m["id"], version, links=links)
             done.append(m["id"])
         except Refused:
             pass
@@ -208,17 +212,14 @@ def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
         if hit := check._PAY.search(whole):
             red.append(f"RED: the mail mentions pay ({hit.group(0)})")
         return red
-    link = LINK_LINE.search(body)
-    if not link:
+    if not LINK_LINE.search(body):
         red.append("RED: the resume link line is missing")
-    elif links is not None and link.group(1) not in links:
-        red.append("RED: the resume link is not the one in strategy.yaml")
-    rest = ANY_LINK_LINE.sub("", whole)
+    if why := write.link_problem(whole, links):
+        red.append(f"RED: {why}")
+    rest = ANY_LINK_LINE.sub("", write._CODE_LINK.sub("", whole))
     if hit := check._LINK.search(rest):
         red.append(f"RED: a link or address was written in the text ({hit.group(0)}): "
-                   "only the resume link is allowed")
-    if len(re.findall(r"https?://", whole)) > 2:
-        red.append("RED: more than 2 links")
+                   "only the links code adds are allowed")
     if hit := check._PAY.search(whole):
         red.append(f"RED: the mail mentions pay ({hit.group(0)})")
     if check._PRIVATE.search(whole):
@@ -309,19 +310,60 @@ def relink(conn: sqlite3.Connection, strategy, only: set[str] | None = None) -> 
                 f"WHERE cv_version = ? AND kind = 'first' AND status IN ({','.join('?' * len(db.UNSENT))})",
                 (f.id, *db.UNSENT)).fetchall():
             new = with_link(r["body"], f.resume_link)
-            if new is None or (new == r["body"] and r["not_ready"] is None):
+            if new is None or (new == r["body"] and r["not_ready"] in (None, write.NOT_READY_NAME)):
                 continue
+            flag = write.NOT_READY_NAME if r["not_ready"] == write.NOT_READY_NAME else None
             lost = r["status"] == "approved" and new != r["body"]
             with conn:
                 conn.execute(
-                    "UPDATE mails SET body = ?, not_ready = NULL, status = ?, approved_hash = ?, "
-                    "approved_at = ? WHERE id = ?",
-                    (new, "passed" if lost else r["status"],
+                    "UPDATE mails SET body = ?, not_ready = ?, status = ?, "
+                    "approved_hash = ?, approved_at = ? WHERE id = ?",
+                    (new, flag, "passed" if lost else r["status"],
                      None if lost else r["approved_hash"], None if lost else r["approved_at"],
                      r["id"]))
             updated += 1
             removed += lost
     return {"updated": updated, "approval_removed": removed}
+
+
+_SIGN_LINE = re.compile(r"\+?[\d\s().-]{8,}|(?:LinkedIn|GitHub): https://\S+")
+
+
+def resign(conn: sqlite3.Connection, profile: dict, settings=None) -> dict:
+    """Every unsent first mail gets today's signature, by code (no AI call). Only the block after
+    the opt-out line changes; a changed mail loses its approval. A block you changed by hand
+    (anything but name, phone and code's links) is left alone and listed in `by_hand`."""
+    sign = write.signature(profile, settings)
+    out = {"updated": 0, "approval_removed": 0, "by_hand": []}
+    if write._todo(str(profile.get("name") or "TODO")):
+        return out                      # no name yet: nothing to sign with
+    for r in conn.execute(
+            "SELECT id, body, status, not_ready FROM mails WHERE kind = 'first' "
+            f"AND status IN ({','.join('?' * len(db.UNSENT))})", db.UNSENT).fetchall():
+        if not (r["body"] or "").strip():
+            continue                    # held before anything was written
+        head, mark, tail = r["body"].rpartition(write.OPT_OUT)
+        lines = tail.strip().splitlines()
+        if not mark or (lines and (len(lines[0].split()) > 5 or lines[0].endswith((".", "!", "?"))
+                                   or not all(_SIGN_LINE.fullmatch(x.strip()) for x in lines[1:]))):
+            out["by_hand"].append(r["id"])
+            continue
+        new = f"{head}{mark}\n\n{sign}"
+        flag = r["not_ready"]
+        if flag == write.NOT_READY_NAME:            # there is a name now; is there a resume link?
+            flag = None if LINK_LINE.search(new) else write.NOT_READY_LINK
+        if new == r["body"] and flag == r["not_ready"]:
+            continue
+        lost = r["status"] == "approved"
+        with conn:
+            n = conn.execute("UPDATE mails SET body = ?, not_ready = ?, status = ?, "
+                             "approved_hash = NULL, approved_at = NULL "
+                             "WHERE id = ? AND body = ? AND status = ?",
+                             (new, flag, "passed" if lost else r["status"], r["id"], r["body"],
+                              r["status"])).rowcount
+        out["updated"] += n
+        out["approval_removed"] += n and lost
+    return out
 
 
 # ---------------------------------------------------------------- the loop
@@ -354,7 +396,7 @@ def review(conn: sqlite3.Connection, version: str | None = None, links: set[str]
                     if not red_ok:
                         say("not approved")
                         continue
-                approve(conn, m["id"], version, red_ok)
+                approve(conn, m["id"], version, red_ok, links=links)
                 counts["approved"] += 1
                 say("approved")
             elif key == "n":
@@ -379,10 +421,15 @@ def review(conn: sqlite3.Connection, version: str | None = None, links: set[str]
 
 
 def main(argv: list[str] | None = None) -> None:
+    import argparse
     from outreach.config import ROOT, load_profile, load_settings
     from outreach.log import log
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
+    p = argparse.ArgumentParser(prog="python -m outreach.approve")
+    p.add_argument("--sign", action="store_true",
+                   help="put today's signature under every unsent mail (they need approval again)")
+    args = p.parse_args(argv)
     settings = load_settings()
     try:
         profile = load_profile(ROOT / "private" / "profile.yaml")
@@ -392,8 +439,13 @@ def main(argv: list[str] | None = None) -> None:
         return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
+    if args.sign:
+        res = resign(conn, profile, settings)
+        print(f"{res['updated']} unsent mails signed again, {res['approval_removed']} lost their "
+              f"approval; changed by hand and left alone: {res['by_hand'] or 'none'}")
+        return
     counts = review(conn, profile_version(profile, strategy),
-                    {f.resume_link for f in strategy.fields})
+                    write.code_links(profile, strategy, settings))
     log("approve", path=settings.log_path, **counts)
     print(f"approved {counts['approved']}, rejected {counts['rejected']}, "
           f"edited {counts['edited']}, skipped {counts['skipped']}")

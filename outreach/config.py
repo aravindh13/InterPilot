@@ -48,6 +48,10 @@ class Settings(BaseModel):
     writer_model: str = ""
     checker_model: str = ""
     max_tokens_per_run: int = Field(default=100_000, ge=1_000)  # AI tokens, one command
+    # The signature under every mail: the name is always there, these can be switched off.
+    sign_phone: bool = True
+    sign_linkedin: bool = True
+    sign_github: bool = True
     skrapp_max_per_run: int = Field(default=5, ge=0, le=50)  # paid lookups, one run
 
     # Groq free plan limits (openai/gpt-oss-120b). Change them if your plan differs.

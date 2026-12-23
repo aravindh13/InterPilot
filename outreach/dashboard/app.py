@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from outreach import approve, db, llm, mark, resume, run, status
+from outreach import approve, db, llm, mark, resume, run, status, write
 from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
 from outreach.log import IST, log
 from outreach.strategy import StrategyError, _todo, load_strategy, profile_version
@@ -65,7 +65,7 @@ def _is_http(url) -> bool:
 def real_refresh_deps(paths: Paths) -> Callable:
     """What the refresh needs, built from the real files (tests give their own)."""
     def build(s, conn) -> resume.RefreshDeps:
-        from outreach import contact, pitches, write
+        from outreach import contact, pitches
         pt = pitches.load_pitches(paths.root / "private" / "pitches.yaml")
         samples = write.load_samples(paths.root / "samples")
         return resume.RefreshDeps(
@@ -74,7 +74,7 @@ def real_refresh_deps(paths: Paths) -> Callable:
             strategy_backups=paths.strategy_backups, scout_model=s.scout_model,
             strategy_model=s.strategy_model, cctx=contact.load_ctx(),
             wctx_factory=lambda profile, strat: write.WriteCtx(
-                profile, strat, samples, pt, s.writer_model, s.checker_model),
+                profile, strat, samples, pt, s.writer_model, s.checker_model, sign=s),
             contacted_path=paths.root / "private" / "contacted.csv", provider=s.llm_provider)
     return build
 
@@ -139,8 +139,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     def links_of() -> set[str] | None:
         try:
-            return {f.resume_link for f in load_strategy(paths.strategy,
-                                                         load_profile(paths.profile)).fields}
+            p = load_profile(paths.profile)
+            return write.code_links(p, load_strategy(paths.strategy, p), get_settings())
         except (StrategyError, FileNotFoundError, yaml.YAMLError):
             return None
 
@@ -364,7 +364,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     @app.post("/review/{mail_id}/approve")
     async def do_approve(request: Request, mail_id: int):
         def go(conn, form):
-            approve.approve(conn, mail_id, version_of(), red_ok=form.get("red_ok") == "yes")
+            approve.approve(conn, mail_id, version_of(), red_ok=form.get("red_ok") == "yes",
+                            links=links_of())
             log("approve", path=get_settings().log_path, mail_id=mail_id, by="dashboard")
         return await _act(request, mail_id, go, "Approved. Nothing was sent.")
 

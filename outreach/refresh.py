@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"stopped: {e}")
         return
     wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT / "samples"), pt,
-                          settings.writer_model, settings.checker_model)
+                          settings.writer_model, settings.checker_model, sign=settings)
     plan = plan_refresh(conn, profile, strategy, ROOT / "private" / "contacted.csv",
                         settings.scout_model, settings.scout_provider, wctx)
     if not plan["ids"]:

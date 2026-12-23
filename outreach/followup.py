@@ -44,15 +44,17 @@ def due(conn: sqlite3.Connection, now: datetime, need_id: bool = True) -> list[d
     return out
 
 
-def text_for(first: dict) -> str:
+def text_for(first: dict, name: str) -> str:
+    """Signed with the name only: the quoted first mail already has the links."""
     who = (first["contact_name"] or "").split()
     when = datetime.fromisoformat(first["sent_at"]).strftime("%d %b %Y")
     quoted = "\n".join(f"> {line}".rstrip() for line in first["body"].splitlines())
-    return (f"Hi {who[0] if who else first['company'] + ' team'},\n\n{TEXT}\n\nAravind\n\n"
+    return (f"Hi {who[0] if who else first['company'] + ' team'},\n\n{TEXT}\n\n{name}\n\n"
             f"On {when} I wrote:\n{quoted}")
 
 
-def create_due(conn: sqlite3.Connection, now: datetime, version: str | None) -> list[int]:
+def create_due(conn: sqlite3.Connection, now: datetime, version: str | None,
+               name: str) -> list[int]:
     """Makes a `passed` follow-up mail for every due first mail. Returns the new mail ids."""
     ids = []
     for first in due(conn, now):
@@ -60,7 +62,7 @@ def create_due(conn: sqlite3.Connection, now: datetime, version: str | None) -> 
             cur = conn.execute(
                 "INSERT INTO mails (contact_id, kind, subject, body, cv_version, status, "
                 "thread_id, profile_version) VALUES (?, 'followup', ?, ?, ?, 'passed', ?, ?)",
-                (first["contact_id"], "Re: " + first["subject"], text_for(first),
+                (first["contact_id"], "Re: " + first["subject"], text_for(first, name),
                  first["cv_version"], first["thread_id"], version))
         ids.append(cur.lastrowid)
     return ids

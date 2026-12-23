@@ -37,6 +37,7 @@ MAX_TOKENS = 700    # the answer is about 250 tokens; the rest is room
 EFFORT = "low"
 OPT_OUT = "If this isn't for you, reply no and I won't write again."
 NOT_READY_LINK = "not ready to send: resume link missing"
+NOT_READY_NAME = "not ready to send: no name in the profile"
 PREVIEW_MARK = "PREVIEW: not in the database, can never be approved or sent."
 FIX_ROOM = 800  # characters a fix call adds (previous draft and notes)
 
@@ -148,6 +149,7 @@ class WriteCtx:
     previews_dir: Path | None = None   # earlier previews: their hard_part lines must not repeat
     writer_client: object = None       # per-agent provider; None = the client given to run()
     checker_client: object = None
+    sign: object = None                # Settings (sign_phone ...); None = everything on
 
     @property
     def version(self) -> str:
@@ -273,8 +275,59 @@ def main_text(prep: Prepared, out: WriterOutput, hard_part: str) -> str:
                                     prep.input.about_me, prep.question] if x)
 
 
-def assemble(main: str, fld: TargetField, profile: dict) -> tuple[str, str | None]:
-    """Code adds the resume link, the opt-out line, the name and the phone."""
+SIGN_LINKS = (("LinkedIn", "linkedin"), ("GitHub", "github"))
+MAX_LINKS = 3       # resume, LinkedIn, GitHub: all written by code
+_URL = re.compile(r"https?://\S+", re.I)
+_CODE_LINK = re.compile(r"^(?:My resume|LinkedIn|GitHub): (https://\S+)[ \t]*$", re.M)
+_HTTPS = re.compile(r"https://[^\s/]+\.[^\s/]+\S*")
+
+
+def signature(profile: dict, settings=None) -> str:
+    """Name, phone, LinkedIn, GitHub: from the profile only. A switched-off, missing, TODO or
+    not-https value is left out."""
+    lines = [str(profile.get("name") or "").strip()]
+    phone = (profile.get("code_only") or {}).get("phone")
+    if getattr(settings, "sign_phone", True) and phone and not _todo(phone):
+        lines.append(str(phone).strip())
+    for label, key in SIGN_LINKS:
+        v = profile.get(key)
+        if getattr(settings, f"sign_{key}", True) and isinstance(v, str) \
+                and _HTTPS.fullmatch(v.strip()):
+            lines.append(f"{label}: {v.strip()}")
+    return "\n".join(lines)
+
+
+def signature_problems(profile: dict, settings=None) -> list[str]:
+    """Links that are switched on but cannot be used."""
+    return [f"{label}: the link in the profile must start with https:// (left out of mails)"
+            for label, key in SIGN_LINKS
+            if getattr(settings, f"sign_{key}", True) and not _todo(profile.get(key))
+            and not _HTTPS.fullmatch(str(profile[key]).strip())]
+
+
+def code_links(profile: dict, strategy, settings=None) -> set[str]:
+    """Every link code may put in a mail now."""
+    return ({f.resume_link for f in strategy.fields if not _todo(f.resume_link)}
+            | set(_URL.findall(signature(profile, settings))))
+
+
+def link_problem(text: str, allowed: set[str] | None = None) -> str | None:
+    """The link rule: at most 3 links, each on its own line written by code; with `allowed`,
+    each must also be exactly one of those links."""
+    urls = _URL.findall(text)
+    if len(urls) > MAX_LINKS:
+        return f"{len(urls)} links (max {MAX_LINKS})"
+    ours = _CODE_LINK.findall(text)
+    if len(ours) != len(urls):
+        return "a link that code did not add"
+    if allowed is not None and (bad := [u for u in ours if u not in allowed]):
+        return f"a link that is not in your profile or strategy: {bad[0]}"
+    return None
+
+
+def assemble(main: str, fld: TargetField, profile: dict, settings=None
+             ) -> tuple[str, str | None]:
+    """Code adds the resume link, the opt-out line and the signature."""
     parts = [main.strip()]
     not_ready = None
     if _todo(fld.resume_link):
@@ -282,11 +335,9 @@ def assemble(main: str, fld: TargetField, profile: dict) -> tuple[str, str | Non
     else:
         parts.append(f"My resume: {fld.resume_link}")
     parts.append(OPT_OUT)
-    phone = (profile.get("code_only") or {}).get("phone")
-    sign = str(profile.get("name") or "Aravind")
-    if phone and not _todo(phone):
-        sign += f"\n{phone}"
-    parts.append(sign)
+    if _todo(str(profile.get("name") or "TODO")):
+        not_ready = NOT_READY_NAME
+    parts.append(signature(profile, settings))
     return "\n\n".join(parts), not_ready
 
 
@@ -449,10 +500,9 @@ def write_one(conn: sqlite3.Connection, client, row, contact, ctx: WriteCtx,
     r.note, no_note = check.build_note(prep.mail.company, r.hard_part, others)
     if no_note and r.status == "passed":
         r.warnings.append(f"yellow: {no_note}")
-    r.body, r.not_ready = assemble(r.main, prep.field, ctx.profile)
-    links = len(re.findall(r"https?://", r.body))
-    if links > 2:  # cannot happen: the AI may write none and code adds one
-        r.status, r.reason = "held", f"{links} links (max 2)"
+    r.body, r.not_ready = assemble(r.main, prep.field, ctx.profile, ctx.sign)
+    if why := link_problem(r.body):  # cannot happen: the AI may write none, code adds the rest
+        r.status, r.reason = "held", why
     return r
 
 
@@ -689,7 +739,7 @@ def main(argv: list[str] | None = None) -> None:
         print("stopped: no sample mails in samples/")
         return
     ctx = WriteCtx(profile, strategy, samples, pt, settings.writer_model, settings.checker_model,
-                   ROOT / "out" / "previews")
+                   ROOT / "out" / "previews", sign=settings)
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     prov = settings.writer_provider
