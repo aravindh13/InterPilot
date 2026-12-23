@@ -271,8 +271,9 @@ def check_all(root: Path, new: dict[str, str]) -> list[str]:
         data = {n: yaml.safe_load(now[n]) for n in ("profile", "strategy", "pitches")}
     except yaml.YAMLError as e:
         raise Refused(f"a file would not load any more ({type(e).__name__})") from None
-    profile = data["profile"]
-    check_profile(profile)
+    profile = data["profile"] or {}
+    if "profile" in new:            # an unfinished profile must not block, say, saving a key
+        check_profile(profile)
     if now["strategy"].strip():
         try:
             strategy.parse_strategy(data["strategy"], profile)
@@ -590,6 +591,37 @@ def edit_field(root: Path, form: dict, check_link=strategy.check_link) -> dict[s
         except strategy.StrategyError as e:
             raise Refused(str(e)) from None
     return {"strategy": dump(data)}
+
+
+def edit_all_links(root: Path, form: dict, check_link=strategy.check_link) -> dict[str, str]:
+    """Setup: one resume link for every target field."""
+    _only(form, {"resume_link"})
+    data, url = load(root, "strategy"), str(form.get("resume_link", "")).strip()
+    if not data.get("fields"):
+        raise Refused("make your target fields first")
+    try:
+        check_link(url)
+    except strategy.StrategyError as e:
+        raise Refused(str(e)) from None
+    for f in data["fields"]:
+        f["resume_link"] = url
+    return {"strategy": dump(data)}
+
+
+def suggest_fields(root: Path, client, budget, model: str) -> dict[str, str]:
+    """Setup: the AI suggests the first target fields from the allowed profile. Never over
+    fields you already have."""
+    if text_of(root, "strategy").strip():
+        raise Refused("you already have target fields: change them in Settings, Targets")
+    try:
+        new = strategy.suggest(client, yaml.safe_load(text_of(root, "profile")) or {}, None,
+                               budget, model)
+    except db.Stop as e:
+        raise Refused(f"the AI stopped: {e}") from None
+    if new is None:
+        raise Refused("the AI gave no fields that pass the checks. Add skills and project "
+                      "details to your profile, then try again")
+    return {"strategy": strategy.render(new)}
 
 
 def remove_field(root: Path, form: dict) -> dict[str, str]:

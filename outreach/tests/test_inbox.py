@@ -216,7 +216,7 @@ def go(conn, tmp_path, gmail, inbox_check, at=None):
     return send.run(conn, lambda: Settings(mode="review"), gmail, rules=RULES,
                     clock=lambda: at, out_dir=tmp_path, sleep=lambda _: None,
                     rng=lambda a, b: a, sent_log=tmp_path / "log.csv", real_db=tmp_path / "t.db",
-                    inbox_check=inbox_check, version="v1")
+                    inbox_check=inbox_check, version="v1", setup=dict)
 
 
 def ready_followup(conn):

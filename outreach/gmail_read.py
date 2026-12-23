@@ -10,7 +10,7 @@ from outreach.google_login import NoLogin, credentials  # noqa: F401
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
-LOGIN_HINT = "run python -m outreach.inbox to log in"
+LOGIN_HINT = "log in on the Setup page, or: python -m outreach.inbox --login"
 HEADERS = ["From", "Message-ID", "X-Failed-Recipients"]
 
 

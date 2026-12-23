@@ -82,7 +82,7 @@ class Flow:
         assert scopes == gmail.SCOPES
         return cls()
 
-    def run_local_server(self, port):
+    def run_local_server(self, port, timeout_seconds):
         Flow.ran += 1
         return creds()
 
@@ -90,7 +90,7 @@ class Flow:
 def test_no_login_without_a_token_opens_no_browser(tmp_path, monkeypatch):
     monkeypatch.setattr("google_auth_oauthlib.flow.InstalledAppFlow", Flow)
     Flow.ran = 0
-    with pytest.raises(gmail.NoLogin, match="--test-to-self"):
+    with pytest.raises(gmail.NoLogin, match="--login"):
         gmail.connect(settings(tmp_path))
     assert Flow.ran == 0
     with pytest.raises(gmail.NoLogin, match="missing"):

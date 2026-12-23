@@ -31,7 +31,7 @@ def go(conn, tmp_path, gmail=None, at=MONDAY, mode="review", settings=None, slee
     return send.run(conn, get, gmail, rules=rules, clock=lambda: at, out_dir=tmp_path,
                     sleep=(sleeps.append if sleeps is not None else lambda _: None),
                     rng=lambda a, b: a, **{"sent_log": tmp_path / "sent_log.csv",
-                                           "real_db": tmp_path / "t.db", **kw})
+                                           "real_db": tmp_path / "t.db", "setup": dict, **kw})
 
 
 def status(conn, mid):

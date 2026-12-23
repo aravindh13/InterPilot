@@ -12,6 +12,7 @@ mailer-daemon / postmaster whose failed address is one we sent to. A message in 
 has no SENT label and is not from mailer-daemon is a reply; one from mailer-daemon is a bounce.
 """
 
+import argparse
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -117,7 +118,17 @@ def main(argv: list[str] | None = None) -> None:
     from outreach.log import IST, log
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
+    p = argparse.ArgumentParser(prog="python -m outreach.inbox")
+    p.add_argument("--login", action="store_true", help="only log in (read-only); reads nothing")
+    args = p.parse_args(argv)
     settings = load_settings()
+    if args.login:
+        try:
+            gmail_read.connect_read(settings, login=True)
+            print("logged in (read-only)")
+        except gmail_read.NoLogin as e:
+            print(f"stopped: {e}")
+        return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     try:

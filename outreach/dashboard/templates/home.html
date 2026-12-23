@@ -2,6 +2,8 @@
 {% block body %}
 <h1>Home</h1>
 
+{% if setup_left %}<p class="msgline">Setup is not complete: {{ setup_left }} step{{ 's' if setup_left > 1 }} left. No real mail can be sent until it is. <a href="/setup">Open Setup</a></p>{% endif %}
+
 <section class="card runcard" aria-labelledby="run-h">
   <h2 id="run-h">Today</h2>
   <p class="lead">Reads replies, takes in your saved searches, scores companies and writes mails. It ends at mails ready for your review: it never approves and never sends.</p>

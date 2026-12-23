@@ -7,7 +7,8 @@ from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from outreach import approve, autosend, pitches, resume, setup_check, write
+from outreach import (approve, autosend, db, llm, pitches, resume, setup_check, setup_wizard,
+                      write)
 from outreach import settings_edit as edit
 from outreach.config import SEND_LIMITS, load_profile
 from outreach.log import log
@@ -17,7 +18,7 @@ TABS = [("profile", "Profile"), ("projects", "Projects and jobs"), ("pitches", "
         ("targets", "Targets"), ("sending", "Sending"), ("ai", "AI")]
 
 
-def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start, check_link, windows):
+def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start, check_link, windows, ai_factory, popen):
     root, state = paths.root, app.state
     state.flash = None          # what the last save did: shown once, on the next page
 
@@ -76,7 +77,8 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
         except edit.Refused as e:
             return msg(request, f"Not saved. {e}", True)
         log("settings_save", path=get_settings().log_path, what=what)      # never a value
-        return Response(status_code=200, headers={"HX-Redirect": f"/settings/{tab}"})
+        return Response(status_code=200, headers={
+            "HX-Redirect": "/setup" if tab == "setup" else f"/settings/{tab}"})
 
     # ------------------------------------------------------------ pages
     @app.get("/settings")
@@ -157,6 +159,73 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
                         undo=edit.last_set(root), run=state.run, refresh=state.refresh)
         finally:
             conn.close()
+
+    # ------------------------------------------------------------ first-run setup
+    def gmail_ctx() -> dict:
+        s = get_settings()
+        return {"client": s.gmail_credentials_file.exists(), "sends": s.gmail_token_file.exists(),
+                "reads": s.gmail_read_token_file.exists(),
+                "busy": state.login is not None and state.login.poll() is None}
+    state.login = None
+
+    @app.get("/setup", response_class=HTMLResponse)
+    async def setup(request: Request):
+        conn, flash, s = conn_of(), state.flash, get_settings()
+        state.flash = None
+        gone = setup_check.missing(s, root)
+        try:
+            return page(request, conn, "setup.html", "setup", title="Setup", gone=gone,
+                        steps=setup_check.STEPS, s=s, flash=flash, g=gmail_ctx(),
+                        files=paths.profile.exists() and edit.path_of(root, "env").exists())
+        finally:
+            conn.close()
+
+    @app.post("/setup/files")
+    async def setup_files(request: Request):
+        made = setup_wizard.create_files(root)
+        state.flash = {"lines": ["Made: " + ", ".join(made) if made else "All files are there."]}
+        return Response(status_code=200, headers={"HX-Redirect": "/setup"})
+
+    @app.get("/setup/gmail")
+    async def gmail_panel(request: Request):
+        return templates.TemplateResponse(request, "_gmail.html", {"g": gmail_ctx()})
+
+    @app.post("/setup/client")
+    async def client_file(request: Request):
+        up = (await request.form(max_files=1, max_fields=2)).get("file")
+        if up is None or isinstance(up, str):
+            return msg(request, "Choose the JSON file first.", True)
+        try:
+            setup_wizard.save_client(await up.read(100_000), get_settings().gmail_credentials_file)
+        except setup_wizard.Refused as e:
+            return msg(request, str(e), True)
+        return Response(status_code=200, headers={"HX-Redirect": "/setup"})
+
+    @app.post("/setup/login/{kind}")
+    async def login(request: Request, kind: str):
+        if kind not in setup_wizard.LOGINS:
+            return HTMLResponse("not found", status_code=404)
+        if not gmail_ctx()["busy"]:
+            state.login = setup_wizard.start_login(kind, root, popen)
+        return await gmail_panel(request)
+
+    @app.post("/setup/strategy")
+    async def first_fields(request: Request):
+        def build(form):
+            s, conn = get_settings(), conn_of()
+            try:
+                return edit.suggest_fields(root, ai_factory(s, conn),
+                                           llm.Budget(s.max_tokens_per_run), s.strategy_model)
+            except db.Stop as e:                # no key for the provider
+                raise edit.Refused(f"the AI cannot start: {e}") from None
+            finally:
+                conn.close()
+        return await save(request, "setup", build, "your first target fields")
+
+    @app.post("/setup/link")
+    async def first_link(request: Request):
+        return await save(request, "setup", lambda f: edit.edit_all_links(root, f, check_link),
+                          "the resume link of every field")
 
     # ------------------------------------------------------------ saves
     @app.post("/settings/profile")

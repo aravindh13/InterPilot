@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% macro head(key, title) %}<h2>{{ title }} <span class="chip {{ 'held' if key in gone else 'ok' }}">{{ 'to do' if key in gone else 'done' }}</span></h2>
+{% if key in gone %}<p class="err">{{ gone[key] }}</p>{% endif %}{% endmacro %}
+{% block body %}
+<h1>Setup</h1>
+<p class="lead">{% if gone %}{{ gone | length }} of {{ steps | length }} steps left. No real mail can be sent until all are done.{% else %}Everything is ready. InternPilot starts in dry-run: mails are only written to files. When you are happy with them, switch to review in <a href="/settings/sending">Settings, Sending</a>.{% endif %}</p>
+{% if flash %}<div class="msgline" role="status">{% for l in flash.lines %}<p>{{ l }}</p>{% endfor %}</div>{% endif %}
+{% if not files %}
+<div class="card"><h2>Start here</h2>
+  <p>This makes your private files (profile, pitches, settings) on this computer. Nothing that exists is overwritten.</p>
+  <form hx-post="/setup/files" hx-target="find .result"><button class="good big">Make my files</button><div class="result"></div></form></div>
+{% else %}
+<div class="card">{{ head('ai', '1. AI key') }}
+  <p>Choose the AI and put in a key. Groq has a free plan (console.groq.com, API Keys). LM Studio runs on your computer and needs no key.</p>
+  <a class="btn" href="/settings/ai">Open AI settings</a></div>
+<div class="card">{{ head('profile', '2. Resume and profile') }}
+  <p>Upload your resume: the AI suggests what to add, and you tick what is right. Then read your profile and fill in the rest.</p>
+  <form hx-post="/resume/upload" hx-encoding="multipart/form-data" hx-target="find .result" hx-swap="innerHTML" hx-disabled-elt="find button">
+    <div class="row"><input type="file" name="file" accept="application/pdf,.pdf" required aria-label="Resume PDF"><button class="good">Upload and compare</button>
+      <span class="htmx-indicator" role="status">Reading your resume, this can take a minute</span></div>
+    <div class="result" aria-live="polite"></div></form>
+  <div class="row"><a class="btn" href="/settings/profile">Review my profile</a><a class="btn" href="/settings/projects">Projects and jobs</a></div></div>
+<div class="card">{{ head('gmail', '3. Gmail') }}
+  <details{% if not g.client %} open{% endif %}><summary>How to get the Google client file (about 10 minutes, free)</summary>
+    <ol>
+      <li>Open <span class="mono">console.cloud.google.com</span>, sign in with the Gmail account that will send, and make a new project.</li>
+      <li>In "APIs and services", "Library", search for <b>Gmail API</b> and press Enable.</li>
+      <li>In "OAuth consent screen" choose <b>External</b>, write an app name and your email, and save.</li>
+      <li>Under "Audience" add your own Gmail address as a <b>test user</b>.</li>
+      <li>In "Credentials" press "Create credentials", "OAuth client ID", type <b>Desktop app</b>. Download the JSON file.</li>
+      <li>Choose that file here. It stays in your private folder.</li>
+      <li>Log in below. Google says the app is not verified: that is your own app, press Continue.</li>
+    </ol>
+    <p><small>While the app is in "Testing", Google ends each login after 7 days. Publish the app in the consent screen to avoid that.</small></p></details>
+  {% if not g.client %}<form hx-post="/setup/client" hx-encoding="multipart/form-data" hx-target="find .result" hx-swap="innerHTML">
+    <div class="row"><input type="file" name="file" accept=".json,application/json" required aria-label="Google client file"><button class="good">Save the client file</button></div><div class="result"></div></form>{% endif %}
+  {% include "_gmail.html" %}</div>
+<div class="card">{{ head('strategy', '4. Target fields') }}
+  <p>Which kinds of company fit you. The AI suggests 1 to 4 fields from your profile, and you change them as you like.</p>
+  <div class="row">{% if 'strategy' in gone %}<form hx-post="/setup/strategy" hx-target="find .result" hx-swap="innerHTML" hx-disabled-elt="find button"><button class="good">Suggest my fields</button>
+    <span class="htmx-indicator" role="status">The AI is thinking, this can take a minute</span><div class="result"></div></form>{% endif %}
+    <a class="btn" href="/settings/targets">Open Targets</a></div></div>
+<div class="card">{{ head('resume_link', '5. Resume link') }}
+  <p>Every mail has a link to your resume. Put the PDF on Google Drive, press Share, choose "Anyone with the link", and copy the link here. It must open without a login.</p>
+  {% if 'resume_link' in gone and 'strategy' not in gone %}<form hx-post="/setup/link" hx-target="find .result" hx-swap="innerHTML">
+    <div class="form"><label class="field">Resume link<input name="resume_link" placeholder="https://"></label></div>
+    <button class="good">Check and save</button><div class="result"></div></form>{% endif %}</div>
+<div class="card">{{ head('pitches', '6. Pitches') }}
+  <p>One or two sentences per project, in your own words. They go into mails word for word.</p><a class="btn" href="/settings/pitches">Write my pitches</a></div>
+<div class="card">{{ head('cities', '7. Cities') }}
+  <p>Where to look for companies.</p><a class="btn" href="/settings/targets">Choose cities</a></div>
+{% endif %}
+{% endblock %}

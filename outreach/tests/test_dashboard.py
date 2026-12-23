@@ -496,7 +496,7 @@ def test_sidebar_has_a_count_badge_and_the_top_bar_has_the_numbers(env):
     seed(env.conn, n=2)
     page = env.get("/").text
     assert 'aria-label="2 to look at"' in page            # Review mails: 2 passed mails
-    assert page.count('class="badge') == 5
+    assert page.count('class="badge') == 6      # 5 and Setup, until it is complete
     assert "Sent today" in page and "Groq tokens left today" in page
     assert re.search(r"Groq tokens left today</span>\s*<span class=\"v\">n/a<", page)
 

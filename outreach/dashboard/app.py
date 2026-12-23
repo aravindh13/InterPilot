@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -90,7 +90,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                ai_factory: Callable | None = None, refresh_deps: Callable | None = None,
                clock: Callable[[], datetime] = lambda: datetime.now(IST),
                check_link: Callable = check_link, windows=None,
-               find_companies: Callable = finder.find) -> FastAPI:
+               find_companies: Callable = finder.find,
+               popen: Callable | None = None) -> FastAPI:
     """get_settings, ctx_builder, run_steps, ai_factory and refresh_deps can be replaced
     (tests give fakes and a temporary folder); the defaults are the real ones."""
     s0 = get_settings()
@@ -197,7 +198,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         top = {"sent_today": rep["sent_today"], "limit": rep["limit"], "groq_left": groq_left(s, now)}
         return templates.TemplateResponse(request, name, {
             "active": active, "mode": s.mode, "pause": db.pause_reason(conn, s),
-            "env_pause": s.pause, "rep": rep, "nav": nav, "top": top, **data},
+            "env_pause": s.pause, "setup_left": len(setup_check.missing(s, paths.root)), "rep": rep, "nav": nav, "top": top, **data},
             status_code=status_code)
 
     def msg(request, text: str, bad: bool = False) -> HTMLResponse:
@@ -229,6 +230,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     # ------------------------------------------------------------ Home
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request):
+        if not paths.profile.exists():
+            return RedirectResponse("/setup")               # the first start
         conn, s = conn_of(), get_settings()
         try:
             rep = status.report(conn, s, clock(), version_of())
@@ -712,5 +715,6 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             "refresh": state.refresh, "run": state.run})
 
     settings_pages.add(app, templates=templates, paths=paths, page=page, msg=msg, conn_of=conn_of,
-                       get_settings=get_settings, clock=clock, start=start, check_link=check_link, windows=windows)
+                       get_settings=get_settings, clock=clock, start=start, check_link=check_link, windows=windows,
+                       ai_factory=ai_factory, popen=popen)
     return app

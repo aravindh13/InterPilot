@@ -31,8 +31,11 @@ def credentials(token_file: Path, client_file: Path, scopes: list[str], login: b
         client = Path(client_file)
         if not client.exists():
             raise NoLogin(f"the Google client file is missing: save it as {client}")
-        creds = InstalledAppFlow.from_client_secrets_file(str(client), scopes
-                                                          ).run_local_server(port=0)
+        flow = InstalledAppFlow.from_client_secrets_file(str(client), scopes)
+        try:
+            creds = flow.run_local_server(port=0, timeout_seconds=300)
+        except Exception as e:          # closed, refused or 5 minutes without an answer
+            raise NoLogin(f"the login was not finished ({type(e).__name__})") from None
         _save(token, creds)
     return creds
 

@@ -344,13 +344,15 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
         rng: Callable[[float, float], float] = random.uniform,
         sent_log: Path = SENT_LOG, real_db: Path = REAL_DB,
         inbox_check: Callable[[sqlite3.Connection], None] | None = None,
-        scheduled: bool = False) -> Report:
+        scheduled: bool = False,
+        setup: Callable[[], dict[str, str]] | None = None) -> Report:
     """One send run. get_settings is called again before each mail, so a change of PAUSE in
     .env during the run counts. clock, sleep and rng are given so tests need no waiting.
     inbox_check reads the inbox (inbox.run) and raises if it cannot: it runs before the first
     follow-up, and with no inbox_check, or if it fails, no follow-up is sent (new mails still go).
     scheduled: started by the Auto-send task; switching Auto-send off stops it before the next
-    mail, never in the middle of one."""
+    mail, never in the middle of one. setup is setup_check.missing: real sending needs it, and
+    needs it to be empty (no check given = refused)."""
     settings = get_settings()
     rep = Report(mode=settings.mode)
     lock = Path(out_dir) / "send.lock"
@@ -365,6 +367,9 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             return rep
         if why := approve.mode_problem(conn, settings.mode):
             rep.stopped = f"mode {settings.mode}: {why}"
+            return rep
+        if gone := {"setup": "it was not checked"} if setup is None else setup():
+            rep.stopped = "the setup is not complete: " + "; ".join(gone.values())
             return rep
         try:
             logged = read_log(sent_log)
@@ -528,7 +533,7 @@ def send_test_mail(settings, profile: dict, strategy, gmail) -> str:
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
-    from outreach import clean, gmail, gmail_read, inbox
+    from outreach import clean, gmail, gmail_read, inbox, setup_check
     from outreach.config import ROOT, ConfigError, load_profile, load_settings
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
@@ -538,6 +543,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--test-to-self", action="store_true",
                    help="send one test mail to my own address (logs in the first time); "
                         "no database, any mode")
+    p.add_argument("--login", action="store_true", help="only log in to Gmail; sends nothing")
     p.add_argument("--scheduled", action="store_true",
                    help="for the Auto-send task: same guards, and it stops when Auto-send is off")
     args = p.parse_args(argv)
@@ -556,6 +562,13 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.scheduled and not settings.auto_send:
         stop("Auto-send is off")
+        return
+    if args.login:
+        try:
+            gmail.connect(settings, login=True)
+            print("logged in (nothing was sent)")
+        except gmail.NoLogin as e:
+            print(f"stopped: {e}")
         return
     if args.test_to_self:
         try:
@@ -598,7 +611,7 @@ def main(argv: list[str] | None = None) -> None:
     rep = run(conn, load_settings, client, rules=rules, out_dir=settings.db_path.parent,
               version=version, clock=lambda: datetime.now(IST),
               inbox_check=None if settings.mode == "dry-run" else inbox_check,
-              scheduled=args.scheduled)
+              scheduled=args.scheduled, setup=lambda: setup_check.missing(load_settings()))
     save_last(out_dir, rep, args.scheduled)
     log("send", path=settings.log_path, mode=rep.mode, sent=len(rep.sent),
         skipped=len(rep.skipped), stopped=rep.stopped, stuck=rep.stuck)

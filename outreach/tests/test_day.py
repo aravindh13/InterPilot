@@ -313,7 +313,7 @@ def real_send(conn, tmp_path, get_settings, gmail, scheduled=True):
         block_names=set(), contacted_names=set(), block_domains=set(), contacted_domains=set()),
         clock=lambda: NOW, out_dir=tmp_path / "out", version="v1", sleep=lambda s: None,
         rng=lambda a, b: 0, sent_log=tmp_path / "log.csv", real_db=tmp_path / "out" / "t.db",
-        scheduled=scheduled)
+        scheduled=scheduled, setup=dict)
 
 
 def test_switching_off_stops_a_run_before_the_next_mail(conn, tmp_path):

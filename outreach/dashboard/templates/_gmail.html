@@ -1,0 +1,11 @@
+<div id="gmail" hx-get="/setup/gmail" hx-trigger="every 4s" hx-swap="outerHTML">
+  <p>Google client file: <span class="{{ 'yes' if g.client else 'no' }}">{{ 'there' if g.client else 'missing' }}</span>.
+     Sending login: <span class="{{ 'yes' if g.sends else 'no' }}">{{ 'done' if g.sends else 'not yet' }}</span>.
+     Reading login: <span class="{{ 'yes' if g.reads else 'no' }}">{{ 'done' if g.reads else 'not yet' }}</span>.</p>
+  {% if g.busy %}<p class="msgline">Google opened in your browser. Choose your account and allow access there. This page updates by itself.</p>{% endif %}
+  {% if g.client and not g.busy %}<div class="row">
+    {% if not g.sends %}<button class="good" hx-post="/setup/login/send" hx-target="#gmail" hx-swap="outerHTML">Log in for sending</button>{% endif %}
+    {% if not g.reads %}<button hx-post="/setup/login/read" hx-target="#gmail" hx-swap="outerHTML">Log in for reading replies (read-only)</button>{% endif %}
+  </div>{% endif %}
+  <p><small>A login sends nothing. Reading asks Google for headers only, never for the text of a mail. Without it no follow-up is made.</small></p>
+</div>
