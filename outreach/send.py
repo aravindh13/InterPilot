@@ -25,6 +25,7 @@ a double mail costs trust).
 
 import csv
 import hashlib
+import json
 import os
 import random
 import sqlite3
@@ -342,11 +343,14 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
         sleep: Callable[[float], None] = _time.sleep,
         rng: Callable[[float, float], float] = random.uniform,
         sent_log: Path = SENT_LOG, real_db: Path = REAL_DB,
-        inbox_check: Callable[[sqlite3.Connection], None] | None = None) -> Report:
+        inbox_check: Callable[[sqlite3.Connection], None] | None = None,
+        scheduled: bool = False) -> Report:
     """One send run. get_settings is called again before each mail, so a change of PAUSE in
     .env during the run counts. clock, sleep and rng are given so tests need no waiting.
     inbox_check reads the inbox (inbox.run) and raises if it cannot: it runs before the first
-    follow-up, and with no inbox_check, or if it fails, no follow-up is sent (new mails still go)."""
+    follow-up, and with no inbox_check, or if it fails, no follow-up is sent (new mails still go).
+    scheduled: started by the Auto-send task; switching Auto-send off stops it before the next
+    mail, never in the middle of one."""
     settings = get_settings()
     rep = Report(mode=settings.mode)
     lock = Path(out_dir) / "send.lock"
@@ -385,6 +389,9 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             if sent_one:                                                # 5 to 10 minutes apart
                 sleep(rng(*GAP))
             now, settings = clock(), get_settings()
+            if scheduled and not settings.auto_send:
+                rep.stopped = "Auto-send was switched off"
+                break
             if fails := guard_failures(conn, settings, now):            # guards 3 to 6, and 7
                 name, why = fails[0]
                 if name in ("bounce", "no_replies"):
@@ -487,6 +494,17 @@ def _gmail_failed(conn: sqlite3.Connection, mail_id: int, why: str) -> str:
     return f"Gmail error: mail {mail_id} is stuck (check the Sent folder), paused"
 
 
+def save_last(out_dir: Path, rep: Report, scheduled: bool) -> None:
+    """out/last_send.json: what the last send run did, for the dashboard. No address, no text."""
+    try:
+        (Path(out_dir) / "last_send.json").write_text(json.dumps({
+            "time": datetime.now(IST).isoformat(timespec="seconds"), "mode": rep.mode,
+            "sent": len(rep.sent), "skipped": len(rep.skipped), "stuck": len(rep.stuck),
+            "stopped": rep.stopped, "scheduled": scheduled}), encoding="utf-8")
+    except OSError:
+        pass                    # only information; the run itself stands
+
+
 TEST_SUBJECT = "InternPilot test"
 TEST_TEXT = ("Hi,\n\nThis is a test of the InternPilot sender, sent only to my own address. "
              "Check the line breaks, the resume link and the signature below. "
@@ -520,8 +538,25 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--test-to-self", action="store_true",
                    help="send one test mail to my own address (logs in the first time); "
                         "no database, any mode")
+    p.add_argument("--scheduled", action="store_true",
+                   help="for the Auto-send task: same guards, and it stops when Auto-send is off")
     args = p.parse_args(argv)
     settings = load_settings()
+    out_dir = settings.db_path.parent
+    if args.scheduled:
+        # pythonw has no console: what this run says goes to a file
+        import sys
+        out_dir.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(out_dir / "send_task.log", "a", encoding="utf-8", buffering=1)
+        print(f"--- {datetime.now(IST):%Y-%m-%d %H:%M}")
+
+    def stop(why: str) -> None:
+        print(f"stopped: {why}")
+        save_last(out_dir, Report(settings.mode, stopped=why), args.scheduled)
+
+    if args.scheduled and not settings.auto_send:
+        stop("Auto-send is off")
+        return
     if args.test_to_self:
         try:
             profile = load_profile(ROOT / "private" / "profile.yaml")
@@ -543,13 +578,13 @@ def main(argv: list[str] | None = None) -> None:
         rules = clean.load_rules(settings.region, ROOT / "private" / "profile.yaml",
                                  ROOT / "private" / "contacted.csv")
     except (StrategyError, FileNotFoundError, ConfigError) as e:
-        print(f"stopped: {e}")
+        stop(str(e))
         return
     version = profile_version(profile, strategy)
     try:
         client = None if settings.mode == "dry-run" else gmail.connect(settings)
     except gmail.NoLogin as e:
-        print(f"stopped: {e}")
+        stop(str(e))
         return
     if settings.mode in ("semi", "auto"):
         done = approve.auto_approve(conn, settings.mode, version,
@@ -562,7 +597,9 @@ def main(argv: list[str] | None = None) -> None:
 
     rep = run(conn, load_settings, client, rules=rules, out_dir=settings.db_path.parent,
               version=version, clock=lambda: datetime.now(IST),
-              inbox_check=None if settings.mode == "dry-run" else inbox_check)
+              inbox_check=None if settings.mode == "dry-run" else inbox_check,
+              scheduled=args.scheduled)
+    save_last(out_dir, rep, args.scheduled)
     log("send", path=settings.log_path, mode=rep.mode, sent=len(rep.sent),
         skipped=len(rep.skipped), stopped=rep.stopped, stuck=rep.stuck)
     if rep.mode == "dry-run":

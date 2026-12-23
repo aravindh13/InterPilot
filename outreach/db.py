@@ -414,11 +414,16 @@ def set_row_guard(guard: Callable[[], None] | None) -> None:
     _local.guard = guard
 
 
+def row_guard() -> None:
+    """Runs this thread's guard now (it raises Stop on PAUSE or a stop request)."""
+    if guard := getattr(_local, "guard", None):
+        guard()
+
+
 def step_one(conn: sqlite3.Connection, row: sqlite3.Row, stage: str, next_stage: str,
              work: Callable[[sqlite3.Row], dict | None], counts: dict[str, int]) -> None:
     """One row of a step: move it, drop it or hold it. Stop and Ctrl+C pass through."""
-    if guard := getattr(_local, "guard", None):
-        guard()     # may raise Stop: the row stays exactly as it was
+    row_guard()     # may raise Stop: the row stays exactly as it was
     try:
         fields = work(row) or {}
     except Stop:
@@ -525,6 +530,16 @@ def acquire_lock(path: Path, now: datetime) -> bool:
             f.write(str(now.timestamp()))
         return True
     return False
+
+
+def touch_lock(path: Path) -> None:
+    """A long run keeps its own lock fresh (LOCK_STALE). Only for the holder of the lock."""
+    import time
+    if Path(path).exists():
+        try:
+            Path(path).write_text(str(time.time()))
+        except OSError:
+            pass                        # read by another program right now: the next call does it
 
 
 def unlock(path: Path) -> None:

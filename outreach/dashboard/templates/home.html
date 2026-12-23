@@ -3,9 +3,14 @@
 <h1>Home</h1>
 
 <section class="card runcard" aria-labelledby="run-h">
-  <h2 id="run-h">Run today</h2>
-  <p class="lead">Finds, reads and scores companies, then writes the mails. It stops at mails ready for review and never sends.</p>
+  <h2 id="run-h">Today</h2>
+  <p class="lead">Reads replies, takes in your saved searches, scores companies and writes mails. It ends at mails ready for your review: it never approves and never sends.</p>
   {% include "_run.html" %}
+</section>
+
+<section class="card" aria-labelledby="auto-h">
+  <h2 id="auto-h">Auto-send</h2>
+  <div id="windows" hx-get="/windows" hx-trigger="load" hx-swap="innerHTML"><p class="mute">Asking Windows…</p></div>
 </section>
 
 <div class="stats">
@@ -69,9 +74,9 @@
     {% if pending %}<p><a href="/resume">A resume is waiting for your review<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></p>{% endif %}
     <h3>Resume link used in mails</h3>
     <ul>
-      {% for name, link in fields %}<li>{{ name }}: <span class="mono">{{ link }}</span></li>{% else %}<li>No strategy file yet: run <span class="mono">python -m outreach.strategy</span>.</li>{% endfor %}
+      {% for name, link in fields %}<li>{{ name }}: <span class="mono">{{ link }}</span></li>{% else %}<li>No target fields yet: <a href="/settings/targets">add one</a>.</li>{% endfor %}
     </ul>
-    <p><small>A new upload never changes this link. To change it: <span class="mono">python -m outreach.strategy --resume-link URL</span></small></p>
+    <p><small>A new upload never changes this link. To change it: <a href="/settings/targets">Settings, Targets</a>.</small></p>
   </section>
 
   <section class="card" aria-labelledby="st-h">
@@ -90,7 +95,7 @@
     <table class="tight">
       {% for k, ok in keys.items() %}<tr><td>{{ k }}</td><td class="{{ 'yes' if ok else 'no' }}">{{ 'set' if ok else 'missing' }}</td></tr>{% endfor %}
     </table>
-    <p><small>Only "set" or "missing" is shown. Mode and keys are changed in .env, not here.</small></p>
+    <p><small>Only "set" or "missing" is shown. Change them in <a href="/settings/ai">Settings</a>.</small></p>
     {% if rep.mode_problem %}<p class="err">{{ rep.mode_problem }}</p>{% endif %}
   </section>
 </div>

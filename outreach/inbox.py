@@ -86,6 +86,31 @@ def run(conn: sqlite3.Connection, reader) -> dict:
     return out
 
 
+def morning(conn: sqlite3.Connection, settings, profile: dict, strategy, now: datetime,
+            connect=None) -> list[str]:
+    """For "Start my day": replies and bounces, then the follow-ups that are due. Never opens a
+    browser. If the inbox cannot be read, no follow-up is made. Returns notes for the page."""
+    from outreach import gmail_read
+    from outreach.strategy import profile_version
+    try:
+        res = run(conn, (connect or gmail_read.connect_read)(settings))
+    except gmail_read.NoLogin:
+        return ["Replies were not read: log in to the inbox once (Setup, Gmail). Until then no "
+                "follow-up is made."]
+    except Exception as e:      # no network, Google is down: the rest of the day still runs
+        return [f"Replies could not be read ({type(e).__name__}), so no follow-up was made."]
+    notes = [f"{name} wrote back: read it in Gmail and answer today" for name in res["replies"]]
+    notes += [f"{name}: the mail bounced, nothing more goes there" for name in res["bounces"]]
+    if res["paused"]:
+        notes.append(f"Sending is paused: {res['paused']}")
+    if settings.follow_ups:
+        made = followup.create_due(conn, now, profile_version(profile, strategy),
+                                   str(profile["name"]))
+        if made:
+            notes.append(f"{len(made)} follow-up{'s' if len(made) > 1 else ''} made for your review")
+    return notes
+
+
 def main(argv: list[str] | None = None) -> None:
     from outreach import gmail_read
     from outreach.config import ROOT, load_profile, load_settings

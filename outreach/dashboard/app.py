@@ -10,6 +10,7 @@ on one thread (ponytail: a slow AI call in the resume upload holds the page; fin
 import json
 import mimetypes
 import sqlite3
+import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,8 +23,10 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from outreach import approve, check, db, llm, mark, resume, run, status, write
+from outreach import (approve, autosend, check, day, db, finder, llm, mark, resume, run, status,
+                      write)
 from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
+from outreach import settings_edit, setup_check
 from outreach.dashboard import settings_pages
 from outreach.log import IST, log
 from outreach.strategy import StrategyError, _todo, check_link, load_strategy, profile_version
@@ -83,14 +86,16 @@ def real_refresh_deps(paths: Paths) -> Callable:
 
 
 def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
-               ctx_builder: Callable | None = None, run_steps: Callable = run.run_all,
+               ctx_builder: Callable | None = None, run_steps: Callable | None = None,
                ai_factory: Callable | None = None, refresh_deps: Callable | None = None,
                clock: Callable[[], datetime] = lambda: datetime.now(IST),
-               check_link: Callable = check_link) -> FastAPI:
+               check_link: Callable = check_link, windows=None,
+               find_companies: Callable = finder.find) -> FastAPI:
     """get_settings, ctx_builder, run_steps, ai_factory and refresh_deps can be replaced
     (tests give fakes and a temporary folder); the defaults are the real ones."""
     s0 = get_settings()
     paths = Paths(Path(root), Path(s0.db_path).parent)
+    windows = windows or autosend.Windows(paths.root)
     ctx_builder = ctx_builder or (lambda s, c: run.build_ctx(s, c, with_client=True))
     ai_factory = ai_factory or (lambda s, c: llm.make_provider(s, c))
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -237,7 +242,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             return page(request, conn, "home.html", "home", title="Home", rep=rep, keys=keys,
                         fields=fields, summary=run.summary(conn), run=state.run,
                         refresh=state.refresh,
-                        lock=paths.lock.exists(), pending=state.pending is not None)
+                        lock=paths.lock.exists(), pending=state.pending is not None,
+                        find_problem=find_problem())
         finally:
             conn.close()
 
@@ -254,9 +260,12 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                     state.run.step, state.run.last_error = "error", f"{type(e).__name__}: {e}"
                     state.run.result, state.run.running = "Could not start.", False
                     return
+                steps = run_steps or day.make(s, paths.root, state.run.notes, clock())
                 run.run_today(conn, ctx, state.run, paths.out, clock(),
                               pause_check=lambda: db.pause_reason(conn, get_settings()),
-                              steps=run_steps)
+                              steps=steps)
+            elif kind == "find":
+                _find(s, conn)
             else:
                 deps = refresh_deps(s, conn)
                 if kind == "refresh_keep":
@@ -267,6 +276,27 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             db.unlock(paths.lock)
             state.run.running = False
 
+    def _find(s, conn) -> None:
+        def should_stop() -> str | None:
+            db.touch_lock(paths.lock)
+            if state.run.stop.is_set():
+                return "you pressed Stop"
+            why = db.pause_reason(conn, get_settings())
+            return f"paused: {why}" if why else None
+
+        def progress(n: int) -> None:
+            state.run.done = n
+        try:
+            state.run.result = find_companies(
+                paths.root, paths.out, load_strategy(paths.strategy, load_profile(paths.profile)),
+                s.region, clock(), should_stop, progress)
+            state.run.step = "done"
+        except (finder.Refused, StrategyError, OSError, yaml.YAMLError) as e:
+            state.run.step, state.run.result = "done", f"Not started: {e}"
+        except Exception as e:
+            state.run.step, state.run.last_error = "error", f"{type(e).__name__}: {e}"
+            state.run.result = "Stopped by an error."
+
     def start(kind: str) -> str | None:
         """Why it cannot start, or None. One job at a time, here and in the terminal (lock)."""
         with state.run_lock:
@@ -276,22 +306,72 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 return "Another run holds out/run.lock (a terminal run?). If none is going, delete the file."
             state.run.running = True
             state.run.stop.clear()
-            if kind == "run":
-                state.run.step, state.run.done, state.run.total = "clean", 0, 0
+            if kind in ("run", "find"):
+                state.run.step = "inbox" if kind == "run" else "maps"
+                state.run.done = state.run.total = 0
+                state.run.result = state.run.last_error = None
+                state.run.notes.clear()
             else:
                 state.refresh.step, state.refresh.error, state.refresh.summary = "strategy", None, {}
             state.thread = threading.Thread(target=_job, args=(kind,), daemon=True)
             state.thread.start()
         return None
 
+    def find_problem() -> str | None:
+        return finder.problem(paths.out, paths.root / "tools" / "gmaps.exe",
+                              get_settings().region, clock())
+
     def run_panel(request: Request, note: str | None = None):
         return templates.TemplateResponse(request, "_run.html", {
             "run": state.run, "note": note, "lock": paths.lock.exists(),
-            "refresh": state.refresh})
+            "refresh": state.refresh, "find_problem": find_problem()})
 
     @app.post("/run")
     async def run_today(request: Request):
         return run_panel(request, start("run"))
+
+    @app.post("/find")
+    async def find_now(request: Request):
+        return run_panel(request, find_problem() or start("find"))
+
+    # ------------------------------------------------------------ Auto-send, start with Windows
+    def windows_panel(request: Request, note: str | None = None):
+        s, task, last = get_settings(), None, None
+        try:
+            task = windows.status()
+        except (autosend.TaskError, OSError, subprocess.SubprocessError) as e:
+            note = note or str(e)
+        try:
+            last = json.loads((paths.out / "last_send.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        return templates.TemplateResponse(request, "_windows.html", {
+            "s": s, "task": task, "last": last, "note": note,
+            "at": autosend.start_at(s, clock()), "startup": windows.starts_with_windows(),
+            "missing": setup_check.missing(s, paths.root)})
+
+    @app.get("/windows")
+    def windows_get(request: Request):              # plain def: it waits for PowerShell
+        return windows_panel(request)
+
+    @app.post("/windows/{what}/{to}")
+    def windows_set(request: Request, what: str, to: str):
+        s, note = get_settings(), None
+        try:
+            if (what, to) == ("autosend", "on"):
+                if gone := setup_check.missing(s, paths.root):
+                    raise autosend.TaskError("finish the setup first: " + "; ".join(gone.values()))
+                windows.on(s, clock())
+            elif (what, to) == ("autosend", "off"):
+                windows.off()
+            elif what == "startup" and to in ("on", "off"):
+                windows.set_startup(to == "on")
+            else:
+                return PlainTextResponse("not found", status_code=404)
+            log("windows", path=s.log_path, what=what, to=to)
+        except (autosend.TaskError, settings_edit.Refused, OSError, subprocess.SubprocessError) as e:
+            note = str(e)
+        return windows_panel(request, note)
 
     @app.post("/run/stop")
     async def run_stop(request: Request):
@@ -632,5 +712,5 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             "refresh": state.refresh, "run": state.run})
 
     settings_pages.add(app, templates=templates, paths=paths, page=page, msg=msg, conn_of=conn_of,
-                       get_settings=get_settings, clock=clock, start=start, check_link=check_link)
+                       get_settings=get_settings, clock=clock, start=start, check_link=check_link, windows=windows)
     return app

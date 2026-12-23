@@ -1,0 +1,22 @@
+{% set on = s.auto_send and task and task.ours %}
+<p>{% if on %}<span class="chip ok">on</span> Approved mails are sent by themselves on weekdays{% if s.mode == 'dry-run' %}, but MODE is dry-run now, so they are only written to files{% endif %}.
+{% else %}<span class="chip held">off</span> Nothing is sent by itself.{% endif %}</p>
+{% if task %}
+  {% if on %}<p>Next run: <b>{{ task.next or 'not planned' }}</b>. Last run: {{ task.last or 'none yet' }}, {{ task.result }}.</p>
+  {% elif task.found and not task.ours %}<p><small>Windows has an older task with the same name (last run {{ task.last or 'never' }}, next run {{ task.next or 'not planned' }}). Switching on replaces it.</small></p>
+  {% elif task.found %}<p class="err">The Windows task is still there, but it cannot send while this is off. Press "Switch off" to remove it.</p>{% endif %}
+{% endif %}
+{% if last %}<p><small>Last send run: {{ last.time[:16] | replace('T', ' ') }}, {{ last.mode }}, {{ last.sent }} sent, {{ last.skipped }} skipped{% if last.stopped %}. It stopped: {{ last.stopped }}{% endif %}.</small></p>{% endif %}
+{% if note %}<p class="err" role="alert">{{ note }}</p>{% endif %}
+<div class="row">
+{% if on or (task and task.ours) %}
+  <button hx-post="/windows/autosend/off" hx-target="#windows" hx-swap="innerHTML" hx-disabled-elt="this">Switch off</button>
+{% elif missing %}
+  <small>Finish the setup first: {{ missing.values() | join('; ') }}.</small>
+{% else %}
+  <button class="good" hx-post="/windows/autosend/on" hx-target="#windows" hx-swap="innerHTML" hx-disabled-elt="this"
+    hx-confirm="Switch Auto-send on? {% if s.mode == 'dry-run' %}MODE is dry-run, so nothing is really sent until you change it.{% else %}MODE is {{ s.mode }}: mails you approved will REALLY be sent, on weekdays from {{ at.strftime('%H:%M') }}.{% endif %}">Switch on (weekdays {{ at.strftime('%H:%M') }})</button>
+{% endif %}
+  {% if startup %}<button class="ghost" hx-post="/windows/startup/off" hx-target="#windows" hx-swap="innerHTML">Do not start with Windows</button>
+  {% else %}<button class="ghost" hx-post="/windows/startup/on" hx-target="#windows" hx-swap="innerHTML">Start with Windows</button>{% endif %}
+</div>

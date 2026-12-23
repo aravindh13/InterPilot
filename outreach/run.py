@@ -86,10 +86,15 @@ class RunState:
     held: int = 0                   # companies held since the run began
     last_error: str | None = None
     result: str | None = None       # one line when the run ended
+    notes: list[str] = field(default_factory=list)      # what the run did besides companies
     running: bool = False
     stop: threading.Event = field(default_factory=threading.Event)
 
     def text(self) -> str:
+        if self.running and self.step in ("inbox", "find", "maps"):
+            word = {"inbox": "Reading replies", "find": "Reading your saved search files",
+                    "maps": f"Searching Google Maps: {self.done} places so far"}[self.step]
+            return word + (" (stopping)" if self.stop.is_set() else "")
         if self.running and self.step in STEP_STAGE:
             word = {"clean": "Cleaning", "read": "Reading sites", "scout": "Scoring",
                     "contact": "Finding contacts", "write": "Writing mails"}[self.step]
@@ -122,6 +127,7 @@ def run_today(conn: sqlite3.Connection, ctx: RunCtx, state: RunState, out_dir: P
         if why := pause_check():
             raise db.Stop(f"paused: {why}")
         state.done, calls = calls, calls + 1
+        db.touch_lock(out_dir / "run.lock")
         state.held = conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'held'"
                                   ).fetchone()[0] - held0
 
@@ -132,11 +138,11 @@ def run_today(conn: sqlite3.Connection, ctx: RunCtx, state: RunState, out_dir: P
             backup(conn, out_dir.parent / "private" / "backups", now)
         res = steps(conn, ctx, on_step=on_step)
         state.step = "done"
-        state.result = f"Finished: {res.get('write', {}).get('moved', 0)} mails written. " \
-            "Now review them."
+        state.result = res.get("message") or (
+            f"Finished: {res.get('write', {}).get('moved', 0)} mails written. Now review them.")
     except db.Stop as e:
         state.step = "paused" if str(e).startswith("paused") else "done"
-        state.result = f"Stopped: {e}. Press Run today to continue."
+        state.result = f"Stopped: {e}. Press Start my day to continue."
     except Exception as e:     # a crash must not leave the page waiting for ever
         state.step, state.last_error = "error", f"{type(e).__name__}: {e}"
         state.result = "Stopped by an error."

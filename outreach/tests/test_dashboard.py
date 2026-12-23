@@ -302,7 +302,7 @@ def test_stop_then_continue_has_no_duplicates(env):
     assert seen == [1]                                    # it finished the one it was on
     assert env.conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'cleaned'"
                             ).fetchone()[0] == 1
-    assert "Press Run today to continue" in env.app.state.run.result
+    assert "Press Start my day to continue" in env.app.state.run.result
     env.after_first = lambda: None
     env.post("/run")
     env.wait()

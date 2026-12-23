@@ -7,7 +7,7 @@ from fastapi import Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from outreach import approve, pitches, resume, setup_check, write
+from outreach import approve, autosend, pitches, resume, setup_check, write
 from outreach import settings_edit as edit
 from outreach.config import SEND_LIMITS, load_profile
 from outreach.log import log
@@ -17,7 +17,7 @@ TABS = [("profile", "Profile"), ("projects", "Projects and jobs"), ("pitches", "
         ("targets", "Targets"), ("sending", "Sending"), ("ai", "AI")]
 
 
-def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start, check_link):
+def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start, check_link, windows):
     root, state = paths.root, app.state
     state.flash = None          # what the last save did: shown once, on the next page
 
@@ -48,6 +48,13 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
                 r = approve.relink(conn, now.strategy)
                 lines.append(f"{r['updated']} unsent mails got the new resume link, "
                              f"{r['approval_removed']} of them need your approval again.")
+            a, b = before.settings, now.settings
+            if b.auto_send and (a.send_start, a.send_end) != (b.send_start, b.send_end):
+                try:
+                    windows.on(b, clock())              # the task starts at the new time
+                    lines.append("The Auto-send task has the new time.")
+                except (autosend.TaskError, OSError) as e:
+                    lines.append(f"The Auto-send task still has the old time: {e}")
             lines += [f"The link for {x}" for x in write.signature_problems(now.profile, now.settings)]
             counts = resume.counts(conn) if now.version != before.version and now.version else None
             if counts and not (counts["companies"] or counts["mails"]):

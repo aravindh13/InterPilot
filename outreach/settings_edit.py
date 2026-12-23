@@ -626,6 +626,12 @@ def edit_env(root: Path, form: dict, allowed: set[str]) -> dict[str, str]:
     return {"env": set_env(text_of(root, "env"), new)}
 
 
+def switch(root: Path, key: str, on: bool) -> None:
+    """One on/off line in .env, at once: also while a run is going, so "off" always works."""
+    _write(path_of(root, "env"), set_env(text_of(root, "env"), {key: "true" if on else "false"}
+                                         ).encode("utf-8"))
+
+
 def _models_fit(new: dict[str, str]) -> None:
     for agent in ("STRATEGY", "SCOUT", "WRITER", "CHECKER"):
         prov = new.get("LLM_PROVIDER" if agent == "STRATEGY" else f"{agent}_PROVIDER") \

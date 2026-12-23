@@ -10,16 +10,21 @@
   {% if run.running and run.total and not refreshing %}
     <progress value="{{ run.done }}" max="{{ run.total }}" aria-label="Companies done in this step">{{ run.done }} of {{ run.total }}</progress>
   {% endif %}
-  {% if run.step in ['scout', 'contact', 'write', 'read', 'clean', 'find'] and run.running %}
+  {% if run.step in ['scout', 'contact', 'write', 'read', 'clean'] and run.running %}
     <small>held so far: {{ run.held }}</small>
   {% endif %}
   <div class="row">
     {% if run.running %}
-      <button class="big" hx-post="/run/stop" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Stop (after this company)</button>
+      <button class="big" hx-post="/run/stop" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Stop</button>
     {% else %}
-      <button class="good big" hx-post="/run" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Run today</button>
+      <button class="good big" hx-post="/run" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Start my day</button>
+      <button class="big" hx-post="/find" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this"{% if find_problem %} disabled title="{{ find_problem }}"{% endif %}
+              hx-confirm="Search Google Maps once for today, slowly, with your search words? Automated searches may be against Google's terms. It stops if Google blocks it.">Find companies</button>
     {% endif %}
   </div>
+  {% if run.notes and not refreshing %}<ul class="notes">{% for n in run.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if run.result and 'ready to review' in run.result and not run.running %}<p><a class="btn" href="/review">Review mails</a></p>{% endif %}
+  {% if find_problem and not run.running %}<small>Find companies: {{ find_problem }}.</small>{% endif %}
   {% if note %}<p class="err" role="alert">{{ note }}</p>{% endif %}
   {% if run.last_error %}<p class="err">Last error: {{ run.last_error }}</p>{% endif %}
   {% if lock and not run.running %}<p class="err">out/run.lock exists: a terminal run may be going. If none is, delete the file.</p>{% endif %}
