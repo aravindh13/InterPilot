@@ -85,6 +85,12 @@ its own.
 
 - [ ] **Phase 10 - Improve (Version 2)** - after 50 sent mails
   - Build: follow-ups, `inbox.py`, Reply Reader, Coach, README with real numbers
-  - Status: 10A built (`python -m outreach.inbox`, follow-ups, status); not tried on real mail yet. Reply Reader, Coach and the README are not built.
+  - Status: 10A built (`python -m outreach.inbox`, follow-ups, status); not tried on real mail yet. Reply Reader and Coach are not built (README: Phase 11).
   - Done when: replies are found automatically; the first reply rate is measured
   - Prompt: Plan Phase 10 from docs/PHASES.md using my real results, then build follow-ups first.
+
+- [ ] **Phase 11 - One button, and a product anyone can use**
+  - Build: "Start my day", "Find companies", Auto-send, `start.bat`; Settings and Setup pages; LinkedIn and GitHub signature; nothing personal in code; README, privacy scan, clean public copy
+  - Status: built 24 Dec 2026, tests pass with fakes, every page looked at in a browser with invented data. Not tried yet: a real Google Maps block, a real Auto-send task, the new prompts with a real AI. Ticked after Aravind's hand check
+  - Done when: `start.bat` opens the dashboard; "Start my day" ends at mails to review; a new signature looks right; Auto-send shows its next run
+  - Public copy: `python scripts/export_public.py NEW_FOLDER`

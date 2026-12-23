@@ -118,6 +118,7 @@ button.good kbd { background: rgba(0, 0, 0, .18); color: inherit; }
 input, select, textarea { font: inherit; min-height: 36px; padding: 0 10px; color: var(--text); background: var(--surface);
                           border: 1px solid var(--control-border); border-radius: var(--r); }
 textarea { width: 100%; min-height: 260px; padding: var(--sp-1) 12px; font: 14px/1.6 var(--mono); resize: vertical; }
+input[type=file] { padding: 5px 10px; }
 input[type=checkbox], input[type=radio] { min-height: 0; width: 18px; height: 18px; accent-color: var(--accent); }
 label { cursor: pointer; }
 .field { display: flex; flex-direction: column; gap: var(--sp-half); font-size: var(--fs-small); color: var(--text-2); font-weight: 550; }

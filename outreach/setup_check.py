@@ -47,6 +47,8 @@ def missing(settings, root: Path = ROOT) -> dict[str, str]:
         out["gmail"] = "not logged in yet"
 
     try:
+        if not (private / "strategy.yaml").exists():
+            raise StrategyError("no target fields yet")
         strategy = load_strategy(private / "strategy.yaml", profile)
         if gone := [f.name for f in strategy.fields if _todo(f.resume_link)]:
             out["resume_link"] = "no resume link for: " + ", ".join(gone)

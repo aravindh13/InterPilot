@@ -65,6 +65,7 @@ def test_a_new_person_goes_from_nothing_to_ready(tmp_path):
     post("/setup/files")
     assert (tmp_path / ".env").exists() and get().mode == "dry-run"
     assert list(setup_check.missing(get(), tmp_path)) == [k for k, _ in setup_check.STEPS]
+    assert str(tmp_path) not in web.get("/setup").text              # no folder paths in a message
     post("/settings/ai", base=base("/settings/ai"), LLM_PROVIDER="groq", SCOUT_PROVIDER="groq",
          WRITER_PROVIDER="groq", CHECKER_PROVIDER="groq", GROQ_API_KEY="gsk_INVENTEDINVENTED1")
     post("/settings/profile", base=base("/settings/profile"), name="Ravi Test",

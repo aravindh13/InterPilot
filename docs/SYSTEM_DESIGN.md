@@ -349,7 +349,7 @@ Order of guards, cheapest first. Any "no" stops the run, not just the mail.
 1. lock file out/send.lock (O_EXCL). Another send running? exit.
 2. MODE == dry-run?        write mails to out/outbox/*.md and exit
 3. PAUSE=true in .env, or flags.pause set?            exit
-4. Mon-Fri and 9:30-11:30 IST?                          else exit
+4. Mon-Fri and SEND_START-SEND_END IST (inside 9:00-18:00)?  else exit
 5. bounce rate > 5%?  50 sent and 0 replies?           set flags.pause, exit
 6. today's budget = min(DAILY_NEW_LIMIT, ramp by week since first send, 25) - sent today
 for each approved mail, best score first, while budget > 0:
@@ -438,6 +438,17 @@ As built in Phase 10A (inbox and follow-ups):
   Bounce, reply and "50 sent, no reply" rates and the mode gate count first mails only.
 - `status` shows replies, bounces, follow-ups due / waiting / sent and "REPLY TODAY" for every reply
   until you run `python -m outreach.mark answered COMPANY_ID`.
+
+As built in Phase 11:
+- Setup gate: outside dry-run, `send.run` refuses while `setup_check.missing` names a step, and also
+  when it is not given the check. `--test-to-self` is not covered: it only mails your own address.
+- `--scheduled` (the Auto-send task): all guards, plus `AUTO_SEND` is read again before each mail, so
+  switching it off stops a run between two mails. Every run writes its end to `out/last_send.json`.
+- `autosend.py` makes the Windows task "InternPilot send" (Mon-Fri 9:40 IST, or 10 minutes after the
+  window opens if 9:40 is outside it; also on battery; one at a time; 4-hour limit).
+- Links: at most 3, each one exactly a link code adds (`write.code_links`: resume, LinkedIn, GitHub);
+  checked again in `approve()`. `approve.resign` changes the signature of unsent mails by code and
+  removes their approval; a signature changed by hand is left alone.
 
 ### 3.6 Reading websites (`read.py`)
 - `urllib.robotparser` (standard library) before every URL. Disallowed = skip page.
@@ -529,7 +540,7 @@ A local web page for the work the commands already do. It adds screens, not rule
 **Approve, never send**
 - The dashboard can move a mail to `approved`. It never imports `send.py` or the
   Gmail client: the import test in 4.3 covers `outreach/dashboard/` too.
-- Sending stays `python -m outreach.send` in the terminal, with every guard in 3.5.
+- Sending is `python -m outreach.send` in the terminal or the Auto-send task, with every guard in 3.5.
 - "Run today" ends at mails ready for review. It does not send.
 
 **Edit.** Saving an edited mail removes its approval. The mail goes back to `drafted`,
@@ -557,10 +568,16 @@ and code checks and Checker run again (3.2). It needs a new A before it can be s
 - Unpausing asks "are you sure?" and shows why it was paused. `PAUSE=true` in `.env`
   cannot be cleared from the dashboard.
 
-**Settings: shown, never changed**
-- Each key shows only "set" or "missing". The key value never reaches a template.
-- The mode is shown, and no route changes it (CLAUDE.md rule 2).
-- No route reads or writes `.env`.
+**Settings (changed in Phase 11)**
+- Each key shows only "set" or "missing". The key value never reaches a template, log or error.
+- `settings_edit.py` holds all saving: run lock, new files checked together by the real loaders,
+  backup set in `private/settings.backups/`, replace, Undo. One broken rule = nothing is saved.
+- The mode button allows only dry-run and review, only after setup, only with the typed word.
+- Safety rules are shown and never editable; a request that sends one is refused.
+- "Start my day" (`day.py`) replaces "Run today": inbox, follow-ups, signature, saved searches, then
+  `run.run_all`. "Find companies" (`finder.py`) runs `tools/gmaps.exe` once a day and stops at a block.
+- Setup (`setup_wizard.py`, `setup_check.py`): what is missing is worked out from the files each time.
+  The Gmail logins run as separate programs (`outreach.send --login`, `outreach.inbox --login`).
 
 **Security**
 - **Host check.** A request whose `Host` is not `127.0.0.1:8765` or `localhost:8765`
@@ -591,7 +608,7 @@ and code checks and Checker run again (3.2). It needs a new A before it can be s
 - A second "Run today" while one runs is refused. Stop, then continue, gives no
   duplicates.
 - PAUSE stops the job before the next company.
-- No page contains a key value, and there is no route that changes the mode.
+- No page contains a key value; the mode changes only to dry-run or review, after setup, with the typed word.
 - The sentence `<script>alert(1)</script>` is shown escaped.
 
 ### 3.10 Resume upload (Home screen, Phase 7B)

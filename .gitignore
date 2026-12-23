@@ -12,3 +12,13 @@ __pycache__/
 !outreach/tests/data/*.jsonl
 
 tools/
+
+# never in git, wherever they are (outreach/privacy.py checks this too)
+.env.*
+!.env.example
+*.pdf
+*token*.json
+*credentials*.json
+client_secret*.json
+sent_log.csv
+*.log

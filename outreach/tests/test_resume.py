@@ -12,10 +12,10 @@ from outreach.tests.fakes import BODY, FakeClient, seed
 from outreach.tests.test_dashboard import HX, PROFILE, Env
 from outreach.tests.test_strategy import PROFILE as SPROFILE, field
 
-TARGET = "Intelligent ANPR platform targeting 500 junctions and 30% faster vehicle searches"
+TARGET = "Intelligent OWLET platform targeting 500 junctions and 30% faster vehicle searches"
 LINES = [
     "Asha R",
-    "aravind.new@example.com | +91 98765 43210",
+    "asha.new@example.com | +91 98765 43210",
     "12 Gandhi Road, Chennai 600001",
     "Projects",
     "Built a Fraud Detector that flags bad transactions using XGBoost",
@@ -96,7 +96,7 @@ def test_the_text_sent_to_the_ai_has_no_email_phone_or_address(env):
     env.ai = FakeClient({"items": []})
     assert upload(env, make_pdf()).headers["hx-redirect"] == "/resume"
     sent = env.ai.all_text()
-    for private in ("aravind.new@example.com", "98765", "43210", "600001", "Gandhi",
+    for private in ("asha.new@example.com", "98765", "43210", "600001", "Gandhi",
                     "me@example.com", "9999911111"):        # resume details and profile code_only
         assert private not in sent, private
     assert "Fraud Detector" in sent                        # the rest of the resume does go
@@ -106,7 +106,7 @@ def test_code_reads_email_and_phone_and_offers_them_as_changes(env):
     env.ai = FakeClient({"items": []})
     upload(env, make_pdf())
     ch = {c["name"]: c for c in env.app.state.pending["changes"]}
-    assert ch["email"]["value"] == "aravind.new@example.com" and ch["email"]["kind"] == "code_only"
+    assert ch["email"]["value"] == "asha.new@example.com" and ch["email"]["kind"] == "code_only"
     assert ch["phone"]["value"] == "+919876543210" and ch["phone"]["old"] == "9999911111"
 
 
@@ -151,12 +151,12 @@ def test_the_ai_can_never_touch_safety_fields():
 
 def test_a_goal_goes_to_target_not_achieved_never_to_result(env, tmp_path):
     prof = yaml.safe_load(PROFILE)
-    prof["projects"].append({"name": "ANPR", "details": "Built ANPR."})
-    kept, _ = checked([sug(field="projects", action="change", name="ANPR", attr="result",
+    prof["projects"].append({"name": "OWLET", "details": "Built OWLET."})
+    kept, _ = checked([sug(field="projects", action="change", name="OWLET", attr="result",
                            value="30% faster vehicle searches", proof=TARGET)], prof)
     assert kept[0]["target"] is True
     p = tmp_path / "profile.yaml"
-    p.write_text("name: A\nprojects:\n  - {name: ANPR, details: Built ANPR., result: TODO}\n",
+    p.write_text("name: A\nprojects:\n  - {name: OWLET, details: Built OWLET., result: TODO}\n",
                  encoding="utf-8")
     resume.save(p, kept, [], tmp_path / "bk", NOW)
     item = yaml.safe_load(p.read_text(encoding="utf-8"))["projects"][0]

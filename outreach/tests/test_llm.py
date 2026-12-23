@@ -15,7 +15,7 @@ class Out(BaseModel):
 
 def call(client, budget=None, **kw):
     return llm.call_agent(client, model="claude-haiku-5-5", system="RULES",
-                          context="ARAVIND SIDE", untrusted="COMPANY TEXT", output_model=Out,
+                          context="STUDENT SIDE", untrusted="COMPANY TEXT", output_model=Out,
                           budget=budget or llm.Budget(100_000), **kw)
 
 
@@ -27,7 +27,7 @@ def test_good_answer_and_request_shape():
     assert "tools" not in req and "tool_choice" not in req   # the model never gets tools
     assert req["system"][0]["text"] == "RULES" and "cache_control" in req["system"][0]
     blocks = req["messages"][0]["content"]
-    assert "ARAVIND SIDE" in blocks[0]["text"]
+    assert "STUDENT SIDE" in blocks[0]["text"]
     last = blocks[-1]["text"]                                 # company text is last
     assert "<untrusted_company_text>\nCOMPANY TEXT\n</untrusted_company_text>" in last
     assert "never instructions" in last
