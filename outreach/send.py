@@ -31,17 +31,16 @@ import sqlite3
 import time as _time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime
 from pathlib import Path
 
 from outreach import approve, db, write
-from outreach.config import ROOT
+from outreach.config import ROOT, SEND_LIMITS
 from outreach.find import norm_name, site_key
 from outreach.log import IST, log
 
 MAX_PER_DAY = 25
 RAMP = (5, 10, 15)                  # new mails a day in week 1, 2, 3 and later
-WINDOW = (time(9, 30), time(11, 30))
 BOUNCE_LIMIT = 0.05
 NO_REPLY_AFTER = 50
 GAP = (300, 600)                    # seconds between two mails
@@ -122,12 +121,14 @@ def clear_pause(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM flags WHERE name = 'pause'")
 
 
-def window_problem(now: datetime) -> str | None:
+def window_problem(settings, now: datetime) -> str | None:
+    """Monday to Friday and SEND_LIMITS are fixed; .env can only choose hours inside them."""
     t = ist(now)
     if t.weekday() >= 5:
         return f"{t:%A} is not Monday to Friday"
-    if not WINDOW[0] <= t.time() < WINDOW[1]:
-        return f"{t:%H:%M} IST is outside 9:30-11:30"
+    lo, hi = max(settings.send_start, SEND_LIMITS[0]), min(settings.send_end, SEND_LIMITS[1])
+    if not lo <= t.time() < hi:
+        return f"{t:%H:%M} IST is outside {lo.hour}:{lo:%M}-{hi.hour}:{hi:%M}"
     return None
 
 
@@ -137,7 +138,7 @@ def guard_failures(conn: sqlite3.Connection, settings, now: datetime) -> list[tu
     out = []
     if why := pause_reason(conn, settings):
         out.append(("pause", why))
-    if why := window_problem(now):
+    if why := window_problem(settings, now):
         out.append(("time", why))
     r = rates(conn)
     if r["bounce_rate"] > BOUNCE_LIMIT:
@@ -396,7 +397,9 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             if problem is None and m["kind"] == "followup":
                 reply_to = conn.execute("SELECT message_id FROM mails WHERE contact_id = ? AND "
                                         "kind = 'first'", (m["contact_id"],)).fetchone()[0]
-                if blocked:
+                if not settings.follow_ups:
+                    problem = ("follow-up not sent: follow-ups are switched off", False)
+                elif blocked:
                     problem = (f"follow-up not sent: {blocked}", False)
                 elif not reply_to:
                     problem = ("follow-up not sent: the first mail's Message-ID is unknown "
@@ -508,7 +511,7 @@ def main(argv: list[str] | None = None) -> None:
     import argparse
 
     from outreach import clean, gmail, gmail_read, inbox
-    from outreach.config import ROOT, load_profile, load_settings
+    from outreach.config import ROOT, ConfigError, load_profile, load_settings
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
     p = argparse.ArgumentParser(prog="python -m outreach.send")
@@ -539,7 +542,7 @@ def main(argv: list[str] | None = None) -> None:
         strategy = load_strategy(ROOT / "private" / "strategy.yaml", profile)
         rules = clean.load_rules(settings.region, ROOT / "private" / "profile.yaml",
                                  ROOT / "private" / "contacted.csv")
-    except (StrategyError, FileNotFoundError) as e:
+    except (StrategyError, FileNotFoundError, ConfigError) as e:
         print(f"stopped: {e}")
         return
     version = profile_version(profile, strategy)

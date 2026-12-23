@@ -375,16 +375,30 @@ def save(profile_path: Path, changes: list[dict], removals: list[dict], backup_d
         tmp.unlink(missing_ok=True)
         raise Refused(f"nothing saved: the new profile did not load ({e})") from None
     os.replace(tmp, profile_path)
+    (backup_dir / "after").write_text(_sha(profile_path), encoding="utf-8")
     return backup
+
+
+def _sha(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def can_undo(profile_path: Path, backup_dir: Path) -> bool:
+    """Only right after a resume save: a later edit (Settings, your editor) would be lost."""
+    after = Path(backup_dir) / "after"
+    return (after.exists() and not (Path(backup_dir) / "undone").exists()
+            and any(Path(backup_dir).glob("profile-*.yaml"))
+            and Path(profile_path).exists() and after.read_text(encoding="utf-8") == _sha(profile_path))
 
 
 def undo(profile_path: Path, backup_dir: Path) -> Path:
     """Put back the copy made by the last save. One level: a second Undo is refused."""
     backup_dir = Path(backup_dir)
     marker = backup_dir / "undone"
-    files = sorted(backup_dir.glob("profile-*.yaml")) if backup_dir.is_dir() else []
-    if not files or marker.exists():
-        raise Refused("nothing to undo")
+    if not can_undo(profile_path, backup_dir):
+        raise Refused("nothing to undo (or the profile was changed after that save)")
+    files = sorted(backup_dir.glob("profile-*.yaml"))
     shutil.copyfile(files[-1], profile_path)
     marker.write_text(files[-1].name)
     return files[-1]
@@ -449,6 +463,8 @@ class RefreshDeps:
     wctx_factory: object = None      # (profile, strategy) -> write.WriteCtx
     contacted_path: Path | None = None
     provider: str = "anthropic"
+    scout_client: object = None      # per-agent provider; None = client
+    keep_strategy: bool = False      # after a Settings save: the user just wrote it by hand
 
 
 @dataclass
@@ -486,10 +502,12 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
         current = strategy.load_strategy(deps.strategy_path, profile) \
             if Path(deps.strategy_path).exists() else None
         step("strategy")
-        new = strategy.suggest(deps.client, profile, current, deps.budget, deps.strategy_model)
+        new = current if deps.keep_strategy and current else strategy.suggest(
+            deps.client, profile, current, deps.budget, deps.strategy_model)
         if new is None:
             raise Refused("the AI could not write a strategy that passes the checks")
-        strategy.save(deps.strategy_path, strategy.render(new), deps.strategy_backups)
+        if new is not current:
+            strategy.save(deps.strategy_path, strategy.render(new), deps.strategy_backups)
         step("sentences")
         keywords = read.keyword_pattern(strategy.keywords(new))
         read.repick(conn, keywords)
@@ -497,7 +515,7 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
         wctx = deps.wctx_factory(profile, new) if deps.wctx_factory else None
         plan = refresher.plan_refresh(conn, profile, new, deps.contacted_path, deps.scout_model,
                                       deps.provider, wctx)
-        res = refresher.apply_refresh(conn, plan["ids"], deps.client, profile, new, keywords,
+        res = refresher.apply_refresh(conn, plan["ids"], deps.scout_client or deps.client, profile, new, keywords,
                                       deps.budget, deps.scout_model, deps.cctx, wctx)
         step("mails")      # apply_refresh wrote the unsent mails of those companies again
         state.summary = {"companies": len(plan["ids"]), "replaced": len(res["replaced"]),

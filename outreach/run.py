@@ -284,7 +284,7 @@ def build_ctx(settings, conn: sqlite3.Connection, with_client: bool) -> RunCtx:
     wctx = write.WriteCtx(profile, strategy, samples, pt, settings.writer_model,
                           settings.checker_model, ROOT / "out" / "previews", sign=settings)
     rules = clean.load_rules(settings.region, ROOT / "private" / "profile.yaml",
-                             ROOT / "private" / "contacted.csv")
+                             ROOT / "private" / "contacted.csv", settings.remote)
     ctx = RunCtx(rules, read.load_keywords(), profile, strategy, wctx, contact.load_ctx(),
                  settings.scout_model, settings.scout_provider,
                  batch=scout.default_batch(settings.scout_provider))

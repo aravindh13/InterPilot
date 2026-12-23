@@ -1,5 +1,5 @@
 <header id="pausebar" class="topbar{{ ' paused' if pause }}">
-  <div class="stat-inline" title="Read-only here. Changed only in .env"><span class="k">Read-only</span><span class="v mode">MODE: <b>{{ mode }}</b></span></div>
+  <div class="stat-inline" title="Change it in Settings, Sending"><span class="k">Sending</span><span class="v mode">MODE: <b>{{ mode }}</b></span></div>
   <div class="stat-inline"><span class="k">Sent today</span><span class="v">{{ top.sent_today }} of {{ top.limit }}</span></div>
   <div class="stat-inline"><span class="k">Groq tokens left today</span>
     <span class="v">{% if top.groq_left is none %}n/a{% else %}{{ '{:,}'.format(top.groq_left) }}{% endif %}</span></div>

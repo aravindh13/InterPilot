@@ -105,7 +105,8 @@ def main(argv: list[str] | None = None) -> None:
         profile = load_profile(ROOT / "private" / "profile.yaml")
         version = profile_version(profile, load_strategy(ROOT / "private" / "strategy.yaml",
                                                          profile))
-        made = followup.create_due(conn, datetime.now(IST), version, str(profile["name"]))
+        if settings.follow_ups:
+            made = followup.create_due(conn, datetime.now(IST), version, str(profile["name"]))
     except (StrategyError, FileNotFoundError, KeyError) as e:
         print(f"no follow-ups made: {type(e).__name__}: {e}")
     log("inbox", path=settings.log_path, threads=res["threads"], replies=len(res["replies"]),

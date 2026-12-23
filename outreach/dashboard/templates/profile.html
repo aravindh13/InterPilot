@@ -12,6 +12,6 @@
 {% endmacro %}
 {% block body %}
 <h1>My profile</h1>
-<p class="lead">This is <span class="mono">private/profile.yaml</span>, read only. Edit the file in your editor, or upload a new resume on Home. <span class="todo">TODO</span> fields are missing facts: mails never use them.</p>
+<p class="lead">This is <span class="mono">private/profile.yaml</span>. <a href="/settings/profile">Edit it in Settings</a>, or upload a new resume on Home. <span class="todo">TODO</span> fields are missing facts: mails never use them.</p>
 <div class="card profile">{{ show(data) }}</div>
 {% endblock %}

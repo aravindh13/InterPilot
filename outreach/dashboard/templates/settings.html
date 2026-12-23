@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% macro box(name, label, kind, v, id) %}
+  {% if kind == 'status' %}
+  <label class="field">{{ label }}
+    <select name="{{ name }}">
+      <option value="">not set (mails cannot use it)</option>
+      {% for k, verb in statuses %}<option value="{{ k }}"{% if v[name] == k %} selected{% endif %}>{{ k }} ("{{ verb }}")</option>{% endfor %}
+    </select></label>
+  <label class="field">Note after the status (optional)
+    <input name="status_note" value="{{ v.status_note }}"></label>
+  {% elif kind in ('list', 'long') %}
+  <label class="field{{ ' wide' if kind == 'long' }}">{{ label }}{% if kind == 'list' %} <small>one per line</small>{% endif %}
+    <textarea class="short" name="{{ name }}" rows="{{ 4 if kind == 'list' else 3 }}">{{ v[name] }}</textarea></label>
+  {% else %}
+  <label class="field">{{ label }}
+    <input name="{{ name }}" value="{{ v[name] }}"></label>
+  {% endif %}
+{% endmacro %}
+{% macro form_open(url, base, item='') %}
+<form hx-post="{{ url }}" hx-target="find .result" hx-swap="innerHTML" autocomplete="off">
+  <input type="hidden" name="base" value="{{ base }}">
+  {% if item %}<input type="hidden" name="item" value="{{ item }}">{% endif %}
+{% endmacro %}
+{% macro save_row(label='Save') %}
+  <div class="row"><button class="good" hx-disabled-elt="this">{{ label }}</button></div>
+  <div class="result" aria-live="polite"></div>
+{% endmacro %}
+{% macro tick(name, label, on) %}
+  <label class="tick"><input type="checkbox" name="{{ name }}" value="true"{% if on %} checked{% endif %}> {{ label }}</label>
+{% endmacro %}
+{% block body %}
+<div class="review-head"><h1>Settings</h1>
+{% if undo %}<form class="undo" hx-post="/settings/undo" hx-target="#undo-msg" hx-swap="innerHTML" hx-confirm="Undo the last save ({{ undo[1].what }})?">
+  <button class="small">Undo last save</button></form>{% endif %}</div>
+<div id="undo-msg"></div>
+<nav class="tabs" aria-label="Settings">
+  {% for key, label in tabs %}<a href="/settings/{{ key }}"{% if key == tab %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+</nav>
+{% if flash %}
+<div class="msgline" role="status">
+  {% for line in flash.lines %}<p>{{ line }}</p>{% endfor %}
+  {% if flash.notes %}<p><b>Look at this too</b> (the save worked, but these stop mails):</p>
+  <ul>{% for n in flash.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if flash.counts %}
+  <p>This changes how companies are scored. {{ flash.counts.companies }} companies need new scores and {{ flash.counts.mails }} unsent mails need a new check: about <b>{{ '{:,}'.format(flash.counts.tokens) }}</b> AI tokens{% if flash.counts.guess %} (a guess: no AI calls recorded yet){% endif %}. Until then those mails cannot be sent.</p>
+  <form hx-post="/settings/refresh" hx-target="find .result" hx-swap="innerHTML"><button class="good">Refresh now</button> <div class="result"></div></form>
+  {% endif %}
+</div>
+{% endif %}
+{% if refresh.step != 'idle' %}{% include "_refresh.html" %}{% endif %}
+{% if problem %}<p class="msgline bad">{{ problem }}</p>
+
+{% elif tab == 'profile' %}
+<p class="lead">The only source of facts about you. An empty box means "not known": mails never use it.</p>
+{{ form_open('/settings/profile', d.base) }}
+  <div class="card"><h2>About you</h2><div class="form">{% for n, l, k in d.basics %}{{ box(n, l, k, d.v) }}{% endfor %}</div></div>
+  <div class="card"><h2>Education</h2><div class="form">{% for n, l, k in d.education %}{{ box(n, l, k, d.v) }}{% endfor %}</div></div>
+  <div class="card"><h2>Private details</h2><p><small>Code uses these for the signature and for sending. No AI ever sees them.</small></p>
+    <div class="form">{% for n, l, k in d.private %}{{ box(n, l, k, d.v) }}{% endfor %}</div></div>
+  {{ save_row('Save profile') }}
+</form>
+<div class="card"><h2>Do-not-contact list</h2><p><small>A safety rule: only shown here. Edit do_not_contact in private/profile.yaml yourself.</small></p>
+  <p>{{ d.dnc | join(', ') or 'empty' }}</p></div>
+
+{% elif tab == 'projects' %}
+<p class="lead">A mail can only use a project or job with a status. A new name is changed in your targets and pitches too.</p>
+{% for section, spec, items in d.sections %}
+<div class="card"><h2>{{ 'Projects' if section == 'projects' else 'Jobs' }}</h2>
+  {% for name, v in items %}
+  <details class="item"><summary>{{ name }} <span class="chip {{ 'ok' if v.status else 'held' }}">{{ v.status or 'no status' }}</span></summary>
+    {{ form_open('/settings/item/' ~ section, d.base, name) }}
+      <div class="form">{% for n, l, k in spec %}{{ box(n, l, k, v) }}{% endfor %}</div>
+      {{ save_row() }}
+    </form>
+    {{ form_open('/settings/item/' ~ section ~ '/remove', d.base, name) }}
+      <button class="small" hx-confirm="Remove {{ name }} and its pitch from your profile?">Remove</button>
+      <div class="result"></div>
+    </form>
+  </details>
+  {% endfor %}
+  <details class="item"><summary>Add a {{ 'project' if section == 'projects' else 'job' }}</summary>
+    {{ form_open('/settings/item/' ~ section, d.base) }}
+      <div class="form">{% for n, l, k in spec %}{{ box(n, l, k, {}) }}{% endfor %}</div>
+      {{ save_row('Add') }}
+    </form></details>
+</div>
+{% endfor %}
+
+{% elif tab == 'pitches' %}
+<p class="lead">A pitch goes into mails word for word. The AI never writes or changes it. The check runs while you type.</p>
+{% for r in d.rows %}
+<div class="card"><h2>{{ r.name }}</h2>
+  <p><small>Status: {{ r.status }}.{% if r.verb %} The pitch must say "{{ r.verb }}".{% else %} Set a status in "Projects and jobs" first.{% endif %}</small></p>
+  {{ form_open('/settings/pitch', d.base, r.name) }}
+    <label class="field">Pitch
+      <textarea class="short" name="text" rows="3" hx-post="/settings/pitch/check" hx-trigger="input changed delay:400ms" hx-include="closest form" hx-target="next .live" hx-swap="innerHTML">{{ r.text }}</textarea></label>
+    <div class="live" aria-live="polite">{% if r.why %}<p class="err">{{ r.why }}</p>{% elif r.text %}<p class="okmsg">This pitch fits its status and your profile.</p>{% endif %}</div>
+    {{ save_row('Save pitch') }}
+  </form></div>
+{% endfor %}
+<div class="card"><h2>About me and the 3 questions</h2>
+  {{ form_open('/settings/about', d.base) }}
+    <label class="field">About me (must say "paid")<textarea class="short" name="about_me" rows="3">{{ d.about }}</textarea></label>
+    {% for q in d.qs %}<label class="field">Question {{ loop.index }}<input name="q{{ loop.index }}" value="{{ q }}"></label>{% endfor %}
+    {{ save_row() }}
+  </form></div>
+
+{% elif tab == 'targets' %}
+<p class="lead">Where to look, and which kinds of company fit you.</p>
+<div class="card"><h2>Cities</h2>
+  {{ form_open('/settings/cities', d.env_base) }}
+    <div class="form"><label class="field">Cities <small>one per line</small><textarea class="short" name="REGION" rows="5">{{ s.region | join('\n') }}</textarea></label></div>
+    {{ tick('REMOTE', 'Also keep remote companies from other cities', s.remote) }}
+    {{ save_row() }}
+  </form></div>
+{% for id, name, v in d.fields + [('', 'Add a target field', {})] %}
+{% if id or d.fields | length < 4 %}
+<details class="card item"><summary>{{ name }}{% if id %} <span class="chip {{ 'ok' if v.resume_link else 'held' }}">{{ 'resume link set' if v.resume_link else 'no resume link' }}</span>{% endif %}</summary>
+  {{ form_open('/settings/field', d.base, id) }}
+    <p><small>Write skills, projects and jobs exactly as in your profile. Projects: {{ d.names.projects | join(', ') }}. Jobs: {{ d.names.experience | join(', ') }}. Skills: {{ d.skills | join(', ') }}.</small></p>
+    <div class="form">{% for n, l, k in d.spec %}{{ box(n, l, k, v) }}{% endfor %}</div>
+    {{ save_row('Save' if id else 'Add') }}
+  </form>
+  {% if id %}{{ form_open('/settings/field/remove', d.base, id) }}
+    <button class="small" hx-confirm="Remove the target field {{ name }}?">Remove</button><div class="result"></div>
+  </form>{% endif %}
+</details>
+{% endif %}
+{% endfor %}
+
+{% elif tab == 'sending' %}
+<p class="lead">Today's real limit is <b>{{ top.limit }}</b> new mails: your number or the slow start (5 a day in week 1, 10 in week 2, 15 after), whichever is lower.</p>
+<div class="card">
+  {{ form_open('/settings/sending', d.base) }}
+    <div class="form">
+      <label class="field">New mails a day (1 to 25)<input type="number" name="DAILY_NEW_LIMIT" min="1" max="25" value="{{ s.daily_new_limit }}"></label>
+      <label class="field">Send from (Indian time)<input type="time" name="SEND_START" value="{{ s.send_start.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
+      <label class="field">Until<input type="time" name="SEND_END" value="{{ s.send_end.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
+    </div>
+    {{ tick('FOLLOW_UPS', 'One follow-up after 4 working days without a reply', s.follow_ups) }}
+    <h3>Signature</h3><p><small>Your name is always there. A change needs your approval of unsent mails again.</small></p>
+    {{ tick('SIGN_PHONE', 'Phone', s.sign_phone) }}{{ tick('SIGN_LINKEDIN', 'LinkedIn', s.sign_linkedin) }}{{ tick('SIGN_GITHUB', 'GitHub', s.sign_github) }}
+    {{ save_row() }}
+  </form></div>
+<div class="card"><h2>Mode: {{ s.mode }}</h2>
+  <p>{% if s.mode == 'dry-run' %}Nothing is really sent: mails are only written to files in out/.{% else %}Mails you approved are really sent when sending runs.{% endif %}</p>
+  {% set to = 'review' if s.mode == 'dry-run' else 'dry-run' %}
+  {% if to == 'review' and d.missing %}<p class="err">Finish the setup first:</p><ul>{% for w in d.missing.values() %}<li>{{ w }}</li>{% endfor %}</ul>
+  {% else %}
+  {{ form_open('/settings/mode', d.base) }}
+    <input type="hidden" name="to" value="{{ to }}">
+    <div class="form"><label class="field">Type {{ to }} to switch to {{ to }} mode<input name="typed"></label></div>
+    {{ save_row('Switch to ' ~ to) }}
+  </form>{% endif %}
+  <p><small>The modes semi and auto can only be set in .env.</small></p></div>
+<div class="card"><h2>Always on</h2><p><small>These rules are in the code. No setting can change them.</small></p>
+  <ul>{% for name, text in d.locked %}<li><b>{{ name }}</b>: {{ text }}</li>{% endfor %}</ul></div>
+
+{% elif tab == 'ai' %}
+<p class="lead">Which AI does which job. LM Studio runs on this computer and needs no key.</p>
+<div class="card">
+  {{ form_open('/settings/ai', d.base) }}
+    {% for name, prov, model, now, what in d.agents %}
+    <h3>{{ name }}</h3><p><small>{{ what }}</small></p>
+    <div class="form">
+      <label class="field">Provider<select name="{{ prov }}">{% for p in d.providers %}<option{% if p == now %} selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+      <label class="field">Model <small>empty = the usual one</small><input name="{{ model }}" value="{{ d.raw[model] }}"></label>
+    </div>
+    {% endfor %}
+    <h3>LM Studio</h3>
+    <div class="form"><label class="field">Model id shown in LM Studio<input name="LMSTUDIO_MODEL" value="{{ d.raw.LMSTUDIO_MODEL }}"></label></div>
+    <h3>Keys</h3><p><small>A key is never shown. Leave a box empty to keep the key you have.</small></p>
+    <div class="form">{% for k, is_set in d['keys'] %}
+      <label class="field"><span>{{ k }}: <span class="{{ 'yes' if is_set else 'no' }}">{{ 'set' if is_set else 'missing' }}</span></span><input type="password" name="{{ k }}" value="" autocomplete="new-password"></label>{% endfor %}
+    </div>
+    {{ save_row() }}
+  </form></div>
+{% endif %}
+{% endblock %}

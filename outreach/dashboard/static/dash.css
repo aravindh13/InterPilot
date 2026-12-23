@@ -333,3 +333,19 @@ details > summary:hover { color: var(--accent-fg); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
+
+/* settings and setup forms */
+.tabs { display: flex; flex-wrap: wrap; gap: var(--sp-half); margin: 0 0 var(--sp-2); border-bottom: 1px solid var(--border); }
+.tabs a { padding: var(--sp-1) 12px; color: var(--text-2); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a:hover { color: var(--text); }
+.tabs a[aria-current="page"] { color: var(--accent-fg); border-bottom-color: var(--accent); font-weight: 650; }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.form .wide { grid-column: 1 / -1; }
+.form input, .form select { width: 100%; }
+textarea.short { min-height: 0; font: inherit; line-height: 1.5; }
+.tick { display: flex; align-items: center; gap: var(--sp-1); min-height: 36px; }
+.item > summary { cursor: pointer; font-weight: 600; padding: var(--sp-1) 0; }
+.item[open] > summary { margin-bottom: var(--sp-1); }
+.card > .item + .item { border-top: 1px solid var(--border); }
+.undo { margin-left: auto; }
+.msgline p { margin: 0 0 var(--sp-half); }

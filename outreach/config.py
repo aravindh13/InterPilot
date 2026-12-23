@@ -1,7 +1,9 @@
 """Typed settings from .env. Key values stay hidden (SecretStr) everywhere."""
 
 import os
+import re
 from collections.abc import Mapping
+from datetime import time
 from pathlib import Path
 from typing import Literal
 
@@ -11,6 +13,7 @@ from pydantic import (BaseModel, Field, SecretStr, ValidationError, field_valida
                       model_validator)
 
 ROOT = Path(__file__).resolve().parent.parent
+SEND_LIMITS = (time(9, 0), time(18, 0))     # the sending window must be inside this; IST
 
 KEY_FIELDS = ("anthropic_api_key", "groq_api_key", "outscraper_api_key", "apify_token",
               "skrapp_api_key")
@@ -33,9 +36,14 @@ class Settings(BaseModel):
 
     mode: Literal["dry-run", "review", "semi", "auto"] = "dry-run"
     pause: bool = False
-    # REGION in .env is a comma list, e.g. "Chennai,Bengaluru". Remote companies are kept too.
+    # REGION in .env is a comma list, e.g. "Chennai,Bengaluru".
     region: list[str] = []      # empty: clean stops and says so
+    remote: bool = True         # keep remote companies outside those cities too
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
+    send_start: time = time(9, 30)      # IST, Monday to Friday, inside SEND_LIMITS
+    send_end: time = time(11, 30)
+    follow_ups: bool = True
+    auto_send: bool = False     # may the Windows task send? Set by the Auto-send switch
 
     llm_provider: Literal["anthropic", "groq", "lmstudio"] = "anthropic"
     # Per agent; empty = LLM_PROVIDER. An lmstudio agent always uses LMSTUDIO_MODEL.
@@ -95,6 +103,24 @@ class Settings(BaseModel):
     @classmethod
     def _empty_is_none(cls, v):
         return None if v is None or str(v).strip() == "" else v
+
+    @field_validator("send_start", "send_end", mode="before")
+    @classmethod
+    def _clock(cls, v):
+        if isinstance(v, str):
+            m = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", v)
+            if not m or int(m[1]) > 23 or int(m[2]) > 59:
+                raise ValueError("write a time like 09:30")
+            v = time(int(m[1]), int(m[2]))
+        return v
+
+    @model_validator(mode="after")
+    def _window(self):
+        lo, hi = SEND_LIMITS
+        if not lo <= self.send_start < self.send_end <= hi:
+            raise ValueError(f"the sending window must start before it ends, inside "
+                             f"{lo:%H:%M}-{hi:%H:%M}")
+        return self
 
     @field_validator("region", mode="before")
     @classmethod

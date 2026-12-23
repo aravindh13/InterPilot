@@ -24,8 +24,9 @@ from fastapi.templating import Jinja2Templates
 
 from outreach import approve, check, db, llm, mark, resume, run, status, write
 from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
+from outreach.dashboard import settings_pages
 from outreach.log import IST, log
-from outreach.strategy import StrategyError, _todo, load_strategy, profile_version
+from outreach.strategy import StrategyError, _todo, check_link, load_strategy, profile_version
 
 HOST, PORT = "127.0.0.1", 8765          # fixed in code on purpose: never read from settings
 OWN_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
@@ -68,21 +69,24 @@ def real_refresh_deps(paths: Paths) -> Callable:
         from outreach import contact, pitches
         pt = pitches.load_pitches(paths.root / "private" / "pitches.yaml")
         samples = write.load_samples(paths.root)
+        clients = llm.agent_providers(s, conn)
         return resume.RefreshDeps(
-            client=llm.make_provider(s, conn), budget=llm.Budget(s.max_tokens_per_run),
+            client=llm.make_provider(s, conn), scout_client=clients["scout"], budget=llm.Budget(s.max_tokens_per_run),
             profile_path=paths.profile, strategy_path=paths.strategy,
             strategy_backups=paths.strategy_backups, scout_model=s.scout_model,
             strategy_model=s.strategy_model, cctx=contact.load_ctx(),
             wctx_factory=lambda profile, strat: write.WriteCtx(
-                profile, strat, samples, pt, s.writer_model, s.checker_model, sign=s),
-            contacted_path=paths.root / "private" / "contacted.csv", provider=s.llm_provider)
+                profile, strat, samples, pt, s.writer_model, s.checker_model, sign=s,
+                writer_client=clients["writer"], checker_client=clients["checker"]),
+            contacted_path=paths.root / "private" / "contacted.csv", provider=s.scout_provider)
     return build
 
 
 def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                ctx_builder: Callable | None = None, run_steps: Callable = run.run_all,
                ai_factory: Callable | None = None, refresh_deps: Callable | None = None,
-               clock: Callable[[], datetime] = lambda: datetime.now(IST)) -> FastAPI:
+               clock: Callable[[], datetime] = lambda: datetime.now(IST),
+               check_link: Callable = check_link) -> FastAPI:
     """get_settings, ctx_builder, run_steps, ai_factory and refresh_deps can be replaced
     (tests give fakes and a temporary folder); the defaults are the real ones."""
     s0 = get_settings()
@@ -255,6 +259,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                               steps=run_steps)
             else:
                 deps = refresh_deps(s, conn)
+                if kind == "refresh_keep":
+                    deps.keep_strategy = True
                 resume.refresh(conn, deps, state.refresh, paths.snapshot)
         finally:
             conn.close()
@@ -574,9 +580,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             return page(request, conn, "resume.html", "home", pending=state.pending,
                         saved=state.saved, refresh=state.refresh, run=state.run,
                         counts=resume.counts(conn) if state.saved else None,
-                        can_undo=(paths.profile_backups.is_dir()
-                                  and not (paths.profile_backups / "undone").exists()
-                                  and any(paths.profile_backups.glob("profile-*.yaml"))))
+                        can_undo=resume.can_undo(paths.profile, paths.profile_backups))
         finally:
             conn.close()
 
@@ -627,4 +631,6 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         return templates.TemplateResponse(request, "_refresh.html", {
             "refresh": state.refresh, "run": state.run})
 
+    settings_pages.add(app, templates=templates, paths=paths, page=page, msg=msg, conn_of=conn_of,
+                       get_settings=get_settings, clock=clock, start=start, check_link=check_link)
     return app

@@ -46,6 +46,7 @@ UNPAID_PHRASES = ("unpaid internship", "no stipend")
 @dataclass(frozen=True)
 class Rules:
     region: frozenset[str]          # normalized city names
+    remote: bool                    # keep remote companies outside the region
     block_names: frozenset[str]     # do_not_contact from profile.yaml, normalized whole names
     block_domains: frozenset[str]   # do_not_contact entries that are domains, as site_key()
     contacted_names: frozenset[str]
@@ -84,12 +85,12 @@ def _split(entries) -> tuple[set[str], set[str]]:
 
 
 def make_rules(region: list[str], do_not_contact: list[str],
-               contacted_rows: list[dict]) -> Rules:
+               contacted_rows: list[dict], remote: bool = True) -> Rules:
     dnc_names, dnc_domains = _split(do_not_contact)
     c_names = {norm_name(r.get("company")) for r in contacted_rows if r.get("company")}
     c_domains = {k for r in contacted_rows if (k := site_key(r.get("domain")))}
     return Rules(
-        region=frozenset(norm_city(c) for c in region),
+        region=frozenset(norm_city(c) for c in region), remote=remote,
         block_names=frozenset(dnc_names - {""}),
         block_domains=frozenset(dnc_domains),
         contacted_names=frozenset(c_names - {""}),
@@ -97,7 +98,8 @@ def make_rules(region: list[str], do_not_contact: list[str],
     )
 
 
-def load_rules(region: list[str], profile_path: Path, contacted_path: Path) -> Rules:
+def load_rules(region: list[str], profile_path: Path, contacted_path: Path,
+               remote: bool = True) -> Rules:
     """Both files are required: never filter without the do-not-contact list."""
     from outreach.config import ConfigError, load_profile
 
@@ -109,7 +111,7 @@ def load_rules(region: list[str], profile_path: Path, contacted_path: Path) -> R
     profile = load_profile(profile_path)
     with open(contacted_path, encoding="utf-8-sig", newline="") as f:
         contacted = list(csv.DictReader(f))
-    return make_rules(region, profile.get("do_not_contact") or [], contacted)
+    return make_rules(region, profile.get("do_not_contact") or [], contacted, remote)
 
 
 def _has_phrase(text: str, phrases) -> str | None:
@@ -145,7 +147,7 @@ def round1(row, rules: Rules) -> dict:
     name = norm_name(row["name"])
     domain = row["domain"]
     stipend = str(info.get("stipend", "")).strip().lower()
-    remote = bool(row["remote"])
+    remote = bool(row["remote"]) and rules.remote
     fields = {}
 
     # Region facts, used by a drop (outside) and a hold (unknown).
@@ -205,7 +207,7 @@ def main() -> None:
     settings = load_settings()
     try:
         rules = load_rules(settings.region, ROOT / "private" / "profile.yaml",
-                           ROOT / "private" / "contacted.csv")
+                           ROOT / "private" / "contacted.csv", settings.remote)
     except (ConfigError, FileNotFoundError) as e:
         print(f"stopped: {e}")
         return

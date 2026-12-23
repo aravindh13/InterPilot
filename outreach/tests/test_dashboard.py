@@ -368,14 +368,16 @@ def test_keys_show_set_or_missing_and_never_the_value(tmp_path):
     assert "MODE: <b>review</b>" in home
 
 
-def test_there_is_no_route_that_changes_the_mode_or_reads_env(env):
+def test_only_the_settings_mode_form_can_change_the_mode(env):
+    """Its rules (dry-run and review only, after setup, typed word) are in test_settings.py."""
     paths = {getattr(r, "path", "") for r in env.app.routes}
-    assert not [p for p in paths if "mode" in p or "env" in p or "settings" in p]
+    assert [p for p in paths if "mode" in p or "env" in p] == ["/settings/mode"]
     assert env.post("/mode", data={"mode": "auto"}).status_code in (404, 405)
     assert env.post("/settings", data={"mode": "auto"}).status_code in (404, 405)
     assert env.settings.mode == "dry-run"
-    src = Path(dash.__file__).read_text(encoding="utf-8")
-    assert "dotenv" not in src and '".env"' not in src
+    for p in Path(dash.__file__).parent.glob("*.py"):       # .env is only read by settings_edit
+        src = p.read_text(encoding="utf-8")
+        assert "dotenv" not in src and '".env"' not in src, p.name
 
 
 # ---------------------------------------------------------------- website text is text
