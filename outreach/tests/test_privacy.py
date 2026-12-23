@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import export_public  # noqa: E402
 
 KEY = "gsk_" + "aB3" * 16
+needs_git = pytest.mark.skipif(not (ROOT / ".git").exists(), reason="not a git folder")
 PROFILE = """\
 name: Ravi Test
 code_only: {email: ravi.test@example.com, phone: "+91 98765 00000"}
@@ -46,11 +47,13 @@ def scan(root, **kw):
     return privacy.problems(privacy.tracked(root, **kw), privacy.real_values(root))
 
 
+@needs_git
 def test_nothing_private_is_tracked_in_this_repo():
     """On your computer this also looks for your real email, phone, links and keys."""
     assert privacy.problems(privacy.tracked(ROOT), privacy.real_values(ROOT)) == []
 
 
+@needs_git
 @pytest.mark.parametrize("name", [
     ".env", ".env.local", "private/profile.yaml", "a/private/x.txt", "out/tracker.db", "x.db",
     "cv.pdf", "gmail_token.json", "my_credentials.json", "client_secret_1.json", "sent_log.csv",
@@ -115,6 +118,7 @@ def test_the_public_copy_goes_to_a_new_folder_outside(repo, tmp_path):
             export_public.export(repo, bad)
 
 
+@needs_git
 def test_no_name_is_fixed_in_the_code():
     """Names come from the profile. This looks for the words of the real profile, if there is one."""
     words = export_public.personal_words(ROOT)
