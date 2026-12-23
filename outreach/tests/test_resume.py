@@ -14,7 +14,7 @@ from outreach.tests.test_strategy import PROFILE as SPROFILE, field
 
 TARGET = "Intelligent ANPR platform targeting 500 junctions and 30% faster vehicle searches"
 LINES = [
-    "Aravind R",
+    "Asha R",
     "aravind.new@example.com | +91 98765 43210",
     "12 Gandhi Road, Chennai 600001",
     "Projects",
@@ -146,7 +146,7 @@ def test_the_ai_can_never_touch_safety_fields():
     with pytest.raises(ValueError):              # not even a field the AI may name
         resume.Suggestion(**sug(field="code_only", name="email", proof=LINES[0]))
     with pytest.raises(ValueError):
-        resume.Suggestion(**sug(field="do_not_contact", name="EQOVE", proof=LINES[0]))
+        resume.Suggestion(**sug(field="do_not_contact", name="VELQO", proof=LINES[0]))
 
 
 def test_a_goal_goes_to_target_not_achieved_never_to_result(env, tmp_path):
@@ -202,7 +202,7 @@ def test_only_ticked_changes_are_saved_with_a_backup_and_comments_survive(env):
     assert prof["skills"] == ["Python"]                       # Rust was not ticked
     assert prof["code_only"]["email"] == "me@example.com"     # contact details were not ticked
     text = (env.root / "private" / "profile.yaml").read_text(encoding="utf-8")
-    assert "# Facts about Aravind (a comment that must survive)" in text
+    assert "# Facts about Asha (a comment that must survive)" in text
     backups = list((env.root / "private" / "profile.backups").glob("profile-*.yaml"))
     assert len(backups) == 1 and backups[0].read_bytes() == before
     assert "1 changes saved" in env.get("/resume").text

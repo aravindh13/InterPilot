@@ -84,7 +84,7 @@ class FakeGmail:
 LINK = "https://example.com/cv.pdf"
 BODY = ("Hi team,\n\n" + " ".join(["word"] * 60)
         + f"\n\nMy resume: {LINK}\n\nIf this isn't for you, reply no and I won't write again."
-          "\n\nAravind")
+          "\n\nAsha")
 
 
 def seed(conn, n=1, *, status="passed", score=8, warnings=None, body=BODY, version="v1",

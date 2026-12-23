@@ -4,7 +4,7 @@
     python -m outreach.write --estimate          # companies and tokens, no API call
     python -m outreach.write --preview ID [ID]   # scouted, no contact: out/previews/ only
 
-Everything about Aravind is fixed text he approved (private/pitches.yaml): the pitch for one
+Everything about the user is fixed text they approved (private/pitches.yaml): the pitch for one
 project or job, about_me and the question. The AI writes only the company part: a topic
 (code builds "Paid intern for <topic>"), the opener, 3 hard_part options and fact_used. It sees the contact's first name and role, the
 company, verified facts with quotes, the pitch and about_me (so it does not repeat them),
@@ -32,7 +32,7 @@ from outreach.scout import company_sentences, fact_problem
 from outreach.strategy import Strategy, TargetField, allowed_profile, profile_version
 
 AGENT = "writer"
-PROMPT_VERSION = "writer-6"
+PROMPT_VERSION = "writer-7"
 MAX_TOKENS = 700    # the answer is about 250 tokens; the rest is room
 EFFORT = "low"
 OPT_OUT = "If this isn't for you, reply no and I won't write again."
@@ -67,7 +67,7 @@ EXAMPLES = [
                  "Early disease and normal colour change across rice varieties must be hard "
                  "to tell apart."]},
 ]
-GOOD_LINE = "Telling a confused customer from one who is just comparing options sounds like the hard part."
+GOOD_LINE = "Telling a ripe mango from one that only looks ripe sounds like the hard part."
 EXAMPLE_LINES = [o for e in EXAMPLES for o in e["options"]] + [GOOD_LINE]
 
 
@@ -82,9 +82,9 @@ def _examples_text() -> str:
     return "\n".join(out)
 
 
-SYSTEM = """You write the company part of a short cold email for Aravind, a student who wants
-a PAID internship. Code writes everything about Aravind (my_pitch and about_me, both fixed
-text he approved, a question, his resume link), the subject and the LinkedIn note, and puts
+SYSTEM = """You write the company part of a short cold email for a student who wants
+a PAID internship. Code writes everything about the student (my_pitch and about_me, both fixed
+text they approved, a question, their resume link), the subject and the LinkedIn note, and puts
 your parts around it:
 
   Hi <name>,  /  opener  /  hard_part  /  my_pitch  /  about_me  /  question
@@ -92,7 +92,7 @@ your parts around it:
 You write ONLY:
 - topic: 2 to 6 words about THEIR product, for example "multilingual voice agents". Code
   writes the subject "Paid intern for <topic>", so never write "paid" or "intern". It must be
-  true: something their facts say they do. Never the name of Aravind's project.
+  true: something their facts say they do. Never the name of the student's project.
 - opener: ONE sentence of at most 20 words about ONE specific fact. Start with "Your site
   says" or "I read that". It means what the fact means and adds nothing: a checker looks at
   every word that is not in the quote. Reword it in your own words (a list from the fact is
@@ -102,28 +102,28 @@ You write ONLY:
   of at most 22 words that names a specific difficulty in THEIR product, one that someone
   building it would recognise. It is an opinion: use words like "sounds like", "I imagine" or
   "must be". Every product or feature it names must be in one of the facts: never name a
-  feature, product or number the facts do not mention. It never mentions Aravind, his project
-  or his work: no "I" or "my" (except "I imagine"). Never start with "Building" or
+  feature, product or number the facts do not mention. It never mentions the student, their
+  project or their work: no "I" or "my" (except "I imagine"). Never start with "Building" or
   "Creating". Never write "feels close", "feels similar" or "close to my". The 3 options must
   name 3 different difficulties and must not share five words in a row. Code drops any option
   that breaks a rule, then a checker keeps the true ones and picks the most specific, so make
   each one specific to THIS company. Do not reuse the wording of the examples below.
 - fact_used: "fact_1", "fact_2" or "fact_3": the fact your opener is based on.
 
-Who is speaking: the writer is Aravind ("I"). NEVER write "we", "our" or "us" for the company
-or for Aravind: tell company facts as "you", "your" or the company name.
-Never repeat my_pitch, about_me or the question: code adds them. Never say what Aravind built
+Who is speaking: the writer is the student ("I"). NEVER write "we", "our" or "us" for the company
+or for the student: tell company facts as "you", "your" or the company name.
+Never repeat my_pitch, about_me or the question: code adds them. Never say what the student built
 or is building. Plain, friendly student English: no flattery ("amazing", "impressed"), no
 buzzwords, no links, no placeholders. Hints are guesses, never facts.
 If fix_notes is given, rewrite previous_draft to fix exactly those points and keep the rest.
 
 """ + _examples_text() + """
 BAD opener (never write this): "We track 4,000 trucks across 14 states." It pastes their
-sentence, so "We" now sounds like Aravind.
+sentence, so "We" now sounds like the student.
 BAD hard_part (never write this): "Creating conversational guides for financial decisions
-feels close to my sales-assistant work." It starts with "Creating", talks about Aravind's work
-and says "feels close". A good one names their difficulty: "Telling a confused customer from
-one who is just comparing options sounds like the hard part."
+feels close to my chatbot work." It starts with "Creating", talks about the student's work
+and says "feels close". A good one names their difficulty: "Telling a ripe mango from
+one that only looks ripe sounds like the hard part." (for a fruit-sorting company)
 BAD hard_part (never write this): "Making the route-planning app work offline sounds like the
 hard part." For Larkspur Freight above, the facts never mention a route-planning app, so it
 names a product the company may not have.
@@ -230,9 +230,10 @@ def build_input(conn: sqlite3.Connection, row, contact, ctx: WriteCtx) -> Prepar
     if not facts:
         raise Hold("no real fact with a quote", "write")
     ap = check.norm_deep(allowed_profile(ctx.profile))   # plain characters everywhere
-    if bad := pitches.fixed_problems(ctx.pitches, ap):
+    if bad := pitches.fixed_problems(ctx.pitches, ap, check.never_list(ctx.profile)):
         raise Hold("pitches.yaml: " + "; ".join(bad), "write")
-    chosen = pitches.choose(info.get("best_project"), fld, ap, ctx.pitches)
+    chosen = pitches.choose(info.get("best_project"), fld, ap, ctx.pitches,
+                            check.never_list(ctx.profile))
     if isinstance(chosen, str):
         raise Hold(chosen, "write")
     name, status, verb, text = chosen
@@ -255,7 +256,7 @@ def build_input(conn: sqlite3.Connection, row, contact, ctx: WriteCtx) -> Prepar
                          samples=ctx.samples, other_companies=others,
                          other_work=pitches.other_work_words(ap, name, keep),
                          earlier=earlier_hard_parts(conn, row["id"], ctx.previews_dir),
-                         examples=EXAMPLE_LINES)
+                         examples=EXAMPLE_LINES, never=check.never_list(ctx.profile))
     greeting = f"Hi {first}," if first else f"Hi {row['name']} team,"
     return Prepared(inp, mail, fld, greeting, question)
 
@@ -367,7 +368,7 @@ class MailResult:
     not_ready: str | None = None
     cv_version: str = ""
     version: str = ""
-    to: str | None = None               # shown only to Aravind; never sent to an AI
+    to: str | None = None               # shown only to the user; never sent to an AI
     facts: list[Fact] = field(default_factory=list)
     project: str = ""
 
@@ -637,7 +638,7 @@ def render(r: MailResult, preview: bool = False) -> str:
     if r.warnings:
         red = sum(w.startswith("RED") for w in r.warnings)
         lines.append(f"**WARNINGS ({red} RED, {len(r.warnings) - red} yellow): this mail waits "
-                     "for Aravind in every mode**")
+                     "for you in every mode**")
         lines += [f"- warning: {w}" for w in r.warnings]
     if r.to:
         lines.append(f"To: {r.to}")
@@ -707,7 +708,10 @@ def render(r: MailResult, preview: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
-def load_samples(folder: Path) -> list[str]:
+def load_samples(root: Path) -> list[str]:
+    """The user's own sample mails (private/samples/), else the invented ones in samples/."""
+    own = Path(root) / "private" / "samples"
+    folder = own if any(own.glob("*.txt")) else Path(root) / "samples"
     return [p.read_text(encoding="utf-8") for p in sorted(Path(folder).glob("*.txt"))]
 
 
@@ -734,7 +738,7 @@ def main(argv: list[str] | None = None) -> None:
     except (StrategyError, pitches.PitchError, FileNotFoundError) as e:
         print(f"stopped: {e}")
         return
-    samples = load_samples(ROOT / "samples")
+    samples = load_samples(ROOT)
     if not samples:
         print("stopped: no sample mails in samples/")
         return

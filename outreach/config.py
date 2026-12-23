@@ -34,7 +34,7 @@ class Settings(BaseModel):
     mode: Literal["dry-run", "review", "semi", "auto"] = "dry-run"
     pause: bool = False
     # REGION in .env is a comma list, e.g. "Chennai,Bengaluru". Remote companies are kept too.
-    region: list[str] = ["Chennai", "Bengaluru", "Puducherry", "Coimbatore"]
+    region: list[str] = []      # empty: clean stops and says so
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
 
     llm_provider: Literal["anthropic", "groq", "lmstudio"] = "anthropic"
@@ -134,6 +134,6 @@ def load_settings(env_file: Path | None = ROOT / ".env",
 
 
 def load_profile(path: Path = ROOT / "private" / "profile.yaml") -> dict:
-    """The only source of facts about Aravind."""
+    """The only source of facts about the user."""
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}

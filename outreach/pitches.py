@@ -1,7 +1,7 @@
-"""private/pitches.yaml: fixed text about Aravind that he approved. The AI never writes it.
+"""private/pitches.yaml: fixed text about the user that they approved. The AI never writes it.
 
-    pitches:            # one per project or job, keyed by its profile name ("WOW AI" matches
-      EQOVE: "..."      # "WOW AI (Work of Wisdom AI)"); TODO = not usable yet
+    pitches:            # one per project or job, keyed by its profile name ("Acme" matches
+      Acme: "..."       # "Acme (Acme Labs Ltd)"); TODO = not usable yet
     about_me: "..."
     questions: ["...?", "...?", "...?"]
 
@@ -42,7 +42,7 @@ STATUSES = [
 # Words in a project or job name that do not identify it (ignored by the other-work check).
 _GENERIC = {"powered", "ai-powered", "intelligent", "large-scale", "large", "scale",
             "adaptive", "flow", "optimization", "system", "systems", "platform", "project",
-            "projects", "tools", "labs", "data", "model", "work", "wisdom", "super", "with",
+            "projects", "tools", "labs", "data", "model", "work", "super", "with",
             "based", "using", "from", "into", "team", "agent", "agents", "agentic", "lab",
             "and", "the", "for", "app", "apps", "tool"}
 _ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2,
@@ -107,7 +107,7 @@ def load_pitches(path: Path) -> Pitches:
 
 
 def find_pitch(pitches: Pitches, name: str) -> str | None:
-    """The pitch for a profile name: same key, or the name's part before "(" ("WOW AI")."""
+    """The pitch for a profile name: same key, or the name's part before "(" ("Acme")."""
     want = {name.strip().lower(), name.split("(")[0].strip().lower()}
     for k, v in pitches.pitches.items():
         if k.strip().lower() in want:
@@ -122,17 +122,20 @@ def _ordinal(text: str) -> int | None:
     return None
 
 
-def _common(text: str, label: str) -> str | None:
+def _common(text: str, label: str, never=()) -> str | None:
     """Rules every fixed sentence obeys, as the AI's do."""
     for rx, what in ((check._PLACEHOLDER, "a placeholder"), (check._LINK, "a link or email"),
-                     (check._PRIVATE, '"v1" or its sales'), (check._PAY, "pay"),
+                     (check._PAY, "pay"),
                      (check._PROMISE, "a promise to build")):
         if rx.search(text):
             return f"{label} has {what}"
+    if hit := check.never_hit(text, never):
+        return f'{label} has "{hit}", which is on your never-mention list'
     return check.we_problem(text, label)
 
 
-def pitch_problem(name: str, text: str | None, item: dict, ap: dict) -> str | None:
+def pitch_problem(name: str, text: str | None, item: dict, ap: dict,
+                  never=()) -> str | None:
     """None if this approved pitch may be used for this project or job; else why not."""
     if _todo(text):
         return f"{name}: pitch is TODO"
@@ -151,7 +154,7 @@ def pitch_problem(name: str, text: str | None, item: dict, ap: dict) -> str | No
         return f'{name}: "{check._BUILT.search(text).group(0)}" does not match its status'
     if status == "in development" and not check._DEVELOPING.search(text):
         return f"{name}: the pitch must say it is still in development"
-    if why := _common(text, f"{name} pitch"):
+    if why := _common(text, f"{name} pitch", never):
         return why
     extra = check.numbers(text) - check.numbers(item.get("text", ""))
     if extra:
@@ -162,7 +165,7 @@ def pitch_problem(name: str, text: str | None, item: dict, ap: dict) -> str | No
     return None
 
 
-def fixed_problems(p: Pitches, ap: dict) -> list[str]:
+def fixed_problems(p: Pitches, ap: dict, never=()) -> list[str]:
     """about_me and the questions are in every mail: they must be right."""
     out = []
     if not re.search(r"\bpaid\b", p.about_me, re.I):
@@ -172,17 +175,17 @@ def fixed_problems(p: Pitches, ap: dict) -> list[str]:
         out.append("about_me's year does not match education.status in profile.yaml")
     if extra := check.numbers(p.about_me) - check.numbers(" ".join(check.flatten(ap))):
         out.append(f"about_me has number {', '.join(sorted(extra))}, not in profile.yaml")
-    if why := _common(p.about_me, "about_me"):
+    if why := _common(p.about_me, "about_me", never):
         out.append(why)
     for q in p.questions:
         if not q.endswith("?"):
             out.append(f"question must end with ?: {q}")
-        elif why := _common(q, "question"):
+        elif why := _common(q, "question", never):
             out.append(why)
     return out
 
 
-def choose(best_project: str | None, fld, ap: dict, p: Pitches):
+def choose(best_project: str | None, fld, ap: dict, p: Pitches, never=()):
     """The first project or job (Scout's best, then the field's best_projects, then its other
     support) with a usable status AND a valid approved pitch. Returns (name, status, verb,
     pitch) or a reason string."""
@@ -201,7 +204,7 @@ def choose(best_project: str | None, fld, ap: dict, p: Pitches):
             why.append(f"{item['name']}: project status missing")
             continue
         text = find_pitch(p, item["name"])
-        problem = pitch_problem(item["name"], text, item, ap)
+        problem = pitch_problem(item["name"], text, item, ap, never)
         if problem:
             why.append(problem)
             continue

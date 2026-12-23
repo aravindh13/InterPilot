@@ -199,8 +199,8 @@ def parse_edit(text: str) -> tuple[str, str]:
 
 
 def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
-                  links: set[str] | None = None) -> list[str]:
-    """Code checks on a mail Aravind changed (0 tokens, no AI). RED = a doubt about truth or
+                  links: set[str] | None = None, never=()) -> list[str]:
+    """Code checks on a mail the user changed (0 tokens, no AI). RED = a doubt about truth or
     safety, yellow = style. Returns warnings, RED first."""
     red, yellow = [], []
     whole = subject + "\n" + body
@@ -222,8 +222,8 @@ def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
                    "only the links code adds are allowed")
     if hit := check._PAY.search(whole):
         red.append(f"RED: the mail mentions pay ({hit.group(0)})")
-    if check._PRIVATE.search(whole):
-        red.append("RED: the mail mentions an earlier version or its sales")
+    if hit := check.never_hit(whole, never):
+        red.append(f'RED: the mail has "{hit}", which is on your never-mention list')
     if write.OPT_OUT not in body:
         red.append("RED: the line \"If this isn't for you, reply no ...\" is missing")
     # ponytail: "known" numbers = the mail as it was before this edit + the facts; a number
@@ -248,8 +248,8 @@ def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
 
 
 def apply_edit(conn: sqlite3.Connection, mail_id: int, subject: str, body: str,
-               links: set[str] | None = None) -> dict:
-    """Aravind changed the text. No AI: code checks only, counted as fixed by hand. The mail
+               links: set[str] | None = None, never=()) -> dict:
+    """The user changed the text. No AI: code checks only, counted as fixed by hand. The mail
     is `passed` again, its approval is gone, and its old AI warnings are replaced by the code
     checks (a person has read it). Returns {"changed", "warnings"}."""
     m = load(conn, mail_id)
@@ -258,7 +258,7 @@ def apply_edit(conn: sqlite3.Connection, mail_id: int, subject: str, body: str,
     subject = subject.strip()
     if (subject, body) == (m["subject"], m["body"]):
         return {"changed": False, "warnings": m["warning_list"]}
-    warnings = hand_problems(conn, m, subject, body, links)
+    warnings = hand_problems(conn, m, subject, body, links, never)
     not_ready = (None if LINK_LINE.search(body) or m["kind"] == "followup"
                  else write.NOT_READY_LINK)
     info = json.loads(m["check_json"] or "{}")
@@ -370,7 +370,7 @@ def resign(conn: sqlite3.Connection, profile: dict, settings=None) -> dict:
 
 def review(conn: sqlite3.Connection, version: str | None = None, links: set[str] | None = None,
            ask: Callable[[str], str] = input, say: Callable[[str], None] = print,
-           edit: Callable[[str], str] | None = None) -> dict:
+           edit: Callable[[str], str] | None = None, never=()) -> dict:
     """Show passed mails one by one until none are left or the person quits."""
     edit = edit or (lambda t: open_editor(t, ask))
     counts = {"approved": 0, "rejected": 0, "edited": 0, "skipped": 0}
@@ -405,7 +405,7 @@ def review(conn: sqlite3.Connection, version: str | None = None, links: set[str]
                 say("rejected")
             elif key == "e":
                 subject, body = parse_edit(edit(edit_text(m)))
-                res = apply_edit(conn, m["id"], subject, body, links)
+                res = apply_edit(conn, m["id"], subject, body, links, never)
                 counts["edited"] += res["changed"]
                 say("changed: counted as fixed by hand, approval needed again" if res["changed"]
                     else "no change")
@@ -445,7 +445,8 @@ def main(argv: list[str] | None = None) -> None:
               f"approval; changed by hand and left alone: {res['by_hand'] or 'none'}")
         return
     counts = review(conn, profile_version(profile, strategy),
-                    write.code_links(profile, strategy, settings))
+                    write.code_links(profile, strategy, settings),
+                    never=check.never_list(profile))
     log("approve", path=settings.log_path, **counts)
     print(f"approved {counts['approved']}, rejected {counts['rejected']}, "
           f"edited {counts['edited']}, skipped {counts['skipped']}")

@@ -234,7 +234,7 @@ def test_nothing_but_send_and_gmail_touch_gmail_or_google_login():
 
 # ---- --test-to-self
 
-PROFILE = {"name": "Aravind", "code_only": {"email": "me@gmail.example", "phone": "9597243871"}}
+PROFILE = {"name": "Asha", "code_only": {"email": "me@gmail.example", "phone": "9999922222"}}
 STRATEGY = SimpleNamespace(fields=[SimpleNamespace(resume_link="https://example.com/cv.pdf")])
 
 
@@ -245,7 +245,7 @@ def test_test_mail_goes_to_my_address_only_in_any_mode(mode, pause):
     assert gmail.sent == ["me@gmail.example"] and "me@gmail.example" in out
     from outreach import write
     body = write.assemble(send.TEST_TEXT, STRATEGY.fields[0], PROFILE)[0]
-    assert body.endswith("Aravind\n9597243871") and "My resume: https://example.com/cv.pdf" in body
+    assert body.endswith("Asha\n9999922222") and "My resume: https://example.com/cv.pdf" in body
     assert write.OPT_OUT in body
 
 

@@ -92,7 +92,7 @@ def test_suggest_checked_and_keeps_resume_link():
         resume_link="https://drive.example/cv")]}, PROFILE)
     client = FakeClient(suggestion(resume_link="TODO"))
     new = suggest(client, PROFILE, current, llm.Budget(100_000))
-    assert new.fields[0].resume_link == "https://drive.example/cv"   # code keeps Aravind's link
+    assert new.fields[0].resume_link == "https://drive.example/cv"   # code keeps Asha's link
     text = client.all_text()
     assert "me@example.com" not in text and "60%" not in text
 

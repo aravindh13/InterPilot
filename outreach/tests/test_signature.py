@@ -15,7 +15,7 @@ P = {**copy.deepcopy(PROFILE), "name": "Asha Rao", "linkedin": LI, "github": GH}
 STRAT = parse_strategy({"version": 1, "fields": [field(resume_link=LINK), ML]}, PROFILE)
 SIGN = f"Asha Rao\n9999911111\nLinkedIn: {LI}\nGitHub: {GH}"
 LINKS = {LINK, LI, GH}
-FULL = BODY.removesuffix("Aravind") + SIGN
+FULL = BODY.removesuffix("Asha") + SIGN
 
 
 @pytest.fixture

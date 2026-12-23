@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS mails (
   not_ready     TEXT,                   -- why it may not be sent yet (e.g. resume link missing)
   tokens_json   TEXT,                   -- Writer and Checker tokens for this mail
   warnings      TEXT,                   -- JSON list of style problems left after the fix; a mail
-                                        -- with warnings always waits for Aravind (semi and auto)
+                                        -- with warnings always waits for the user (semi and auto)
   UNIQUE (contact_id, kind)
 );
 
@@ -164,7 +164,7 @@ _FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring
 _LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
                   "contact_json")
 # mails columns added in Phase 6
-# Phase 7: approved_hash = hash of the text Aravind approved; approved_at = when
+# Phase 7: approved_hash = hash of the text the user approved; approved_at = when
 _LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json", "warnings",
                        "approved_hash", "approved_at", "message_id")   # message_id: Phase 10A
 # Phase 6: a mail marked not ready (e.g. resume link missing) can never be approved or sent,
@@ -349,7 +349,7 @@ def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str)
 
 def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> list[dict]:
     """Send a Scout decision back to 'read' to be scored again (refresh command only,
-    after Aravind says yes). Only score decisions and 'scouted' rows, never rule ones.
+    after the user says yes). Only score decisions and 'scouted' rows, never rule ones.
     A written company, or one held by write.py, is reopened only if none of its mails was
     ever sent: those unsent mails are deleted in the same transaction (UNIQUE(contact_id,
     kind) would block a new first mail) and returned so the caller can log them.

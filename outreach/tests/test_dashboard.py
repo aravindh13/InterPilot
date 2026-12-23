@@ -19,8 +19,8 @@ from outreach.tests.fakes import BODY, seed
 HOME = "http://127.0.0.1:8765"
 HX = {"HX-Request": "true", "Sec-Fetch-Site": "same-origin"}
 PROFILE = """\
-# Facts about Aravind (a comment that must survive)
-name: Aravind
+# Facts about Asha (a comment that must survive)
+name: Asha
 code_only:
   email: me@example.com
   phone: "9999911111"

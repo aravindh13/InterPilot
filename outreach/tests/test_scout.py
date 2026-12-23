@@ -164,14 +164,14 @@ def test_invented_project_or_field_held(conn, bad):
 
 
 def test_experience_line_carries_status():
-    profile = {**PROFILE, "experience": [{"company": "EQOVE", "role": "Founder",
+    profile = {**PROFILE, "experience": [{"company": "VELQO", "role": "Founder",
                                           "facts": ["Building an agent"],
                                           "status": "v2 in development, not live"}]}
     f = field()
-    f["supported_by"]["experience"] = ["EQOVE"]
+    f["supported_by"]["experience"] = ["VELQO"]
     strat = parse_strategy({"version": 1, "fields": [f]}, profile)
     side = scout.build_side(profile, strat)
-    eq = next(p for p in side.my_projects if p.name == "EQOVE")
+    eq = next(p for p in side.my_projects if p.name == "VELQO")
     assert "not live" in eq.line
 
 
@@ -332,12 +332,12 @@ def test_number_not_in_quote_reason():
 
 def test_private_note_never_reaches_the_ai(conn):
     add(conn, "Agentloop AI")
-    profile = {**PROFILE, "experience": [{"company": "EQOVE", "role": "Founder",
+    profile = {**PROFILE, "experience": [{"company": "VELQO", "role": "Founder",
                                           "facts": ["Building an agent"],
                                           "status": "in development, not live",
                                           "private_note": "v1 did not sell"}]}
     f = field()
-    f["supported_by"]["experience"] = ["EQOVE"]
+    f["supported_by"]["experience"] = ["VELQO"]
     strat = parse_strategy({"version": 1, "fields": [f]}, profile)
     client = FakeClient(answer_all())
     scout.run(conn, client, profile, strat, llm.Budget(100_000))

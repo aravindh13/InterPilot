@@ -278,7 +278,7 @@ def build_ctx(settings, conn: sqlite3.Connection, with_client: bool) -> RunCtx:
     profile = load_profile(ROOT / "private" / "profile.yaml")
     strategy = load_strategy(ROOT / "private" / "strategy.yaml", profile)
     pt = pitches.load_pitches(ROOT / "private" / "pitches.yaml")
-    samples = write.load_samples(ROOT / "samples")
+    samples = write.load_samples(ROOT)
     if not samples:
         raise FileNotFoundError("no sample mails in samples/")
     wctx = write.WriteCtx(profile, strategy, samples, pt, settings.writer_model,
@@ -299,7 +299,7 @@ def build_ctx(settings, conn: sqlite3.Connection, with_client: bool) -> RunCtx:
 def main(argv: list[str] | None = None) -> None:
     import sys
 
-    from outreach.config import ROOT, load_settings
+    from outreach.config import ROOT, ConfigError, load_settings
     from outreach.log import log
     from outreach.pitches import PitchError
     from outreach.strategy import StrategyError
@@ -333,7 +333,7 @@ def main(argv: list[str] | None = None) -> None:
         try:
             ctx = build_ctx(settings, conn, with_client=not args.estimate)
             ctx.batch = args.batch or ctx.batch
-        except (StrategyError, PitchError, FileNotFoundError, db.Stop) as e:
+        except (StrategyError, PitchError, FileNotFoundError, ConfigError, db.Stop) as e:
             print(f"stopped: {e}")
             return
         if args.estimate:

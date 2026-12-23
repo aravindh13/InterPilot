@@ -32,14 +32,14 @@ def sent(session):
 def test_mail_is_plain_text_from_the_logged_in_account():
     s = Session()
     out = gmail.Gmail(s).send(to="a@co.example", subject="Paid intern for x",
-                              body="Hi team,\n\nLine two.\n\nAravind\n9597243871")
+                              body="Hi team,\n\nLine two.\n\nAsha\n9999922222")
     assert out == {"id": "g1", "threadId": "t1"}
     url, payload, timeout = s.posts[0]
     assert url.endswith("/users/me/messages/send") and timeout == 30 and "threadId" not in payload
     m = sent(s)
     assert (m["To"], m["Subject"], m["From"]) == ("a@co.example", "Paid intern for x", None)
     assert not m.is_multipart() and m.get_content_type() == "text/plain"
-    assert m.get_payload().strip() == "Hi team,\n\nLine two.\n\nAravind\n9597243871"
+    assert m.get_payload().strip() == "Hi team,\n\nLine two.\n\nAsha\n9999922222"
 
 
 def test_thread_id_only_when_given_and_non_ascii_survives():

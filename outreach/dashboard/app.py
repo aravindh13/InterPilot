@@ -22,7 +22,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from outreach import approve, db, llm, mark, resume, run, status, write
+from outreach import approve, check, db, llm, mark, resume, run, status, write
 from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
 from outreach.log import IST, log
 from outreach.strategy import StrategyError, _todo, load_strategy, profile_version
@@ -67,7 +67,7 @@ def real_refresh_deps(paths: Paths) -> Callable:
     def build(s, conn) -> resume.RefreshDeps:
         from outreach import contact, pitches
         pt = pitches.load_pitches(paths.root / "private" / "pitches.yaml")
-        samples = write.load_samples(paths.root / "samples")
+        samples = write.load_samples(paths.root)
         return resume.RefreshDeps(
             client=llm.make_provider(s, conn), budget=llm.Budget(s.max_tokens_per_run),
             profile_path=paths.profile, strategy_path=paths.strategy,
@@ -143,6 +143,13 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             return write.code_links(p, load_strategy(paths.strategy, p), get_settings())
         except (StrategyError, FileNotFoundError, yaml.YAMLError):
             return None
+
+    def never_of() -> list[str]:
+        try:
+            return check.never_list(load_profile(paths.profile))
+        except (FileNotFoundError, yaml.YAMLError) as e:
+            raise approve.Refused("private/profile.yaml cannot be read, so the never-mention "
+                                  "rule cannot be checked: not changed") from e
 
     def groq_left(s, now: datetime) -> int | None:
         """Groq tokens left in the rolling 24 hours (the same count llm.Limiter uses), or None
@@ -386,7 +393,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     async def do_edit(request: Request, mail_id: int):
         def go(conn, form):
             subject, body = approve.parse_edit(str(form.get("text", "")))
-            res = approve.apply_edit(conn, mail_id, subject, body, links_of())
+            res = approve.apply_edit(conn, mail_id, subject, body, links_of(),
+                                     never_of())
             return ("Changed: approval removed, code checks run again. It needs A again."
                     if res["changed"] else "No change.")
         return await _act(request, mail_id, go, "Changed.", edit_back=True, stay=True)

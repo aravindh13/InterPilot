@@ -1,4 +1,4 @@
-"""private/strategy.yaml: Aravind's 1-4 target fields, made from his profile.
+"""private/strategy.yaml: the user's 1-4 target fields, made from their profile.
 
 Each field says which companies to look for, which website words matter, who to contact
 and how to pitch. It is never a source of facts (claims still need profile.yaml or a
@@ -198,7 +198,7 @@ def valid_field(name: str | None, strategy: Strategy) -> bool:
 # ---------------------------------------------------------------- AI suggestion (Phase 4)
 
 HEADER = """\
-# Aravind's 1-4 target fields, made from the allowed fields of private/profile.yaml
+# Your 1-4 target fields, made from the allowed fields of private/profile.yaml
 # (never code_only, never target_not_achieved).
 #
 # This file is NOT a source of facts: every claim in a mail still needs profile.yaml
@@ -207,8 +207,8 @@ HEADER = """\
 # review mode): those live in code, and outreach/strategy.py refuses any file that tries.
 """
 
-SUGGEST_SYSTEM = """You write a job-search strategy for Aravind, a student who wants a
-PAID internship. You get only the allowed parts of his profile.
+SUGGEST_SYSTEM = """You write a job-search strategy for a student who wants a
+PAID internship. You get only the allowed parts of their profile.
 
 Return 1 to 4 target fields. Each field:
 - id: lowercase words joined by _, name: a short title
@@ -216,11 +216,11 @@ Return 1 to 4 target fields. Each field:
   words or short phrases that appear on such companies' websites)
 - strong_match: one sentence describing a company that fits this field very well
 - contact_roles: who to write to
-- supported_by: skills copied exactly from his skills list, projects copied exactly from
-  his projects list (at least one, each with details), optional experience companies
-  copied exactly from his experience list
+- supported_by: skills copied exactly from their skills list, projects copied exactly from
+  their projects list (at least one, each with details), optional experience companies
+  copied exactly from their experience list
 - best_projects: names taken only from that field's supported_by projects or experience
-- mail_angle: one or two sentences using ONLY words and facts from his profile. Never add
+- mail_angle: one or two sentences using ONLY words and facts from their profile. Never add
   numbers, users or results that are not in the profile. Keep every status as written
   (for example "not live").
 - demo_offer: "a 15-minute call to walk through <one best project>"
@@ -257,7 +257,7 @@ def suggest(client, profile: dict, current: Strategy | None, budget,
     links = {f.id: f.resume_link for f in current.fields} if current else {}
     data = ans.data.model_dump()
     for f in data["fields"]:
-        f["resume_link"] = links.get(f["id"], "TODO")  # set by Aravind, never by the AI
+        f["resume_link"] = links.get(f["id"], "TODO")  # set by the user, never by the AI
     return parse_strategy(data, profile)
 
 
@@ -274,7 +274,7 @@ def diff(old_text: str, new_text: str) -> str:
 
 
 def save(path: Path, text: str, backup_dir: Path) -> Path | None:
-    """Back up the old file, then write. Only call this after Aravind said yes."""
+    """Back up the old file, then write. Only call this after the user said yes."""
     from datetime import datetime
 
     backup = None

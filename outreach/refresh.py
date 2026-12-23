@@ -79,7 +79,7 @@ def apply_refresh(conn: sqlite3.Connection, ids: list[int], client, profile: dic
                   strategy: Strategy, keywords, budget: llm.Budget,
                   model: str = "claude-haiku-5-5", cctx=None,
                   wctx: "write.WriteCtx | None" = None) -> dict:
-    """Only after Aravind said yes. Sentences again from saved pages, then Scout. With cctx
+    """Only after the user said yes. Sentences again from saved pages, then Scout. With cctx
     and wctx, companies that already had a contact get it back (no website visit) and a new
     mail. The replaced unsent mails are returned so main() can log them."""
     if not ids:
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> None:
     except pitches.PitchError as e:
         print(f"stopped: {e}")
         return
-    wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT / "samples"), pt,
+    wctx = write.WriteCtx(profile, strategy, write.load_samples(ROOT), pt,
                           settings.writer_model, settings.checker_model, sign=settings)
     plan = plan_refresh(conn, profile, strategy, ROOT / "private" / "contacted.csv",
                         settings.scout_model, settings.scout_provider, wctx)

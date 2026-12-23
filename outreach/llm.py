@@ -3,7 +3,7 @@
 Providers (anthropic, groq) sit behind one small interface: complete(...) -> Reply.
 Scout, refresh and strategy never know which one is used. The rules are the same for both:
 - The model never gets tools: text in, JSON out (structured output), checked by Pydantic.
-- Fixed rules first, Aravind's side next, company text LAST and marked untrusted.
+- Fixed rules first, the user's side next, company text LAST and marked untrusted.
 - Bad JSON or a failed code check: one retry with the error, then None (the caller holds).
 - Key, credit, rate-limit or API problems: AccountStop ends the run, nothing changes.
 - A token budget per command: TokenLimit stops BEFORE a call that could go over it.

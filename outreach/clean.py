@@ -99,8 +99,10 @@ def make_rules(region: list[str], do_not_contact: list[str],
 
 def load_rules(region: list[str], profile_path: Path, contacted_path: Path) -> Rules:
     """Both files are required: never filter without the do-not-contact list."""
-    from outreach.config import load_profile
+    from outreach.config import ConfigError, load_profile
 
+    if not region:
+        raise ConfigError("no city set: add REGION=City1,City2 to .env first")
     for p in (profile_path, contacted_path):
         if not Path(p).exists():
             raise FileNotFoundError(f"{p} is missing; clean.py will not run without it")
@@ -197,12 +199,16 @@ def run(conn: sqlite3.Connection, rules: Rules) -> dict[str, int]:
 
 
 def main() -> None:
-    from outreach.config import ROOT, load_settings
+    from outreach.config import ROOT, ConfigError, load_settings
     from outreach.log import log
 
     settings = load_settings()
-    rules = load_rules(settings.region, ROOT / "private" / "profile.yaml",
-                       ROOT / "private" / "contacted.csv")
+    try:
+        rules = load_rules(settings.region, ROOT / "private" / "profile.yaml",
+                           ROOT / "private" / "contacted.csv")
+    except (ConfigError, FileNotFoundError) as e:
+        print(f"stopped: {e}")
+        return
     conn = db.connect(settings.db_path)
     db.init_db(conn)
     counts = run(conn, rules)

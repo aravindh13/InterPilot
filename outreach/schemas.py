@@ -36,7 +36,7 @@ class ScoutCompany(Model):
 
 
 class ScoutInput(Model):
-    """One Scout call: Aravind's side (from the allowed profile and strategy.yaml),
+    """One Scout call: the user's side (from the allowed profile and strategy.yaml),
     then up to 5 companies. Company text is untrusted data."""
     my_skills: list[str]
     my_projects: list[ProjectLine]
@@ -72,7 +72,7 @@ class Person(Model):
 
 
 class Project(Model):
-    """The ONE project or job the mail is about. `pitch` is fixed text Aravind approved
+    """The ONE project or job the mail is about. `pitch` is fixed text the user approved
     (private/pitches.yaml); the AI never writes or changes it."""
     name: str
     status: str

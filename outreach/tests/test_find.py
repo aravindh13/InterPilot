@@ -121,6 +121,6 @@ def test_manual_values(conn):
 
 
 def test_norm_name_whole_words():
-    assert norm_name("NEVAR Systems Pvt. Ltd.") == "nevar systems"
-    assert norm_name("Nevara Systems") != norm_name("NEVAR Systems")
+    assert norm_name("TAVIN Systems Pvt. Ltd.") == "tavin systems"
+    assert norm_name("Tavina Systems") != norm_name("TAVIN Systems")
     assert norm_name("R&D Labs LLP") == "r and d labs"

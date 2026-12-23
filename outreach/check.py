@@ -1,7 +1,7 @@
 """Checks on the company part of a mail: rules in code first (0 tokens), then the Checker AI.
 
 The AI writes only a topic (code builds the subject), an opener and 3 hard_part options;
-everything about Aravind is fixed text he approved (private/pitches.yaml) and code builds the
+everything about the user is fixed text they approved (private/pitches.yaml) and code builds the
 LinkedIn note. Code drops the options that break a safety rule, the Checker says which options
 are true and picks the most specific, and judge() turns its answer into pass, fix or hold
 (SYSTEM_DESIGN.md 3.14).
@@ -9,8 +9,8 @@ are true and picks the most specific, and judge() turns its answer into pass, fi
 Two kinds of problem: SAFETY/TRUTH (a false or unproven claim, wrong speaker, wrong project
 status, another company, private data, pay, links, placeholders, text copied from a sample) holds
 the mail if it is still there after the one fix. STYLE (a low score, a pasted quote, an awkward
-line) uses the one fix; if it is still there, the mail passes with a WARNING that Aravind sees,
-and in semi and auto mode a mail with a warning waits for him.
+line) uses the one fix; if it is still there, the mail passes with a WARNING that the user sees,
+and in semi and auto mode a mail with a warning waits for them.
 """
 
 import json
@@ -23,7 +23,7 @@ from outreach.schemas import (CheckerInput, CheckerOutput, Fact, PartCheck, Proj
                               clean)
 
 AGENT = "checker"
-PROMPT_VERSION = "checker-7"
+PROMPT_VERSION = "checker-8"
 MAX_TOKENS = 1400
 MIN_WORDS = 50
 MAX_WORDS = 100
@@ -43,14 +43,14 @@ NOTE_TAIL = "I'm looking for a paid internship. Could we connect?"
 PARTS = ("topic", "opener")   # the parts the Checker answers; code adds hard_part from the options
 
 SYSTEM = """You check the company part of a draft cold email before it is sent. The sender is
-Aravind, a student asking a company for a PAID internship. Everything about Aravind is fixed
-text he already approved; you do not see it. You check ONLY the topic, the opener and the
+a student asking a company for a PAID internship. Everything about the student is fixed
+text they already approved; you do not see it. You check ONLY the topic, the opener and the
 hard_part options. You also get fact_used (the fact the opener is based on) and the company
 facts, each with an exact quote from the company's own website.
 
 For every part ask: "Who is speaking, and is this true for that person?" The writer is
-Aravind: "I" and "my" are Aravind. "We", "our" and "us" must never describe the company or
-Aravind; company facts are told as "you", "your" or the company's name.
+the student: "I" and "my" are the student. "We", "our" and "us" must never describe the company or
+the student; company facts are told as "you", "your" or the company's name.
 
 parts: exactly one entry for each of topic and opener.
 - topic: 2 to 6 words that go after "Paid intern for". Supported only if it is TRUE (their
@@ -123,14 +123,29 @@ _PAY = re.compile(r"₹|\brs\.? ?\d|\binr\b|\$ ?\d|\blpa\b|\bper month\b|/ ?mont
                   r"|\b\d+ ?k\b", re.I)
 _PROMISE = re.compile(r"\bi('ll| will| can| could| would)( also)? (build|create|make|develop|"
                       r"design) (you|for you|a|an|your|it)\b", re.I)
-_PRIVATE = re.compile(r"\bv1\b|\bdid ?n[o']t sell\b|\bdidn't sell\b", re.I)
+
+
+def never_list(profile: dict) -> list[str]:
+    """The user's never_mention phrases. They stay in code: no AI ever sees the list."""
+    v = profile.get("never_mention") or []
+    return [str(p) for p in ([v] if isinstance(v, str) else v)
+            if p is not None and str(p).strip()]
+
+
+def never_hit(text: str, phrases) -> str | None:
+    """The first never_mention phrase in the text, as whole words, in any case."""
+    low = " ".join(norm(text).lower().split())
+    return next((p for p in phrases if re.search(
+        rf"(?<!\w){re.escape(' '.join(norm(p).lower().split()))}(?!\w)", low)), None)
+
+
 # ponytail: a short list of opener clichés, flattery and buzzwords; Checker catches the rest.
 _CLICHE = re.compile(r"hope (this|you|the)[\w ]{0,20}(finds you|doing well)|\bpassionate\b|"
                      r"cutting[- ]edge|revolutioni[sz]|game[- ]?chang|\bsynerg|\bleverag|"
                      r"world[- ]class|groundbreaking|\binnovative\b|\bdisruptive\b|\bvisionary\b|"
                      r"\bincredible\b|\bamazing\b|\bimpressive\b|\bimpressed\b|\bbig fan\b|"
                      r"\blove what you", re.I)
-# "we / our / us" never describe the company or Aravind (a question is the only use).
+# "we / our / us" never describe the company or the user (a question is the only use).
 _WE = re.compile(r"\b(we|our|ours|ourselves|us)\b|\bwe(?:'re|'ve|'ll|'d)\b", re.I)
 _DEVELOPING = re.compile(r"in development|not (yet )?live|still (building|being built|in the "
                          r"works)|work in progress", re.I)
@@ -281,12 +296,13 @@ class MailCtx:
     company: str
     facts: list[Fact]
     project: Project
-    fixed_texts: list[str]                   # pitch, about_me, questions (Aravind's own text)
+    fixed_texts: list[str]                   # pitch, about_me, questions (the user's own text)
     samples: list[str] = field(default_factory=list)
     other_companies: list[str] = field(default_factory=list)
     other_work: set[str] = field(default_factory=set)   # words naming other projects / jobs
     earlier: list[str] = field(default_factory=list)    # hard_part lines of earlier mails and previews
     examples: list[str] = field(default_factory=list)   # the hard_part lines in the Writer's prompt
+    never: list[str] = field(default_factory=list)      # never_mention phrases of the profile
 
     def quotes(self) -> list[str]:
         return [f.quote for f in self.facts]
@@ -310,7 +326,7 @@ def _short_names(project: Project) -> set[str]:
 
 def text_problems(label: str, text: str, ctx: MailCtx, kind: str = "other"
                   ) -> tuple[list[str], list[str]]:
-    """Rules on one piece of AI-written text (Aravind's fixed text was approved by him).
+    """Rules on one piece of AI-written text (the user's fixed text was approved by them).
     Returns (safety, style): safety problems hold the mail if they survive the fix, style
     problems become a warning. kind: "opener" or "other" (an opener may list a fact, so only
     the whole quote pasted is a problem)."""
@@ -344,8 +360,8 @@ def text_problems(label: str, text: str, ctx: MailCtx, kind: str = "other"
             p.append(f"talks about other work ({w}): only my pitch says what I do")
     if _BUILT.search(text):
         p.append(f'"{_BUILT.search(text).group(0)}": the AI part must not say what I built')
-    if _PRIVATE.search(text):
-        p.append("mentions an earlier version or its sales")
+    if never_hit(text, ctx.never):       # not quoted: this text can go back to the AI
+        p.append("mentions something that must stay private")
     if _PAY.search(text):
         p.append(f"mentions pay ({_PAY.search(text).group(0)})")
     if _PROMISE.search(text):

@@ -1,6 +1,6 @@
 """Resume upload: keeps private/profile.yaml in step with a new resume (SYSTEM_DESIGN.md 3.10).
 
-The AI only suggests; code checks every suggestion; Aravind ticks each change he wants.
+The AI only suggests; code checks every suggestion; the user ticks each change they want.
 Plain functions that take paths and a database connection. The dashboard only calls them, so it
 has no rules of its own. Nothing here sends mail and nothing here touches the resume link.
 
@@ -42,7 +42,7 @@ _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 
 
 class Refused(Exception):
-    """The upload or the step may not go on. The text says why (shown to Aravind)."""
+    """The upload or the step may not go on. The text says why (shown to the user)."""
 
 
 # ---------------------------------------------------------------- 1. upload, 2. text
@@ -134,7 +134,7 @@ class Suggestions(BaseModel):
     items: list[Suggestion]
 
 
-SYSTEM = """You compare Aravind's new resume with his current profile and suggest changes.
+SYSTEM = """You compare a student's new resume with their current profile and suggest changes.
 Return only items that are new in the resume (action add) or different from the profile
 (action change). Each item has:
 - field: projects, skills, education, awards, links or research
@@ -277,7 +277,7 @@ def code_only_changes(found: dict, profile: dict) -> list[dict]:
 
 
 def missing(profile: dict, text: str) -> list[dict]:
-    """Profile items not found in the new resume. Aravind picks Keep (default) or Remove."""
+    """Profile items not found in the new resume. The user picks Keep (default) or Remove."""
     low = text.lower()
     out = []
 

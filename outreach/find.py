@@ -105,7 +105,7 @@ LEGAL_WORDS = {"pvt", "private", "ltd", "limited", "llp", "inc", "llc", "opc", "
 
 
 def norm_name(name: str | None) -> str:
-    """Whole-name compare key: 'NEVAR Systems Pvt. Ltd.' -> 'nevar systems'."""
+    """Whole-name compare key: 'Acme Systems Pvt. Ltd.' -> 'acme systems'."""
     words = re.sub(r"[^a-z0-9 ]", " ", (name or "").lower().replace("&", " and ")).split()
     while words and words[-1] in LEGAL_WORDS:
         words.pop()

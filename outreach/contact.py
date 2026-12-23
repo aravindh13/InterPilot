@@ -646,7 +646,7 @@ def add_by_hand(conn: sqlite3.Connection, company_id: int, email: str, source: s
 
 def missing(conn: sqlite3.Connection, strategy: Strategy) -> list[dict]:
     """Companies still needing a contact, for `contact list`. No network, never opens
-    LinkedIn: the link is only shown for Aravind to open."""
+    LinkedIn: the link is only shown for the user to open."""
     out = []
     rows = conn.execute("SELECT * FROM companies WHERE stage = 'scouted' OR (stage = 'held' "
                         "AND decided_by = 'contact') ORDER BY score DESC, id").fetchall()

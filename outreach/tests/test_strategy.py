@@ -12,7 +12,7 @@ PROFILE = {
     "name": "Test",
     "code_only": {"email": "me@example.com", "phone": "0000000000"},
     "skills": ["Python", "AI Agents", "OpenCV"],
-    "experience": [{"company": "EQOVE", "role": "Founder"}],
+    "experience": [{"company": "VELQO", "role": "Founder"}],
     "projects": [
         {"name": "Agent Planner", "details": "Built an AI planner.",
          "target_not_achieved": "targeting 60% less time"},
@@ -85,8 +85,8 @@ def test_unknown_experience_refused():
 
 def test_known_experience_is_extra_support():
     f = field()
-    f["supported_by"]["experience"] = ["EQOVE"]
-    assert parse_strategy(strategy(f), PROFILE).fields[0].supported_by.experience == ["EQOVE"]
+    f["supported_by"]["experience"] = ["VELQO"]
+    assert parse_strategy(strategy(f), PROFILE).fields[0].supported_by.experience == ["VELQO"]
 
 
 def test_best_project_must_be_a_supporting_project():
@@ -160,14 +160,14 @@ def test_four_fields_allowed():
 
 
 def test_experience_can_be_best_project():
-    f = field(best_projects=["EQOVE", "Agent Planner"])
-    f["supported_by"]["experience"] = ["EQOVE"]
-    assert parse_strategy(strategy(f), PROFILE).fields[0].best_projects[0] == "EQOVE"
+    f = field(best_projects=["VELQO", "Agent Planner"])
+    f["supported_by"]["experience"] = ["VELQO"]
+    assert parse_strategy(strategy(f), PROFILE).fields[0].best_projects[0] == "VELQO"
 
 
 def test_experience_alone_is_not_support():
-    f = field(projects=(), best_projects=["EQOVE"])
-    f["supported_by"]["experience"] = ["EQOVE"]
+    f = field(projects=(), best_projects=["VELQO"])
+    f["supported_by"]["experience"] = ["VELQO"]
     with pytest.raises(StrategyError):
         parse_strategy(strategy(f), PROFILE)
 
@@ -175,11 +175,11 @@ def test_experience_alone_is_not_support():
 def test_allowed_profile_is_an_allow_list():
     profile = {
         **PROFILE,
-        "location": "Tamil Nadu", "github": "https://github.com/x", "do_not_contact": ["EQOVE"],
+        "location": "Tamil Nadu", "github": "https://github.com/x", "do_not_contact": ["VELQO"],
         "new_field_added_later": "secret plan",
         "education": {"degree": "B.Tech", "college": "Some College", "cgpa": 8.88,
                       "status": "3rd year"},
-        "experience": [{"company": "EQOVE", "role": "Founder", "status": "not live",
+        "experience": [{"company": "VELQO", "role": "Founder", "status": "not live",
                         "salary": "private"}],
         "target_roles": ["AI Intern", "TODO"],
         "projects": [{"name": "P", "details": "Built P.", "result": "TODO",

@@ -73,6 +73,12 @@ def test_edit_runs_code_checks_and_counts_as_fixed_by_hand(conn):
     assert any("number 99" in w for w in m["warning_list"])
 
 
+def test_a_never_mention_phrase_in_a_hand_edit_is_red(conn):
+    seed(conn)
+    review(conn, "e", "q", edit=lambda t: t.replace("word word", "word V1", 1), never=["v1"])
+    assert any("never-mention" in w for w in row(conn)["warning_list"])
+
+
 def test_auto_approve_skips_warnings_and_review_mode(conn):
     old = seed(conn, 50)                # the review period that earns auto mode
     with conn:

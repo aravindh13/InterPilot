@@ -23,22 +23,22 @@ from outreach.schemas import (FieldBrief, Fact, ProjectLine, ScoutBatchOutput, S
 from outreach.strategy import Strategy, allowed_profile, profile_version, valid_field
 
 AGENT = "scout"
-PROMPT_VERSION = "scout-1"
+PROMPT_VERSION = "scout-2"
 BATCH = 5
 MAX_TOKENS = 3000   # 5 companies need about 1,500; the rest is room
 
-SYSTEM = """You are Scout. You score companies for Aravind, a student looking for a PAID
-internship. You get Aravind's skills, projects and target fields, then up to 5 companies,
+SYSTEM = """You are Scout. You score companies for a student looking for a PAID
+internship. You get the student's skills, projects and target fields, then up to 5 companies,
 each with sentences copied from its own website.
 
 For EVERY company in the input, return exactly one result with the same id.
 
-field_fit (0-3): how well the company fits Aravind's best target field.
+field_fit (0-3): how well the company fits the student's best target field.
   0 none, 1 a little, 2 good, 3 the company matches that field's strong_match.
 best_field: the id of that field, or null if field_fit is 0.
-match (0-2): how much Aravind's own projects fit the company's work.
+match (0-2): how much the student's own projects fit the company's work.
   0 none, 1 some, 2 strong.
-best_project: the name of his most relevant project from my_projects (exactly as written),
+best_project: the name of their most relevant project from my_projects (exactly as written),
   or null.
 what_they_do: one short line, from the sentences only.
 match_reason: one short line.
@@ -55,7 +55,7 @@ Company 101 "Lumen Clinics AI", sentence "Lumen Clinics AI builds voice agents t
 doctor appointments in Tamil." Field ai_agents (strong_match: product is an AI agent).
 -> {"id": 101, "what_they_do": "Voice agents that book clinic appointments",
 "field_fit": 3, "best_field": "ai_agents", "match": 1, "match_reason": "Agentic product;
-his planner project is a related AI product", "best_project": "Trip Planner",
+their chatbot project is a related AI product", "best_project": "Recipe Chatbot",
 "facts": [{"text": "Builds voice agents for clinic bookings", "quote": "builds voice agents
 that book doctor appointments", "url": "https://lumen.example/"}], "unsure": false}
 
@@ -70,7 +70,7 @@ modular kitchens for homes in Pune", "url": "https://brightside.example/"}],
 """
 
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
-# ponytail: praise words are a heuristic for a customer's voice ("Bolna's platform is easy to
+# ponytail: praise words are a heuristic for a customer's voice ("Their platform is easy to
 # use and integrates smoothly with our products"). It also drops a company boasting about
 # itself; a person can add such a fact by hand.
 _PRAISE = re.compile(r"\b(easy to (use|integrate|set up)|integrates? (smoothly|seamlessly)|"
@@ -81,7 +81,7 @@ _PRAISE = re.compile(r"\b(easy to (use|integrate|set up)|integrates? (smoothly|s
 
 @dataclass
 class Side:
-    """Aravind's side of every call: only allowed profile fields and the strategy."""
+    """The user's side of every call: only allowed profile fields and the strategy."""
     my_skills: list[str]
     my_projects: list[ProjectLine]
     fields: list[FieldBrief]
@@ -113,7 +113,7 @@ def build_side(profile: dict, strategy: Strategy) -> Side:
         if e.get("facts"):
             line += ". " + _first_sentence(e["facts"][0])
         if e.get("status"):
-            line += f". Status: {e['status']}"  # e.g. EQOVE: not live, always said
+            line += f". Status: {e['status']}"  # e.g. not live: always said
         projects.append(ProjectLine(name=e["company"], line=line))
     fields = [FieldBrief(id=f.id, name=f.name, strong_match=f.strong_match,
                          keywords=f.website_keywords) for f in strategy.fields]

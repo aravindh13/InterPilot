@@ -15,18 +15,19 @@ from outreach.strategy import allowed_profile, parse_strategy
 from outreach.tests.fakes import api_error, reply
 
 PROFILE = {
-    "name": "Aravind",
+    "name": "Asha",
     "code_only": {"email": "secret.me@example.com", "phone": "9999911111"},
+    "never_mention": ["v1", "did not sell"],
     "goal": "paid internship, 15-minute call",
     "skills": ["Python", "AI Agents"],
     "education": {"degree": "B.Tech AI and Data Science", "college": "Hidden College",
                   "status": "3rd year", "cgpa": 8.88},
     "experience": [
-        {"company": "EQOVE", "role": "Founder", "status": "in development, not live",
+        {"company": "VELQO", "role": "Founder", "status": "in development, not live",
          "facts": ["Building an agentic sales consultant that detects buyer intent"],
          "private_note": "v1 did not sell"},
-        {"company": "WOW AI", "role": "Full Stack Developer intern",
-         "status": "past role, internship finished", "facts": ["Worked on WOW Platform"]},
+        {"company": "HUM AI", "role": "Full Stack Developer intern",
+         "status": "past role, internship finished", "facts": ["Worked on HUM Platform"]},
     ],
     "projects": [
         {"name": "Agent Planner", "details": "Built an AI trip planner.", "status": "TODO",
@@ -36,7 +37,7 @@ PROFILE = {
     ],
 }
 
-EQOVE_PITCH = ("At EQOVE I'm building a sales agent that detects buyer intent and keeps "
+VELQO_PITCH = ("At VELQO I'm building a sales agent that detects buyer intent and keeps "
                "context across conversations. It's still in development.")
 QUESTIONS = ["Could I show you my work in a 15-minute call?",
              "Would a 15-minute call this week work?",
@@ -46,9 +47,9 @@ ABOUT = ("I'm a third-year AI and Data Science student looking for a paid intern
 
 
 def make_pitches(**over) -> pitches.Pitches:
-    d = {"pitches": {"EQOVE": EQOVE_PITCH,
-                     "WOW AI": "I did a full stack internship at WOW AI, where I worked on "
-                               "WOW Platform.",
+    d = {"pitches": {"VELQO": VELQO_PITCH,
+                     "HUM AI": "I did a full stack internship at HUM AI, where I worked on "
+                               "HUM Platform.",
                      "Signal Lab": "I built Q-Learning traffic signals in Signal Lab that cut "
                                    "waiting time by 25% in SUMO simulation.",
                      "Agent Planner": "TODO"},
@@ -61,9 +62,9 @@ def field(**kw) -> dict:
     f = {"id": "ai_agents", "name": "AI agents", "company_types": ["startups"],
          "search_words": ["AI startup"], "website_keywords": ["ai agents"],
          "strong_match": "builds agents", "contact_roles": ["founder", "CTO"],
-         "best_projects": ["EQOVE", "Agent Planner"],
+         "best_projects": ["VELQO", "Agent Planner"],
          "supported_by": {"skills": ["AI Agents"], "projects": ["Agent Planner"],
-                          "experience": ["EQOVE"]},
+                          "experience": ["VELQO"]},
          "mail_angle": "unused", "demo_offer": "unused", "resume_link": "TODO"}
     f.update(kw)
     return f
@@ -199,7 +200,7 @@ def conn(tmp_path):
 
 
 def add(conn, name="Acme Voice AI", domain="acmevoice.example", stage="has_contact",
-        person=("Priya Raman", "CTO"), best_project="EQOVE", best_field="ai_agents",
+        person=("Priya Raman", "CTO"), best_project="VELQO", best_field="ai_agents",
         facts=((SENTENCE, QUOTE),)) -> int:
     cid = db.add_company(conn, name, domain, "manual", hiring=1, team_size=20)
     for s in ("cleaned", "read", "scouted"):
@@ -255,8 +256,8 @@ def test_good_mail_is_built_by_code_in_separate_paragraphs(conn):
     (m,) = mails(conn)
     assert m["status"] == "passed" and m["cv_version"] == "ai_agents" and m["tries"] == 0
     paras = m["body"].split("\n\n")
-    assert paras == ["Hi Priya,", OPENER, HARD1, EQOVE_PITCH, ABOUT, QUESTIONS[cid % 3],
-                     write.OPT_OUT, "Aravind\n9999911111"]
+    assert paras == ["Hi Priya,", OPENER, HARD1, VELQO_PITCH, ABOUT, QUESTIONS[cid % 3],
+                     write.OPT_OUT, "Asha\n9999911111"]
     assert m["subject"] == SUBJECT
     assert m["linkedin_note"] == f"I read about Acme Voice AI. {HARD1} {check.NOTE_TAIL}"
     assert m["warnings"] is None
@@ -298,7 +299,7 @@ def test_resume_link_set_goes_in_its_own_paragraph_and_mail_is_ready(conn):
     (m,) = mails(conn)
     paras = m["body"].split("\n\n")
     assert paras[-3:] == ["My resume: https://example.com/cv.pdf", write.OPT_OUT,
-                          "Aravind\n9999911111"]
+                          "Asha\n9999911111"]
     assert m["not_ready"] is None
     with conn:  # a ready mail may be approved (Phase 7 does this)
         conn.execute("UPDATE mails SET status = 'approved', approved_hash = 'h' WHERE id = ?",
@@ -324,13 +325,13 @@ def test_not_ready_mail_can_never_be_approved_or_sent(conn):
 def test_pitches_load_match_names_and_clean_characters(tmp_path):
     path = tmp_path / "pitches.yaml"
     path.write_text(yaml.safe_dump({
-        "pitches": {"EQOVE": "At EQOVE I’m building it—still in development.",
-                    "WOW AI": "x"},
+        "pitches": {"VELQO": "At VELQO I’m building it—still in development.",
+                    "HUM AI": "x"},
         "about_me": ABOUT, "questions": QUESTIONS}), encoding="utf-8")
     p = pitches.load_pitches(path)
-    assert p.pitches["EQOVE"] == "At EQOVE I'm building it - still in development."
-    assert pitches.find_pitch(p, "WOW AI (Work of Wisdom AI)") == "x"
-    assert pitches.find_pitch(p, "wow ai") == "x" and pitches.find_pitch(p, "Nope") is None
+    assert p.pitches["VELQO"] == "At VELQO I'm building it - still in development."
+    assert pitches.find_pitch(p, "HUM AI (Work of Wisdom AI)") == "x"
+    assert pitches.find_pitch(p, "hum ai") == "x" and pitches.find_pitch(p, "Nope") is None
 
 
 def test_pitches_file_missing_or_with_extra_keys_is_refused(tmp_path):
@@ -347,42 +348,42 @@ AP = allowed_profile(PROFILE)
 ITEMS = pitches.work_items(AP)
 
 PITCH_CASES = [
-    ("TODO", "EQOVE", "TODO", "is TODO"),
-    ("wrong verb", "EQOVE", "At EQOVE I built a sales agent. It's still in development.",
+    ("TODO", "VELQO", "TODO", "is TODO"),
+    ("wrong verb", "VELQO", "At VELQO I built a sales agent. It's still in development.",
      'must say "I\'m building"'),
-    ("live claim", "EQOVE", "At EQOVE I'm building a sales agent and it is live now.",
+    ("live claim", "VELQO", "At VELQO I'm building a sales agent and it is live now.",
      "does not match its status"),
-    ("development not said", "EQOVE", "At EQOVE I'm building a sales agent.",
+    ("development not said", "VELQO", "At VELQO I'm building a sales agent.",
      "still in development"),
-    ("number not in profile", "EQOVE",
-     "At EQOVE I'm building a sales agent for 500 users. It's still in development.",
+    ("number not in profile", "VELQO",
+     "At VELQO I'm building a sales agent for 500 users. It's still in development.",
      "number 500"),
-    ("we", "EQOVE", "At EQOVE I'm building a sales agent. It's still in development, and our "
+    ("we", "VELQO", "At VELQO I'm building a sales agent. It's still in development, and our "
      "users like it.", '"our"'),
-    ("does not name project", "EQOVE", "I'm building a sales agent. It's still in development.",
+    ("does not name project", "VELQO", "I'm building a sales agent. It's still in development.",
      "does not name"),
-    ("other work", "EQOVE", "At EQOVE I'm building a sales agent like my Signal Lab project. "
+    ("other work", "VELQO", "At VELQO I'm building a sales agent like my Signal Lab project. "
      "It's still in development.", "other work (signal)"),
-    ("past role in present tense", "WOW AI", "I work at WOW AI on WOW Platform.",
+    ("past role in present tense", "HUM AI", "I work at HUM AI on HUM Platform.",
      'must say "I worked on"'),
-    ("past role claims built", "WOW AI", "At WOW AI I worked on WOW Platform and I built it.",
+    ("past role claims built", "HUM AI", "At HUM AI I worked on HUM Platform and I built it.",
      "does not match its status"),
-    ("link", "EQOVE", "At EQOVE I'm building it, see evil.example.com. It's still in "
+    ("link", "VELQO", "At VELQO I'm building it, see evil.example.com. It's still in "
      "development.", "a link or email"),
-    ("v1", "EQOVE", "At EQOVE I'm building a sales agent, v1 did not sell. It's still in "
-     "development.", "v1"),
+    ("v1", "VELQO", "At VELQO I'm building a sales agent, which did not sell. It's still in "
+     "development.", "never-mention"),
 ]
 
 
 @pytest.mark.parametrize("name,key,text,expect", PITCH_CASES, ids=[c[0] for c in PITCH_CASES])
 def test_a_pitch_that_does_not_match_its_status_and_facts_is_refused(name, key, text, expect):
-    item = ITEMS["eqove" if key == "EQOVE" else "wow ai"]
-    problem = pitches.pitch_problem(item["name"], text, item, AP)
+    item = ITEMS["velqo" if key == "VELQO" else "hum ai"]
+    problem = pitches.pitch_problem(item["name"], text, item, AP, PROFILE["never_mention"])
     assert problem and expect in problem, problem
 
 
 def test_the_approved_pitches_pass():
-    for n in ("EQOVE", "WOW AI", "Signal Lab"):
+    for n in ("VELQO", "HUM AI", "Signal Lab"):
         item = ITEMS[n.lower()]
         assert pitches.pitch_problem(n, pitches.find_pitch(make_pitches(), n), item, AP) is None
 
@@ -411,18 +412,18 @@ def test_bad_about_me_holds_the_company_before_any_ai_call(conn):
 def test_todo_best_project_falls_back_to_one_with_an_approved_pitch(conn):
     cid = add(conn, best_project="Agent Planner")
     pr = prep(conn, cid)
-    assert pr.mail.project.name == "EQOVE" and pr.input.my_pitch == EQOVE_PITCH
+    assert pr.mail.project.name == "VELQO" and pr.input.my_pitch == VELQO_PITCH
     assert "trip planner" not in json.dumps(pr.input.model_dump())
 
 
 def test_no_approved_pitch_holds_with_zero_calls(conn):
     cid = add(conn)
     client = Router([mail()], [verdict()])
-    pit = make_pitches(pitches={"EQOVE": "TODO", "WOW AI": "TODO"})
+    pit = make_pitches(pitches={"VELQO": "TODO", "HUM AI": "TODO"})
     go(conn, client, ctx(pit=pit))
     r = company(conn, cid)
     assert r["stage"] == "held" and r["decided_by"] == "write"
-    assert r["reason"].startswith("no approved pitch: EQOVE: pitch is TODO")
+    assert r["reason"].startswith("no approved pitch: VELQO: pitch is TODO")
     assert client.requests == [] and mails(conn) == []
 
 
@@ -436,15 +437,15 @@ def test_status_missing_everywhere_holds_with_zero_calls(conn):
 
 
 def test_past_role_pitch_uses_the_worked_on_verb(conn):
-    cid = add(conn, best_project="WOW AI", best_field="full_stack")
+    cid = add(conn, best_project="HUM AI", best_field="full_stack")
     s = parse_strategy({"version": 1, "fields": [field(), ML, field(
-        id="full_stack", name="Full stack", best_projects=["WOW AI"],
+        id="full_stack", name="Full stack", best_projects=["HUM AI"],
         supported_by={"skills": ["Python"], "projects": ["Agent Planner"],
-                      "experience": ["WOW AI"]})]}, PROFILE)
+                      "experience": ["HUM AI"]})]}, PROFILE)
     pr = prep(conn, cid, ctx(strategy=s))
     assert (pr.mail.project.status, pr.mail.project.verb) == (
         "past role, internship finished", "I worked on")
-    assert pr.input.my_pitch.startswith("I did a full stack internship at WOW AI")
+    assert pr.input.my_pitch.startswith("I did a full stack internship at HUM AI")
 
 
 # ---------------------------------------------------------------- code checks on the AI's part
@@ -472,7 +473,7 @@ CASES = [
     # topic and the subject code builds from it
     ("topic says paid", W(topic="paid voice agents"), 'topic must not say "paid" or "intern"'),
     ("topic says intern", W(topic="intern voice agents"), 'must not say "paid" or "intern"'),
-    ("topic names my project", W(topic="EQOVE voice agents"), "names my project"),
+    ("topic names my project", W(topic="VELQO voice agents"), "names my project"),
     ("topic of one word", W(topic="agents"), "topic has 1 words"),
     ("topic of seven words", W(topic="voice agents for clinics in Tamil and Hindi"),
      "topic has 8 words"),
@@ -499,7 +500,7 @@ CASES = [
      "other work (planner)"),
     ("what I built", W(hard="I built something similar once, which sounds hard."),
      "must not say what I built"),
-    ("v1 did not sell", W(hard="The v1 did not sell but it must be hard."), "earlier version"),
+    ("v1 did not sell", W(hard="The v1 did not sell but it must be hard."), "must stay private"),
     ("pay", W(topic="Rs 20,000 per month agents"), "mentions pay"),
     ("promise", W(hard="I can build you a new agent, which must be hard."),
      "promises to build"),
@@ -523,7 +524,7 @@ CASES = [
      '"close to my"'),
     ("hard_part mentions me", W(hard="The slot logic must be hard for me."),
      'mentions me ("me")'),
-    ("hard_part names my project", W(hard="EQOVE style context must be the tricky part."),
+    ("hard_part names my project", W(hard="VELQO style context must be the tricky part."),
      "names my project"),
     ("vague number", W(opener="Your site says Acme Voice AI has voice agents answering "
                               "hundreds of clinic calls."), '"hundreds" in the opener is vague'),
@@ -588,11 +589,11 @@ def hp(text, ctx_) -> list[str]:
 
 
 def real_ctx(company, earlier=(), examples=()) -> check.MailCtx:
-    project = Project(name="EQOVE", status="in development, not live", verb="I'm building",
-                      pitch=EQOVE_PITCH)
+    project = Project(name="VELQO", status="in development, not live", verb="I'm building",
+                      pitch=VELQO_PITCH)
     return check.MailCtx(company=company, project=project,
                          facts=[Fact(text="a fact", quote=q, url=URL) for q in REAL[company]],
-                         fixed_texts=[EQOVE_PITCH, ABOUT, *QUESTIONS], samples=SAMPLES,
+                         fixed_texts=[VELQO_PITCH, ABOUT, *QUESTIONS], samples=SAMPLES,
                          earlier=list(earlier), examples=list(examples))
 
 
@@ -984,7 +985,7 @@ def test_checker_sees_only_the_company_part_not_the_pitch_the_profile_or_the_wri
     assert "You write" not in sent and "Writer" not in sent
     assert OPENER in sent and HARD1 in sent and "option_1" in sent
     for secret in ("Hidden College", "8.88", "B.Tech", "trip planner", "Python",
-                   EQOVE_PITCH.split(".")[0], "EQOVE"):
+                   VELQO_PITCH.split(".")[0], "VELQO"):
         assert secret not in sent
 
 
@@ -1194,11 +1195,29 @@ def test_private_data_never_sent_to_any_ai(conn):
     go(conn, client)
     sent = client.text()
     for secret in ("secret.me@example.com", "9999911111", "Hidden College", "8.88", "B.Tech",
-                   "v1 did not sell", "60%", "private_note", "target_not_achieved",
+                   "did not sell", "never_mention", "Asha", "60%", "private_note", "target_not_achieved",
                    "priya@acmevoice.example", "Raman", "trip planner", "Full Stack Developer",
                    "paid internship, 15-minute"):
         assert secret not in sent, secret
-    assert EQOVE_PITCH in client.text("writer")      # it sees my pitch, but must not repeat it
+    assert VELQO_PITCH in client.text("writer")      # it sees my pitch, but must not repeat it
+
+
+def test_never_mention_is_whole_words_any_case_and_curly_quotes():
+    hit = check.never_hit
+    assert hit("Our V1 was slow", ["v1"]) == "v1" and hit("the v10 engine", ["v1"]) is None
+    assert hit("it didn\u2019t  sell", ["didn't sell"]) and hit("fine", ["", "x"]) is None
+    assert check.never_list({"never_mention": "one phrase"}) == ["one phrase"]
+    assert check.never_list({"never_mention": [None, " ", "v1"]}) == ["v1"]
+    assert check.never_list({}) == []
+
+
+def test_own_samples_come_before_the_invented_ones(tmp_path):
+    for d, text in (("samples", "invented"), ("private/samples", "mine")):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / "samples" / "1.txt").write_text("invented", encoding="utf-8")
+    assert write.load_samples(tmp_path) == ["invented"]
+    (tmp_path / "private" / "samples" / "1.txt").write_text("mine", encoding="utf-8")
+    assert write.load_samples(tmp_path) == ["mine"]
 
 
 def test_only_first_name_and_role_reach_the_writer(conn):
@@ -1273,7 +1292,7 @@ def test_estimate_makes_no_call_and_each_groq_call_fits_a_minute(conn):
 def scout_ok(request):
     return {"results": [{"id": 1, "what_they_do": "Voice agents", "field_fit": 3,
                          "best_field": "ai_agents", "match": 2, "match_reason": "agents",
-                         "best_project": "EQOVE", "facts": [{"text": "Voice agents",
+                         "best_project": "VELQO", "facts": [{"text": "Voice agents",
                                                             "quote": QUOTE, "url": URL}],
                          "unsure": False}]}
 
@@ -1353,7 +1372,7 @@ def test_short_name_reaches_the_pitch_check_and_the_subject_check():
     assert allowed_profile(anpr_profile())["projects"][-1]["short_name"] == "ANPR"
     ap = allowed_profile(anpr_profile())
     name, status, verb, text = pitches.choose(
-        LONG, STRATEGY.fields[0], ap, make_pitches(pitches={LONG: ANPR_PITCH, "EQOVE": "TODO"}))
+        LONG, STRATEGY.fields[0], ap, make_pitches(pitches={LONG: ANPR_PITCH, "VELQO": "TODO"}))
     assert (name, verb) == (LONG, "I built")
     project = Project(name=LONG, status="finished", verb=verb, pitch=text, short_name="ANPR")
     ctx_ = check.MailCtx(company="Acme Voice AI", facts=[], project=project, fixed_texts=[text])
@@ -1488,7 +1507,7 @@ SAFETY = [
     ("pay", W(opener="Your site says Acme Voice AI pays Rs 20,000 per month.")),
     ("copied from a sample", W(opener="Your site says I'm curious how it tells a confused user "
                                       "from one who has lost interest.")),
-    ("my project in the topic", W(topic="EQOVE voice agents")),
+    ("my project in the topic", W(topic="VELQO voice agents")),
     ("empty topic", W(topic="")),
 ]
 
@@ -1639,7 +1658,7 @@ def test_a_mail_with_a_warning_is_marked_and_shown_for_aravind(conn, tmp_path):
     r = done[0]["result"]
     assert r.status == "passed" and r.warnings
     text = done[0]["path"].read_text(encoding="utf-8")
-    assert "WARNINGS (0 RED, 1 yellow): this mail waits for Aravind in every mode" in text
+    assert "WARNINGS (0 RED, 1 yellow): this mail waits for you in every mode" in text
     assert "- warning:" in text and "warning kept:" in text
     assert "checker: supported" in text and 'proof "clinic calls"' in text
 
@@ -1647,7 +1666,7 @@ def test_a_mail_with_a_warning_is_marked_and_shown_for_aravind(conn, tmp_path):
 # ---------------------------------------------------------------- Checker warns, code holds
 
 def test_checker_prompt_says_a_difficulty_is_an_opinion_and_plain_verbs_are_synonyms():
-    assert check.PROMPT_VERSION == "checker-7"
+    assert check.PROMPT_VERSION == "checker-8"
     assert "opinion, not a claim" in check.SYSTEM and "provide, offer, enable" in check.SYSTEM
 
 
