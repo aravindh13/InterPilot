@@ -439,7 +439,7 @@ def test_home_shows_sent_today_the_limit_and_reply_alerts(env):
         env.conn.execute("INSERT INTO events (mail_id, company_id, type, note) VALUES "
                          "(1, 1, 'reply', 'wants a call')")
     page = env.get("/").text
-    assert "0 of 5" in page and "Reply today" in page
+    assert "0 of 5" in page and "Replies to answer" in page
     assert "Co1</b> wrote back" in page
     assert "I answered" in page
     env.post("/companies/1/answered")
@@ -486,3 +486,70 @@ def test_keys_still_work_after_clicking_a_tick_box_or_button():
     # only typing fields stop the keys; the RED "yes" tick box keeps the A key working
     assert "input:not([type=checkbox])" in js and "textarea" in js and "select" in js
     assert "/^(INPUT" not in js
+
+
+# ---------------------------------------------------------------- UI polish (sidebar, top bar, panel)
+
+def test_sidebar_has_a_count_badge_and_the_top_bar_has_the_numbers(env):
+    seed(env.conn, n=2)
+    page = env.get("/").text
+    assert 'aria-label="2 to look at"' in page            # Review mails: 2 passed mails
+    assert page.count('class="badge') == 5
+    assert "Sent today" in page and "Groq tokens left today" in page
+    assert re.search(r"Groq tokens left today</span>\s*<span class=\"v\">n/a<", page)
+
+
+def test_groq_tokens_left_counts_the_last_24_hours(tmp_path):
+    import time
+    e = Env(tmp_path, writer_provider="groq", groq_tpd=1000,
+            usage_db_path=tmp_path / "out" / "usage.db")
+    from outreach import llm
+    u = llm.usage_db(e.settings.usage_db_path)
+    with u:
+        u.execute("INSERT INTO llm_usage (provider, at, tokens) VALUES ('groq', ?, 300)", (time.time(),))
+        u.execute("INSERT INTO llm_usage (provider, at, tokens) VALUES ('groq', ?, 900)",
+                  (time.time() - 200_000,))               # older than a day: not counted
+    assert re.search(r"Groq tokens left today</span>\s*<span class=\"v\">700<", e.get("/").text)
+
+
+def test_review_moves_on_to_the_next_mail_and_skip_is_a_link(env):
+    seed(env.conn, n=3)
+    page = env.get("/review?n=1").text
+    assert "2 of 3" in page and 'href="/review?n=2"' in page and 'id="btn-skip"' in page
+    r = env.post("/review/2/approve?n=1")
+    assert "Approved" in r.text and "2 of 2" in r.text         # mail 3 is now at position 2
+    assert "Co3" in r.text
+
+
+def test_review_shows_the_field_and_the_warnings_red_first(env):
+    seed(env.conn, warnings=["yellow: long line", "RED: the number 40 is not in a fact"])
+    with env.conn:
+        env.conn.execute("UPDATE companies SET scout_json = ? WHERE id = 1",
+                         ('{"best_field": "ai_agents", "best_project": "Trip Planner"}',))
+    page = env.get("/review").text
+    assert "ai_agents" in page and "Trip Planner" in page
+    assert page.index("RED: the number 40") < page.index("yellow: long line")
+
+
+def test_company_panel_shows_the_details_as_text(env):
+    seed(env.conn)
+    add_fact(env.conn, "https://co1.example/about")
+    with env.conn:
+        env.conn.execute("INSERT INTO sentences (company_id, url, text, score) VALUES "
+                         "(1, 'https://co1.example/a', ?, 1)", (XSS,))
+    r = env.get("/companies/1/panel")
+    assert "We build agents for banks every day" in r.text and "a@co1.example" in r.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r.text and XSS not in r.text
+    assert "not found" in env.get("/companies/99/panel").text
+
+
+def test_results_lists_replies_with_reply_today(env):
+    seed(env.conn)
+    assert "No replies yet" in env.get("/results").text
+    with env.conn:
+        env.conn.execute("INSERT INTO events (mail_id, company_id, type, note) VALUES "
+                         "(1, 1, 'reply', 'wants a call')")
+    page = env.get("/results").text
+    assert "Reply today" in page and "wants a call" in page
+    env.post("/companies/1/answered")
+    assert "Answered" in env.get("/results").text

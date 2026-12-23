@@ -144,12 +144,45 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         except (StrategyError, FileNotFoundError, yaml.YAMLError):
             return None
 
+    def groq_left(s, now: datetime) -> int | None:
+        """Groq tokens left in the rolling 24 hours (the same count llm.Limiter uses), or None
+        when no step uses Groq. Reads the shared usage file; never creates it."""
+        if "groq" not in (s.llm_provider, s.scout_provider, s.writer_provider, s.checker_provider):
+            return None
+        used = 0
+        if Path(s.usage_db_path).exists():
+            u = llm.usage_db(s.usage_db_path)
+            try:
+                used = u.execute("SELECT COALESCE(SUM(tokens), 0) FROM llm_usage WHERE provider = "
+                                 "'groq' AND at > ?", (now.timestamp() - 86_400,)).fetchone()[0]
+            finally:
+                u.close()
+        return max(s.groq_tpd - used, 0)
+
+    def todo_count(v) -> int:
+        if isinstance(v, dict):
+            return sum(todo_count(x) for x in v.values())
+        if isinstance(v, (list, tuple)):
+            return sum(todo_count(x) for x in v)
+        return int(_todo(v))
+
     def page(request: Request, conn, name: str, active: str = "", status_code: int = 200,
              **data) -> HTMLResponse:
-        s = get_settings()
+        """Every full page and the pause bar get the top-bar numbers and the sidebar counts."""
+        s, now = get_settings(), clock()
+        rep = data.pop("rep", None) or status.report(conn, s, now, version_of())
+        try:
+            todos = todo_count(load_profile(paths.profile))
+        except (FileNotFoundError, yaml.YAMLError):
+            todos = 0
+        nav = {"home": len(rep["reply_today"]) + len(rep["stuck"]),
+               "review": rep["mails"].get("passed", 0), "companies": sum(rep["stages"].values()),
+               "profile": todos, "results": rep["rates"]["sent"]}
+        top = {"sent_today": rep["sent_today"], "limit": rep["limit"], "groq_left": groq_left(s, now)}
         return templates.TemplateResponse(request, name, {
             "active": active, "mode": s.mode, "pause": db.pause_reason(conn, s),
-            "env_pause": s.pause, **data}, status_code=status_code)
+            "env_pause": s.pause, "rep": rep, "nav": nav, "top": top, **data},
+            status_code=status_code)
 
     def msg(request, text: str, bad: bool = False) -> HTMLResponse:
         return templates.TemplateResponse(request, "_msg.html", {"text": text, "bad": bad})
@@ -190,7 +223,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 fields = []
             keys = {k: getattr(s, k) is not None for k in KEY_FIELDS}     # set / missing only
             keys["gmail_login"] = Path(s.gmail_token_file).exists()
-            return page(request, conn, "home.html", "home", rep=rep, keys=keys,
+            return page(request, conn, "home.html", "home", title="Home", rep=rep, keys=keys,
                         fields=fields, summary=run.summary(conn), run=state.run,
                         refresh=state.refresh,
                         lock=paths.lock.exists(), pending=state.pending is not None)
@@ -258,20 +291,42 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     # ------------------------------------------------------------ Review mails
     def review_ctx(conn, n: int = 0, note: str | None = None, bad=False,
-                   edit_id: int | None = None) -> dict:
+                   edit_id: int | None = None, show_id: int | None = None) -> dict:
         items = approve.queue(conn)
         n = min(max(n, 0), max(len(items) - 1, 0))
         m = items[n] if items else None
+        if show_id is not None:                      # show this mail again (after an edit)
+            m = approve.load(conn, show_id) or m
+            n = next((i for i, x in enumerate(items) if x["id"] == m["id"]), n) if m else n
         if edit_id is not None:
             m = approve.load(conn, edit_id) or m
         facts, used = approve.facts_of(conn, m) if m else ([], None)
+        info = {}
         if m:
             m["red"] = [w for w in m["warning_list"] if w.startswith("RED")]
+            m["warning_list"] = m["red"] + [w for w in m["warning_list"] if w not in m["red"]]
+            info = proof_of(conn, m)
         approved = [approve.load(conn, r["id"]) for r in conn.execute(
             "SELECT id FROM mails WHERE status = 'approved' ORDER BY id")]
         return {"m": m, "n": n, "total": len(items), "facts": facts, "used": used, "note": note,
-                "bad": bad, "editing": edit_id is not None, "approved": approved,
+                "bad": bad, "editing": edit_id is not None, "approved": approved, "info": info,
                 "edit_text": approve.edit_text(m) if m and edit_id is not None else ""}
+
+    def proof_of(conn, m: dict) -> dict:
+        """The field, project and pitch sentence behind a mail (shown in the proof panel)."""
+        def loads(text):
+            try:
+                return json.loads(text or "null")
+            except ValueError:
+                return None
+        scout = loads(conn.execute("SELECT scout_json FROM companies WHERE id = ?",
+                                   (m["company_id"],)).fetchone()[0])
+        scout = scout if isinstance(scout, dict) else {}
+        claims = loads(m["claims_json"])
+        pitch = next((p.get("text") for p in claims if isinstance(p, dict)
+                      and p.get("part") in ("my_pitch", "pitch")), None) if isinstance(claims, list) else None
+        return {"field": scout.get("best_field"), "project": scout.get("best_project"),
+                "why": scout.get("match_reason"), "pitch": pitch}
 
     def review_panel(request: Request, conn, *a, **kw):
         return templates.TemplateResponse(request, "_review.html", review_ctx(conn, *a, **kw))
@@ -280,20 +335,29 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     async def review(request: Request, n: int = 0):
         conn = conn_of()
         try:
-            return page(request, conn, "review.html", "review", **review_ctx(conn, n))
+            return page(request, conn, "review.html", "review", title="Review mails",
+                        **review_ctx(conn, n))
         finally:
             conn.close()
 
-    async def _act(request: Request, mail_id: int, fn: Callable, ok: str, edit_back=False):
+    async def _act(request: Request, mail_id: int, fn: Callable, ok: str, edit_back=False,
+                   stay=False):
+        """After approve or reject the mail leaves the queue, so the same position (?n=) is the
+        next mail. After an edit the same mail is shown again, with its new warnings."""
         conn = conn_of()
         try:
             note, bad = ok, False
             try:
+                n = int(request.query_params.get("n", 0))
+            except ValueError:
+                n = 0
+            try:
                 note = fn(conn, await request.form()) or ok
             except (approve.Refused, ValueError) as e:
                 note, bad = str(e), True
-            return review_panel(request, conn, 0, note, bad,
-                                edit_id=mail_id if (bad and edit_back) else None)
+            return review_panel(request, conn, n, note, bad,
+                                edit_id=mail_id if (bad and edit_back) else None,
+                                show_id=mail_id if (stay and not bad) or (bad and not edit_back) else None)
         finally:
             conn.close()
 
@@ -310,10 +374,10 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             c, mail_id, str(f.get("reason", ""))), "Rejected.")
 
     @app.get("/review/{mail_id}/edit")
-    async def edit_form(request: Request, mail_id: int):
+    async def edit_form(request: Request, mail_id: int, n: int = 0):
         conn = conn_of()
         try:
-            return review_panel(request, conn, 0, edit_id=mail_id)
+            return review_panel(request, conn, n, edit_id=mail_id)
         finally:
             conn.close()
 
@@ -324,24 +388,54 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             res = approve.apply_edit(conn, mail_id, subject, body, links_of())
             return ("Changed: approval removed, code checks run again. It needs A again."
                     if res["changed"] else "No change.")
-        return await _act(request, mail_id, go, "Changed.", edit_back=True)
+        return await _act(request, mail_id, go, "Changed.", edit_back=True, stay=True)
 
     # ------------------------------------------------------------ Companies
+    def _scout(row) -> dict:
+        try:
+            d = json.loads(row["scout_json"] or "null")
+        except ValueError:
+            d = None
+        return d if isinstance(d, dict) else {}
+
     @app.get("/companies", response_class=HTMLResponse)
     async def companies(request: Request, q: str = "", stage: str = ""):
         conn = conn_of()
         try:
-            rows = conn.execute(
-                "SELECT c.*, (SELECT COUNT(*) FROM pages p WHERE p.company_id = c.id) AS n_pages "
-                "FROM companies c WHERE (? = '' OR c.stage = ?) AND (? = '' OR c.name LIKE ? "
-                "OR c.domain LIKE ?) ORDER BY c.id DESC LIMIT 200",
-                (stage, stage, q, f"%{q}%", f"%{q}%")).fetchall()
-            sentences = {r["id"]: conn.execute(
-                "SELECT url, text FROM sentences WHERE company_id = ? ORDER BY score DESC LIMIT 5",
-                (r["id"],)).fetchall() for r in rows}
-            return page(request, conn, "companies.html", "companies", rows=rows, q=q, stage=stage,
-                        sentences=sentences, stages=run.STAGES, to_stages=sorted(db.RELEASE_TO),
-                        note=None)
+            rows = []
+            for r in conn.execute(
+                    "SELECT c.*, k.name AS contact_name, k.email AS contact_email FROM companies c "
+                    "LEFT JOIN contacts k ON k.id = (SELECT id FROM contacts WHERE company_id = c.id "
+                    "ORDER BY rank LIMIT 1) WHERE (? = '' OR c.stage = ?) AND (? = '' OR c.name "
+                    "LIKE ? OR c.domain LIKE ?) ORDER BY c.id DESC LIMIT 200",
+                    (stage, stage, q, f"%{q}%", f"%{q}%")):
+                sc = _scout(r)
+                rows.append({**dict(r), "field": sc.get("best_field"),
+                             "why": r["reason"] or sc.get("match_reason")})
+            return page(request, conn, "companies.html", "companies", title="Companies",
+                        rows=rows, q=q, stage=stage, stages=run.STAGES)
+        finally:
+            conn.close()
+
+    @app.get("/companies/{cid}/panel", response_class=HTMLResponse)
+    async def company_panel(request: Request, cid: int):
+        conn = conn_of()
+        try:
+            c = conn.execute("SELECT * FROM companies WHERE id = ?", (cid,)).fetchone()
+            if c is None:
+                return msg(request, "That company was not found.", True)
+            q = lambda sql: conn.execute(sql, (cid,)).fetchall()      # noqa: E731
+            return templates.TemplateResponse(request, "_company.html", {
+                "c": c, "field": _scout(c).get("best_field"), "n_pages": q(
+                    "SELECT COUNT(*) FROM pages WHERE company_id = ?")[0][0],
+                "contacts": q("SELECT name, role, email, source_url FROM contacts WHERE company_id "
+                              "= ? ORDER BY rank"),
+                "sentences": q("SELECT url, text FROM sentences WHERE company_id = ? ORDER BY "
+                               "score DESC LIMIT 5"),
+                "facts": q("SELECT quote, url FROM facts WHERE company_id = ?"),
+                "mails": q("SELECT m.id, m.kind, m.status, m.subject, m.body FROM mails m JOIN "
+                           "contacts k ON k.id = m.contact_id WHERE k.company_id = ? ORDER BY m.id"),
+                "to_stages": sorted(db.RELEASE_TO)})
         finally:
             conn.close()
 
@@ -405,7 +499,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 data = load_profile(paths.profile)
             except (FileNotFoundError, yaml.YAMLError) as e:
                 data = {"problem": f"{type(e).__name__}"}
-            return page(request, conn, "profile.html", "profile", data=data,
+            return page(request, conn, "profile.html", "profile", title="My profile", data=data,
                         todo=_todo)
         finally:
             conn.close()
@@ -418,7 +512,13 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             tokens = conn.execute(
                 "SELECT agent, COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS i, "
                 "COALESCE(SUM(output_tokens), 0) AS o FROM llm_calls GROUP BY agent").fetchall()
-            return page(request, conn, "results.html", "results", rep=rep, tokens=tokens)
+            replies = conn.execute(
+                "SELECT e.company_id, c.name AS company, e.type, e.at, e.note FROM events e JOIN "
+                "companies c ON c.id = e.company_id WHERE e.type IN ('reply', 'no') "
+                "ORDER BY e.at DESC, e.id DESC LIMIT 50").fetchall()
+            waiting = {r["company_id"] for r in rep["reply_today"]}
+            return page(request, conn, "results.html", "results", title="Results", rep=rep,
+                        tokens=tokens, replies=replies, waiting=waiting)
         finally:
             conn.close()
 

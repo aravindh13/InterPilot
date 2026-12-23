@@ -27,7 +27,7 @@
   </div>
   {% endif %}
   <p class="note-strategy"><small>The new strategy is made after you Save and say Yes to the refresh (step 1 of 4), so it is built from the profile you actually saved.</small></p>
-  <button class="good big">Save the ticked changes</button>
+  <button class="good big" hx-disabled-elt="this">Save the ticked changes</button>
   <div id="save-msg"></div>
 </form>
 {% elif saved %}
@@ -46,7 +46,7 @@
   {% include "_refresh.html" %}
 </div>
 {% else %}
-<p class="card">No resume is waiting. Upload one on <a href="/">Home</a>.</p>
+<div class="card empty"><h2>No resume is waiting.</h2><p>Upload a PDF on Home. You will compare it with your profile here before anything is saved.</p><a class="btn good" href="/">Go to Home</a></div>
 {% endif %}
 {% if can_undo %}
 <form hx-post="/resume/undo" hx-target="#undo-msg" hx-swap="innerHTML" hx-confirm="Put back the profile from before the last save?">

@@ -1,0 +1,48 @@
+<div class="panel-head">
+  <div>
+    <h2>{{ c.name }}</h2>
+    <small>#{{ c.id }} · <span class="chip {{ 'held' if c.stage == 'held' else '' }}">{{ c.stage }}</span>{% if c.score is not none %} · score {{ c.score }}/10{% endif %} · {{ n_pages }} pages read</small>
+  </div>
+  <button type="button" class="small ghost" data-close-panel aria-label="Close details">Close</button>
+</div>
+<p>{% if c.website is http %}<a href="{{ c.website }}" rel="noopener noreferrer" target="_blank">{{ c.website }}</a>{% else %}{{ c.website or c.domain or '-' }}{% endif %}</p>
+{% if c.reason %}<p class="{{ 'yellow' if c.stage == 'held' }}">{{ c.reason }}</p>{% endif %}
+{% if field %}<p><small>Best field: <b>{{ field }}</b></small></p>{% endif %}
+
+<h3>Contact</h3>
+{% for k in contacts %}
+  <p>{{ k.name or '' }}{% if k.role %} ({{ k.role }}){% endif %} &lt;{{ k.email }}&gt;<br>
+  <small>source: {% if k.source_url is http %}<a href="{{ k.source_url }}" rel="noopener noreferrer" target="_blank">{{ k.source_url }}</a>{% else %}{{ k.source_url }}{% endif %}</small></p>
+{% else %}<p class="mute">No contact found yet.</p>{% endfor %}
+
+<h3>Sentences from its pages ({{ sentences | length }})</h3>
+{% for s in sentences %}<p class="site-text">{{ s.text }} <small>({{ s.url }})</small></p>
+{% else %}<p class="mute">No sentences saved yet. They appear after the site is read.</p>{% endfor %}
+
+<h3>Facts ({{ facts | length }})</h3>
+{% for f in facts %}<blockquote class="quote">"{{ f.quote }}"<cite>{% if f.url is http %}<a href="{{ f.url }}" rel="noopener noreferrer" target="_blank">{{ f.url }}</a>{% else %}{{ f.url }}{% endif %}</cite></blockquote>
+{% else %}<p class="mute">No facts yet. A mail needs a fact with a quote and a page.</p>{% endfor %}
+
+<h3>Mail</h3>
+{% for m in mails %}
+  <details {{ 'open' if loop.first }}><summary>{{ m.kind }} mail {{ m.id }} <span class="chip">{{ m.status }}</span></summary>
+    <p><b>{{ m.subject }}</b></p><pre class="mail">{{ m.body }}</pre></details>
+{% else %}<p class="mute">No mail written yet.</p>{% endfor %}
+
+<h3>Actions</h3>
+{% if c.stage == 'held' %}
+  <form class="row" hx-post="/companies/{{ c.id }}/release" hx-target="#res{{ c.id }}" hx-swap="innerHTML" hx-disabled-elt="find button">
+    <label class="sr-only" for="rel-to">Move it to stage</label>
+    <select id="rel-to" name="to_stage">{% for s in to_stages %}<option>{{ s }}</option>{% endfor %}</select>
+    <label class="sr-only" for="rel-note">Why release it?</label>
+    <input id="rel-note" name="note" placeholder="Why release it? (needed)" required>
+    <button class="good">Release</button>
+  </form>
+{% endif %}
+<div class="row">
+  {% for kind in ['reply', 'no', 'bounce'] %}
+    <form hx-post="/companies/{{ c.id }}/mark" hx-target="#res{{ c.id }}" hx-swap="innerHTML" hx-disabled-elt="find button" hx-confirm="Mark company {{ c.id }} as {{ kind }}? Its unsent mails will be cancelled.">
+      <input type="hidden" name="kind" value="{{ kind }}"><button class="small">Mark {{ kind }}</button></form>
+  {% endfor %}
+</div>
+<div id="res{{ c.id }}" aria-live="polite"></div>

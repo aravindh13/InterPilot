@@ -1,39 +1,45 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>Companies</h1>
-<form class="row" method="get" action="/companies">
-  <input name="q" value="{{ q }}" placeholder="Search name or domain">
-  <select name="stage"><option value="">all stages</option>
-    {% for s in stages %}<option value="{{ s }}" {{ 'selected' if s == stage }}>{{ s }}</option>{% endfor %}</select>
-  <button>Search</button>
+<form class="toolbar" method="get" action="/companies" role="search">
+  <label class="field grow">Search name or domain
+    <input type="search" name="q" value="{{ q }}" placeholder="for example: acme"></label>
+  <label class="field">Stage
+    <select name="stage"><option value="">All stages</option>
+      {% for s in stages %}<option value="{{ s }}" {{ 'selected' if s == stage }}>{{ s }}</option>{% endfor %}</select></label>
+  <button class="good">Search</button>
+  {% if q or stage %}<a class="btn" href="/companies">Clear</a>{% endif %}
 </form>
-<p><small>{{ rows | length }} shown (newest first, at most 200).</small></p>
-{% for c in rows %}
-<div class="card" id="co{{ c.id }}">
-  <h3>#{{ c.id }} {{ c.name }} <small>{{ c.stage }}{% if c.score is not none %} · score {{ c.score }}/10{% endif %} · {{ c.n_pages }} pages</small></h3>
-  <p><small>{% if c.website is http %}<a href="{{ c.website }}" rel="noopener noreferrer" target="_blank">{{ c.website }}</a>{% else %}{{ c.website or c.domain or '-' }}{% endif %}</small></p>
-  {% if c.reason %}<p class="{{ 'err' if c.stage == 'held' }}">{{ c.reason }}</p>{% endif %}
-  {% if sentences[c.id] %}
-  <details><summary>Sentences ({{ sentences[c.id] | length }})</summary>
-    <ul>{% for s in sentences[c.id] %}<li class="site-text">{{ s.text }} <small>({{ s.url }})</small></li>{% endfor %}</ul>
-  </details>
+<p><small>{{ rows | length }} shown (newest first, at most 200). Click a company to see its sentences, facts and mail.</small></p>
+<div class="split">
+  <div>
+  {% if rows %}
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th scope="col">Company</th><th scope="col">Stage</th><th scope="col" class="num">Score</th><th scope="col">Field</th><th scope="col">Contact</th><th scope="col">Reason</th></tr></thead>
+        <tbody>
+        {% for c in rows %}
+          <tr class="pick" id="co{{ c.id }}" hx-get="/companies/{{ c.id }}/panel" hx-target="#panel" hx-swap="innerHTML" hx-trigger="click">
+            <td><button type="button" class="name" aria-label="Open {{ c.name }}">{{ c.name }}</button><br><small>#{{ c.id }} · {{ c.domain or '-' }}</small></td>
+            <td><span class="chip {{ 'held' if c.stage == 'held' else ('bad' if c.stage == 'dropped' else ('ok' if c.stage in ['written', 'done'] else '')) }}">{{ c.stage }}</span>
+              {% if c.stage == 'held' %}<button type="button" class="small" aria-label="Release {{ c.name }}">Release…</button>{% endif %}</td>
+            <td class="num">{% if c.score is not none %}{{ c.score }}/10{% else %}-{% endif %}</td>
+            <td>{{ c.field or '-' }}</td>
+            <td class="clip">{% if c.contact_email %}{{ c.contact_name or c.contact_email }}{% else %}-{% endif %}</td>
+            <td class="clip {{ 'yellow' if c.stage == 'held' }}" title="{{ c.why or '' }}">{{ c.why or '-' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="card empty">
+      <h2>No companies match.</h2>
+      <p>{% if q or stage %}Try a shorter search or choose "All stages".{% else %}There are no companies yet. Press <b>Run today</b> on Home to find some.{% endif %}</p>
+      {% if q or stage %}<a class="btn" href="/companies">Clear the search</a>{% else %}<a class="btn good" href="/">Go to Home</a>{% endif %}
+    </div>
   {% endif %}
-  <div class="row">
-  {% if c.stage == 'held' %}
-    <form class="row" hx-post="/companies/{{ c.id }}/release" hx-target="#res{{ c.id }}" hx-swap="innerHTML">
-      <select name="to_stage">{% for s in to_stages %}<option>{{ s }}</option>{% endfor %}</select>
-      <input name="note" placeholder="Why release it?" required>
-      <button>Release</button>
-    </form>
-  {% endif %}
-  {% for kind in ['reply', 'no', 'bounce'] %}
-    <form hx-post="/companies/{{ c.id }}/mark" hx-target="#res{{ c.id }}" hx-swap="innerHTML" hx-confirm="Mark company {{ c.id }} as {{ kind }}? Its unsent mails will be cancelled.">
-      <input type="hidden" name="kind" value="{{ kind }}"><button class="small">mark {{ kind }}</button></form>
-  {% endfor %}
   </div>
-  <div id="res{{ c.id }}"></div>
+  <aside id="panel" class="panel" aria-label="Company details"></aside>
 </div>
-{% else %}
-<p class="card">No companies match.</p>
-{% endfor %}
 {% endblock %}

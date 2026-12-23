@@ -37,7 +37,7 @@ function show(el) {
     el.prepend(svg);
     try {
       orb = mountOrb(svg, { size: Number(el.dataset.size) || 24, ...LOOKS[step] });
-      if (step === "paused") orb.pause();
+      if (step === "paused" || matchMedia("(prefers-reduced-motion: reduce)").matches) orb.pause();
     } catch (e) {
       svg.remove(); // the text is enough
     }

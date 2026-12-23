@@ -1,22 +1,27 @@
 {% set refreshing = run.running and refresh.step in ['strategy', 'sentences', 'scores', 'mails'] %}
 <div id="run" hx-get="/run/status" hx-trigger="every 2s" hx-swap="outerHTML">
-  {% if refreshing %}
-    <span class="orb-status" data-step="refresh">Refreshing after the new resume: {{ refresh.step }}</span>
-  {% else %}
-    <span class="orb-status" data-step="{{ run.step }}">{{ run.text() }}</span>
+  <div class="run-step">
+    {% if refreshing %}
+      <span class="orb-status" data-size="40" data-step="refresh">Refreshing after the new resume: {{ refresh.step }}</span>
+    {% else %}
+      <span class="orb-status" data-size="40" data-step="{{ run.step }}">{{ run.text() }}</span>
+    {% endif %}
+  </div>
+  {% if run.running and run.total and not refreshing %}
+    <progress value="{{ run.done }}" max="{{ run.total }}" aria-label="Companies done in this step">{{ run.done }} of {{ run.total }}</progress>
   {% endif %}
   {% if run.step in ['scout', 'contact', 'write', 'read', 'clean', 'find'] and run.running %}
     <small>held so far: {{ run.held }}</small>
   {% endif %}
   <div class="row">
     {% if run.running %}
-      <button hx-post="/run/stop" hx-target="#run" hx-swap="outerHTML">Stop (after this company)</button>
+      <button class="big" hx-post="/run/stop" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Stop (after this company)</button>
     {% else %}
-      <button class="good" hx-post="/run" hx-target="#run" hx-swap="outerHTML">Run today</button>
+      <button class="good big" hx-post="/run" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Run today</button>
       <small>Ends at mails ready for review. It never sends.</small>
     {% endif %}
   </div>
-  {% if note %}<p class="err">{{ note }}</p>{% endif %}
+  {% if note %}<p class="err" role="alert">{{ note }}</p>{% endif %}
   {% if run.last_error %}<p class="err">Last error: {{ run.last_error }}</p>{% endif %}
   {% if lock and not run.running %}<p class="err">out/run.lock exists: a terminal run may be going. If none is, delete the file.</p>{% endif %}
 </div>

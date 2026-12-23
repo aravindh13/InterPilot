@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% macro show(v, key='') %}
   {% if v is mapping %}
-    <dl>{% for k, x in v.items() %}
+    <dl class="tree">{% for k, x in v.items() %}
       <dt class="{{ 'target' if k == 'target_not_achieved' }}">{{ k }}{% if k == 'target_not_achieved' %} <span class="tag">not achieved, never used in mails</span>{% endif %}</dt>
       <dd>{{ show(x, k) }}</dd>{% endfor %}</dl>
   {% elif v is iterable and v is not string %}
