@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>Companies</h1>
+<p class="lead">Every company found so far. Open one to see its sentences, facts and mail.</p>
 <form class="toolbar" method="get" action="/companies" role="search">
   <label class="field grow">Search name or domain
     <input type="search" name="q" value="{{ q }}" placeholder="for example: acme"></label>
@@ -10,7 +11,7 @@
   <button class="good">Search</button>
   {% if q or stage %}<a class="btn" href="/companies">Clear</a>{% endif %}
 </form>
-<p><small>{{ rows | length }} shown (newest first, at most 200). Click a company to see its sentences, facts and mail.</small></p>
+<p><small>{{ rows | length }} shown, newest first, at most 200</small></p>
 <div class="split">
   <div>
   {% if rows %}
@@ -20,7 +21,7 @@
         <tbody>
         {% for c in rows %}
           <tr class="pick" id="co{{ c.id }}" hx-get="/companies/{{ c.id }}/panel" hx-target="#panel" hx-swap="innerHTML" hx-trigger="click">
-            <td><button type="button" class="name" aria-label="Open {{ c.name }}">{{ c.name }}</button><br><small>#{{ c.id }} · {{ c.domain or '-' }}</small></td>
+            <td><button type="button" class="name" aria-label="Open {{ c.name }}">{{ c.name }}</button><small class="sub">#{{ c.id }} · {{ c.domain or '-' }}</small></td>
             <td><span class="chip {{ 'held' if c.stage == 'held' else ('bad' if c.stage == 'dropped' else ('ok' if c.stage in ['written', 'done'] else '')) }}">{{ c.stage }}</span>
               {% if c.stage == 'held' %}<button type="button" class="small" aria-label="Release {{ c.name }}">Release…</button>{% endif %}</td>
             <td class="num">{% if c.score is not none %}{{ c.score }}/10{% else %}-{% endif %}</td>

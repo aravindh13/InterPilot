@@ -12,11 +12,11 @@
   <div class="review-head">
     <div>
       <h2>{{ m.company }}</h2>
-      <small>mail {{ m.id }} · company score {{ m.score }}/10 · status {{ m.status }}</small>
+      <small>mail {{ m.id }} · company score {{ m.score }}/10 · {{ m.status }}</small>
     </div>
     {% if in_queue %}
     <div class="review-pos" aria-label="Mail {{ n + 1 }} of {{ total }}">
-      {{ n + 1 }} of {{ total }}
+      <span>{{ n + 1 }} of {{ total }}</span>
       <progress value="{{ n + 1 }}" max="{{ total }}">{{ n + 1 }} of {{ total }}</progress>
     </div>
     {% endif %}

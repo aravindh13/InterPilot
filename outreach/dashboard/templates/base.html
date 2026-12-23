@@ -16,7 +16,7 @@
 <a class="skip" href="#main">Skip to the page</a>
 {% macro item(key, href, label, count, hot) %}
   <a href="{{ href }}"{% if active == key %} aria-current="page"{% endif %}>
-    <span class="navlabel"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ caller() }}</svg> {{ label }}</span>
+    <span class="navlabel"><svg class="ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ caller() }}</svg>{{ label }}</span>
     <span class="badge{{ ' hot' if hot and count }}" aria-label="{{ count }} {{ 'to look at' if hot else 'in total' }}">{{ count }}</span>
   </a>
 {% endmacro %}
@@ -24,6 +24,7 @@
   <aside class="side">
     <div class="brand"><span class="brand-mark" aria-hidden="true">IP</span> InternPilot</div>
     <nav class="nav" aria-label="Screens">
+      <span class="nav-group">Workspace</span>
       {% call item('home', '/', 'Home', nav.home, true) %}<path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/>{% endcall %}
       {% call item('review', '/review', 'Review mails', nav.review, true) %}<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>{% endcall %}
       {% call item('companies', '/companies', 'Companies', nav.companies, false) %}<path d="M4 21V7l8-4 8 4v14"/><path d="M9 21v-6h6v6"/>{% endcall %}

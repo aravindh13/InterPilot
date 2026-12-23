@@ -1,5 +1,5 @@
 <header id="pausebar" class="topbar{{ ' paused' if pause }}">
-  <span class="mode-chip" title="Changed only in .env">MODE: <b>{{ mode }}</b> <small>(read-only)</small></span>
+  <div class="stat-inline" title="Read-only here. Changed only in .env"><span class="k">Read-only</span><span class="v mode">MODE: <b>{{ mode }}</b></span></div>
   <div class="stat-inline"><span class="k">Sent today</span><span class="v">{{ top.sent_today }} of {{ top.limit }}</span></div>
   <div class="stat-inline"><span class="k">Groq tokens left today</span>
     <span class="v">{% if top.groq_left is none %}n/a{% else %}{{ '{:,}'.format(top.groq_left) }}{% endif %}</span></div>
@@ -13,7 +13,6 @@
               hx-confirm="It was paused because: {{ pause }}. Are you sure you want to unpause?">Unpause</button>
     {% endif %}
   {% else %}
-    <span class="mute">Not paused</span>
     <button class="danger" hx-post="/pause" hx-target="#pausebar" hx-swap="outerHTML" hx-disabled-elt="this"
             aria-label="PAUSE: stop all sending and runs now">PAUSE</button>
   {% endif %}

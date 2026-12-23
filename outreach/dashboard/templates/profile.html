@@ -2,7 +2,7 @@
 {% macro show(v, key='') %}
   {% if v is mapping %}
     <dl class="tree">{% for k, x in v.items() %}
-      <dt class="{{ 'target' if k == 'target_not_achieved' }}">{{ k }}{% if k == 'target_not_achieved' %} <span class="tag">not achieved, never used in mails</span>{% endif %}</dt>
+      <dt class="{{ 'target' if k == 'target_not_achieved' }}">{{ k | replace('_', ' ') }}{% if k == 'target_not_achieved' %} <span class="tag">not achieved, never used in mails</span>{% endif %}</dt>
       <dd>{{ show(x, k) }}</dd>{% endfor %}</dl>
   {% elif v is iterable and v is not string %}
     {% if v and v[0] is mapping %}<ul>{% for x in v %}<li>{{ show(x) }}</li>{% endfor %}</ul>
@@ -12,6 +12,6 @@
 {% endmacro %}
 {% block body %}
 <h1>My profile</h1>
-<p class="card">This is <span class="mono">private/profile.yaml</span>, read only. Edit the file in your editor, or upload a new resume on Home. <span class="todo">TODO</span> fields are missing facts: mails never use them.</p>
-<div class="card">{{ show(data) }}</div>
+<p class="lead">This is <span class="mono">private/profile.yaml</span>, read only. Edit the file in your editor, or upload a new resume on Home. <span class="todo">TODO</span> fields are missing facts: mails never use them.</p>
+<div class="card profile">{{ show(data) }}</div>
 {% endblock %}

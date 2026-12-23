@@ -18,7 +18,6 @@
       <button class="big" hx-post="/run/stop" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Stop (after this company)</button>
     {% else %}
       <button class="good big" hx-post="/run" hx-target="#run" hx-swap="outerHTML" hx-disabled-elt="this">Run today</button>
-      <small>Ends at mails ready for review. It never sends.</small>
     {% endif %}
   </div>
   {% if note %}<p class="err" role="alert">{{ note }}</p>{% endif %}

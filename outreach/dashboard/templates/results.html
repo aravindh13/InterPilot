@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block body %}
 <h1>Results</h1>
+<p class="lead">What was sent, who answered, and how the mails are doing.</p>
 <div class="stats">
   <div class="card stat"><span class="label">Sent in total</span><span class="value">{{ rep.rates.sent }}</span><small>{{ rep.sent_today }} of {{ rep.limit }} today</small></div>
   <div class="card stat {{ 'hot' if rep.rates.replies }}"><span class="label">Replies</span><span class="value">{{ rep.rates.replies }}</span><small>a reply or a "no"</small></div>
@@ -34,21 +35,19 @@
 </section>
 
 <div class="grid">
-  <section class="card" aria-labelledby="m-h"><h2 id="m-h">Mails</h2>
+  <section class="card" aria-labelledby="s-h"><h2 id="s-h">Mails per status</h2>
+    <table class="tight">{% for k, v in rep.mails.items() | sort %}<tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>{% else %}<tr><td class="mute">No mails yet: press Run today on Home.</td></tr>{% endfor %}</table>
+  </section>
+  <section class="card" aria-labelledby="m-h"><h2 id="m-h">Mail quality</h2>
     <table class="tight">
-      <tr><td>Bounce rate</td><td class="num">{{ '%.0f' | format(rep.rates.bounce_rate * 100) }}% ({{ rep.rates.bounces }})</td></tr>
-      <tr><td>Reply rate</td><td class="num">{{ '%.0f' | format(rep.rates.reply_rate * 100) }}% ({{ rep.rates.replies }} replies or no)</td></tr>
-      <tr><td>Fixed by hand in the first {{ rep.fixed_by_hand.of }}</td><td class="num">{{ rep.fixed_by_hand.fixed }} of {{ rep.fixed_by_hand.of }}</td></tr>
-      <tr><td>Sent today</td><td class="num">{{ rep.sent_today }} of {{ rep.limit }}</td></tr>
+      <tr><td>Fixed by hand, first {{ rep.fixed_by_hand.of }}</td><td class="num">{{ rep.fixed_by_hand.fixed }} of {{ rep.fixed_by_hand.of }}</td></tr>
+      <tr><td>RED warnings, not yet sent</td><td class="num {{ 'redw' if rep.warnings.red }}">{{ rep.warnings.red }}</td></tr>
+      <tr><td>Yellow warnings, not yet sent</td><td class="num {{ 'yellow' if rep.warnings.yellow }}">{{ rep.warnings.yellow }}</td></tr>
     </table>
     <p><small>Move on only if 2 or fewer of the first 20 mails needed fixing.</small></p>
   </section>
-  <section class="card" aria-labelledby="s-h"><h2 id="s-h">Mails per status</h2>
-    <table class="tight">{% for k, v in rep.mails.items() | sort %}<tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>{% else %}<tr><td class="mute">No mails yet: press Run today on Home.</td></tr>{% endfor %}</table>
-    <p>Warnings on passed / approved mails: <span class="redw">{{ rep.warnings.red }} RED</span>, <span class="yellow">{{ rep.warnings.yellow }} yellow</span></p>
-  </section>
   <section class="card" aria-labelledby="t-h"><h2 id="t-h">AI tokens</h2>
-    <table class="tight"><thead><tr><th>agent</th><th class="num">calls</th><th class="num">in</th><th class="num">out</th></tr></thead>
+    <table class="tight"><thead><tr><th>Agent</th><th class="num">Calls</th><th class="num">In</th><th class="num">Out</th></tr></thead>
     {% for t in tokens %}<tr><td>{{ t.agent }}</td><td class="num">{{ t.calls }}</td><td class="num">{{ t.i }}</td><td class="num">{{ t.o }}</td></tr>{% else %}<tr><td colspan="4" class="mute">No AI calls yet.</td></tr>{% endfor %}</table>
   </section>
 </div>

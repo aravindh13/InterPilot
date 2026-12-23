@@ -3,59 +3,61 @@
 <h1>Home</h1>
 
 <section class="card runcard" aria-labelledby="run-h">
-  <div>
-    <h2 id="run-h">Run today</h2>
-    <p class="mute">Finds, reads and scores companies, then writes the mails. It ends at mails ready for review and never sends.</p>
-  </div>
+  <h2 id="run-h">Run today</h2>
+  <p class="lead">Finds, reads and scores companies, then writes the mails. It stops at mails ready for review and never sends.</p>
   {% include "_run.html" %}
 </section>
 
-<div class="nextstep" role="note"><span class="k">Next step</span><span>{{ rep.next[0] }}</span></div>
-{% if rep.next | length > 1 %}
-<details class="quiet"><summary>{{ rep.next | length - 1 }} more thing{{ 's' if rep.next | length > 2 }} to do</summary>
-  <ul>{% for t in rep.next[1:] %}<li>{{ t }}</li>{% endfor %}</ul>
-</details>
-{% endif %}
-
 <div class="stats">
-  <a class="card stat {{ 'hot' if rep.mails.get('passed', 0) }}" href="/review">
+  <a class="card stat" href="/review">
     <span class="label">To review</span>
     <span class="value">{{ rep.mails.get('passed', 0) }}</span>
-    <small>Mails ready for review: <b>{{ rep.mails.get('passed', 0) }}</b> · approved: <b>{{ rep.mails.get('approved', 0) }}</b></small>
+    <small>Mails ready for review: <b>{{ rep.mails.get('passed', 0) }}</b></small>
+    <small>Approved: <b>{{ rep.mails.get('approved', 0) }}</b></small>
   </a>
   <div class="card stat">
     <span class="label">Sent today</span>
     <span class="value">{{ rep.sent_today }} <small>of {{ rep.limit }}</small></span>
-    <small>Today's limit. The dashboard approves mails; it never sends.</small>
+    <small>Daily limit. The dashboard approves mails, it never sends them.</small>
   </div>
-  <div class="card stat {{ 'warn' if rep.reply_today or rep.stuck }}">
+  <div class="card stat {{ 'hot' if rep.reply_today }}">
     <span class="label">Replies to answer</span>
     <span class="value">{{ rep.reply_today | length }}</span>
-    {% for a in rep.reply_today %}
-      <p class="alertline" id="reply{{ a.company_id }}"><span><b>{{ a.company }}</b> wrote back ({{ a.at[:10] }}). Read it in Gmail and answer it yourself.</span>
-        <button class="small" hx-post="/companies/{{ a.company_id }}/answered" hx-target="#reply{{ a.company_id }}" hx-swap="innerHTML" hx-disabled-elt="this">I answered</button></p>
-    {% else %}
-      <small>No reply is waiting for you.</small>
-    {% endfor %}
-    {% for s in rep.stuck %}
-      <p class="alertline" id="stuck{{ s.id }}"><span>Stuck mail {{ s.id }} to {{ s.email }} ({{ s.company }}): look in your Gmail Sent folder.</span>
-        <button class="small" hx-post="/mails/{{ s.id }}/stuck" hx-vals='{"result": "was-sent"}' hx-target="#stuck{{ s.id }}" hx-swap="innerHTML" hx-disabled-elt="this">It was sent</button>
-        <button class="small" hx-post="/mails/{{ s.id }}/stuck" hx-vals='{"result": "not-sent"}' hx-target="#stuck{{ s.id }}" hx-swap="innerHTML" hx-disabled-elt="this">It was not sent</button></p>
-    {% endfor %}
+    <small>{{ 'Answer in Gmail, then mark it below.' if rep.reply_today else 'No reply is waiting for you.' }}</small>
   </div>
   <div class="card stat">
     <span class="label">Follow-ups due</span>
     <span class="value">{{ rep.followups.due }}</span>
-    <small>{{ rep.followups.waiting }} waiting for you · {{ rep.followups.sent }} sent</small>
+    <small>{{ rep.followups.waiting }} waiting for you, {{ rep.followups.sent }} sent</small>
   </div>
 </div>
+
+<section class="card todo-card" aria-labelledby="next-h">
+  <h2 id="next-h">Next step</h2>
+  <p>{{ rep.next[0] }}</p>
+  {% for a in rep.reply_today %}
+    <div class="alertline" id="reply{{ a.company_id }}"><span><b>{{ a.company }}</b> wrote back ({{ a.at[:10] }}). Read it in Gmail and answer it yourself.</span>
+      <button class="small" hx-post="/companies/{{ a.company_id }}/answered" hx-target="#reply{{ a.company_id }}" hx-swap="innerHTML" hx-disabled-elt="this">I answered</button></div>
+  {% endfor %}
+  {% for s in rep.stuck %}
+    <div class="alertline" id="stuck{{ s.id }}"><span>Stuck mail {{ s.id }} to {{ s.email }} ({{ s.company }}): look in your Gmail Sent folder.</span>
+      <button class="small" hx-post="/mails/{{ s.id }}/stuck" hx-vals='{"result": "was-sent"}' hx-target="#stuck{{ s.id }}" hx-swap="innerHTML" hx-disabled-elt="this">It was sent</button>
+      <button class="small" hx-post="/mails/{{ s.id }}/stuck" hx-vals='{"result": "not-sent"}' hx-target="#stuck{{ s.id }}" hx-swap="innerHTML" hx-disabled-elt="this">It was not sent</button></div>
+  {% endfor %}
+  {% if rep.next | length > 1 %}
+  <details><summary>{{ rep.next | length - 1 }} more thing{{ 's' if rep.next | length > 2 }} to do</summary>
+    <ul>{% for t in rep.next[1:] %}<li>{{ t }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
 
 <div class="grid">
   <section class="card" aria-labelledby="up-h">
     <h2 id="up-h">Upload new resume</h2>
     <form hx-post="/resume/upload" hx-encoding="multipart/form-data" hx-target="#upload-msg" hx-swap="innerHTML" hx-disabled-elt="find button">
       <label class="drop">
-        <span class="title">Drop a PDF here, or click to choose one</span>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
+        <span class="title">Drop a PDF here, or click to choose</span>
         <span class="fname mute">No file chosen</span>
         <input type="file" name="file" accept="application/pdf,.pdf" required aria-label="Resume PDF">
       </label>
@@ -64,7 +66,7 @@
     </form>
     <div id="upload-msg" aria-live="polite"></div>
     <p><small>One PDF, at most 5 MB. Your email, phone and address never go to the AI. Nothing changes until you tick it and press Save.</small></p>
-    {% if pending %}<p><a href="/resume">A resume is waiting for your review →</a></p>{% endif %}
+    {% if pending %}<p><a href="/resume">A resume is waiting for your review<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></p>{% endif %}
     <h3>Resume link used in mails</h3>
     <ul>
       {% for name, link in fields %}<li>{{ name }}: <span class="mono">{{ link }}</span></li>{% else %}<li>No strategy file yet: run <span class="mono">python -m outreach.strategy</span>.</li>{% endfor %}

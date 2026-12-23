@@ -1,7 +1,7 @@
 <div class="panel-head">
   <div>
     <h2>{{ c.name }}</h2>
-    <small>#{{ c.id }} · <span class="chip {{ 'held' if c.stage == 'held' else '' }}">{{ c.stage }}</span>{% if c.score is not none %} · score {{ c.score }}/10{% endif %} · {{ n_pages }} pages read</small>
+    <small>#{{ c.id }} · <span class="chip {{ 'held' if c.stage == 'held' else '' }}">{{ c.stage }}</span>{% if c.score is not none %} · score {{ c.score }}/10{% endif %} · {{ n_pages }} page{{ '' if n_pages == 1 else 's' }} read</small>
   </div>
   <button type="button" class="small ghost" data-close-panel aria-label="Close details">Close</button>
 </div>
