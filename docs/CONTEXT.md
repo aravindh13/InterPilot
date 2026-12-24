@@ -65,7 +65,7 @@ It has a TRADEMARK.md; read it before using its name publicly.
 |---|---|---|
 | Companies | Outscraper Maps (first 500 free) | Apify ($5 monthly credit), then maps-scraper |
 | Funded startups | career-ops, Inc42, Entrackr, YourStory | |
-| Website text | requests + trafilatura | Playwright for JavaScript sites |
+| Website text | requests + trafilatura; the installed Edge or Chrome for JavaScript sites | Playwright |
 | Emails | company website, job post | Skrapp (50 free credits, founders only) |
 
 Outscraper lists API access clearly only on paid tiers. If the free tier has none,

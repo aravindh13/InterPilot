@@ -156,7 +156,7 @@ for _s in _PIPELINE[:5]:  # new .. has_contact
 RELEASE_TO = {"new", "cleaned", "read", "scouted"}
 
 # Columns a step may set while moving a company. Names are checked, never pasted in raw.
-_FIELDS = {"name", "website", "city", "remote", "category", "team_size", "hiring",
+_FIELDS = {"name", "domain", "website", "city", "remote", "category", "team_size", "hiring",
            "can_pay", "code_score", "scout_json", "score", "reason", "import_json",
            "can_pay_why", "decided_by", "profile_version", "contact_json"}
 

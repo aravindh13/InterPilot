@@ -455,16 +455,26 @@ As built in Phase 11:
 - `urllib.robotparser` (standard library) before every URL. Disallowed = skip page.
 - One request at a time, 3-5 s between requests to the same site, 15 s timeout,
   2 retries with backoff, then `pages.ok = 0`.
-- Home, about, careers only. `requests` + `trafilatura`. Playwright only if many
-  real sites come back empty (not in Version 1).
+- Home, about, careers only. `requests` + `trafilatura`. A page that is empty until its
+  JavaScript runs is opened once in the installed Edge or Chrome (below). No Playwright.
 - A plain, honest User-Agent. No login, no LinkedIn, no Naukri.
 
 As built in Phase 3:
 - **robots.txt:** 404 or 410 means everything is allowed. 401, 403, other 4xx, 5xx or a timeout
   means do not read now (hold). Crawl-delay is respected. The check runs before every URL,
   including every redirect hop.
-- **Safety:** only http and https, HTML only, at most 2 MB. Private and localhost addresses are
-  refused at every hop. A home page that redirects to another site is held for a person.
+- **Safety:** only http and https, HTML only, at most 5 MB. Private and localhost addresses are
+  refused at every hop. A home page that redirects to another site is held for a person, except
+  the same name with another ending (acme.in -> acme.ai): the new domain is read and saved.
+- **JavaScript pages (24 Dec 2026):** a normal answer (200) with scripts and under 100 words is
+  opened once with `--headless --dump-dom` in the Edge or Chrome of this computer: an empty
+  throw-away profile, no images, our own User-Agent, 45 s at most. The browser can reach only
+  that host at the address already checked; other sites, localhost and the home network are
+  blocked. robots.txt is checked for the page, not for each script file the page loads.
+  The first look is too short (0.2 s of page time) to pass a "checking your browser" page: if
+  the site shows one, it stays held. Captcha and error pages are never opened this way, nor pages that hide their email address.
+  No browser = held, as before.
+- **Read again:** the Companies page has one button for sites that could not be read.
   Only same-site about and careers links found by our own rules are followed, and only from a
   home page that loaded.
 - **Cache:** pages read in the last 30 days (with at least one ok page) are used again, with no
@@ -1009,10 +1019,9 @@ No scaling work is needed. Everything is one process, one thread.
 | Dashboard | FastAPI + Jinja + HTMX | React app, Streamlit | no build step; the server makes all HTML, escaped | plainer look |
 | Scout batch | 5 per call | 1 per call | fewer tokens | one bad answer can cost a retry of 5 |
 | Contacts | one person at a time | both at once | looks less like spam | slower per company |
-| Pages | requests + trafilatura | Playwright first | fast, light | misses JavaScript-only sites |
+| Pages | requests + trafilatura, then the installed Edge for empty pages | Playwright | nothing to install | 10-20 s for each such page |
 
 ## 6. Revisit when
-- **Held list grows big because of empty pages:** add Playwright for those sites only.
 - **Many mails fixed by hand:** look at Writer samples before changing models.
 - **Moving to `semi`/`auto`:** add Windows Task Scheduler for `send.py` at 9:30
   weekdays (Version 3), and a daily summary file.

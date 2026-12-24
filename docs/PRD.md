@@ -106,7 +106,6 @@ bans. Without a tool, he either sends too few mails or sends bad ones.
 - Reply Reader and Coach (needs the `events` table and about 50 sent mails).
 - `semi` / `auto` with Windows Task Scheduler.
 - LinkedIn posts through the official Share API, and career-ops job posts and CVs.
-- Playwright for sites that use only JavaScript.
 
 ## Success metrics
 

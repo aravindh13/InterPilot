@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from outreach import db
+from outreach import read
 from outreach.read import (Fetcher, FetchError, Page, Refused, Resp, keyword_pattern,
                            pick_sentences, repick, run, save_pages, to_page)
 
@@ -286,12 +287,131 @@ def test_short_page_held(conn):
     assert row(conn, cid)["reason"] == "no readable page (home: under 100 words)"
 
 
+# ---------------------------------------------------------------- pages made by JavaScript
+
+SHELL = Resp(200, CT, b'<html><title>Agentloop</title><body><div id="root"></div>'
+                      b'<script src="/main.js"></script></body></html>', "")
+
+
+def js_fetcher(web, html="agentloop_home.html"):
+    f, opened = web.fetcher(), []
+
+    def render(url, ips):
+        opened.append((url, ips))
+        return (HTML / html).read_bytes() if html else None
+    f.render = render
+    return f, opened
+
+
+def test_javascript_page_is_read_in_the_browser(conn):
+    cid = company(conn)
+    web = Web({**site(), "https://agentloop.example/": SHELL})
+    f, opened = js_fetcher(web)
+    run(conn, KW, f, web.online)
+    assert row(conn, cid)["stage"] == "read" and sentences(conn, cid)
+    assert opened == [("https://agentloop.example/", ["93.184.216.34"])]   # only the empty page
+
+
+def test_no_browser_or_browser_error_is_held_as_before(conn):
+    a, b = company(conn), company(conn, domain="b.example")
+    web = Web({"https://agentloop.example/": SHELL, "https://b.example/": SHELL})
+    f, _ = js_fetcher(web, None)
+    run(conn, KW, f, web.online, limit=1)
+
+    def broken(url, ips):
+        raise OSError("no browser")
+    f.render = broken
+    run(conn, KW, f, web.online)
+    assert {row(conn, c)["reason"] for c in (a, b)} == \
+        {"no readable page (home: under 100 words)"}
+
+
+@pytest.mark.parametrize("resp", [
+    page("captcha.html", 503), page("captcha.html"),
+    Resp(403, CT, SHELL.body, ""),
+    Resp(200, CT, SHELL.body + b'<a href="/cdn-cgi/l/email-protection">[email protected]</a>', "")])
+def test_browser_never_opens_blocked_pages_or_hidden_emails(resp):
+    web = Web({"https://agentloop.example/": resp})
+    f, opened = js_fetcher(web)
+    f.get("https://agentloop.example/", "agentloop.example")
+    assert opened == []
+
+
+def test_browser_not_used_when_robots_says_no():
+    web = Web({"https://agentloop.example/": SHELL,
+               "https://agentloop.example/robots.txt": text("User-agent: *\nDisallow: /")})
+    f, opened = js_fetcher(web)
+    with pytest.raises(read.Disallowed):
+        f.get("https://agentloop.example/", "agentloop.example")
+    assert opened == []
+
+
+def test_browser_command_allows_one_checked_address_only(monkeypatch):
+    seen, shell = [], SHELL.body
+    pages = [shell, b'<html><img src="data:image/png;base64,AAAA=="><p>Hi</p></html>\n',
+             (HTML / "captcha.html").read_bytes()]
+
+    class Browser:
+        pid = 1
+
+        def __init__(self, cmd, stdout, **kw):
+            seen.append(cmd)
+            stdout.write(pages[len(seen) - 1])
+            stdout.flush()
+
+        def poll(self):
+            return 0
+    monkeypatch.setattr(read.subprocess, "Popen", Browser)
+    monkeypatch.setattr(read, "find_browser", lambda: "edge.exe")
+    monkeypatch.setattr(read.time, "sleep", lambda s: None)
+    html = read.real_render("https://www.agentloop.example/", ["2606:2800::1", "93.184.216.34"])
+    assert b"<p>Hi</p>" in html and b"base64" not in html
+    for cmd in seen:
+        assert ("--host-resolver-rules=MAP agentloop.example 93.184.216.34, MAP "
+                "www.agentloop.example 93.184.216.34, MAP * ~NOTFOUND") in cmd
+        assert "--no-proxy-server" in cmd and any(read.USER_AGENT in x for x in cmd)
+    # the first look is very short; a "checking your browser" page never gets the long one
+    assert ["--virtual-time-budget=200" in c for c in seen] == [True, False]
+    html = read.real_render("https://agentloop.example/", ["93.184.216.34"])
+    assert to_page(Resp(200, CT, html, ""), "home").problem == "captcha" and len(seen) == 3
+    assert read.real_render("https://a,MAP.example/", ["93.184.216.34"]) is None and len(seen) == 3
+
+
+# ---------------------------------------------------------------- moved to a new ending
+
+def test_same_name_new_ending_is_followed_and_kept(conn):
+    cid = company(conn)
+    web = Web({**site("agentloop.test"),
+               "https://agentloop.example/": redirect("https://www.agentloop.test/"),
+               "https://www.agentloop.test/": redirect("https://agentloop.test/")})
+    go(conn, web)
+    r = row(conn, cid)
+    assert (r["stage"], r["domain"]) == ("read", "agentloop.test")
+
+
+def test_new_ending_already_in_the_list_is_dropped(conn):
+    first = company(conn, domain="agentloop.test")
+    cid = company(conn)
+    go(conn, Web({**site("agentloop.test"),
+                  "https://agentloop.example/": redirect("https://agentloop.test/")}))
+    assert row(conn, cid)["reason"] == f"same website as company #{first}"
+
+
+@pytest.mark.parametrize("old,new,ok", [
+    ("wele.in", "wele.ai", True), ("adappt.co.uk", "adappt.ai", True),
+    ("tenmiles.com", "happyfox.com", False), ("app.foo.com", "app.bar.com", False),
+    ("acme.com", "acme.bigcorp.com", False), ("sites.google.com/view/a", "sites.test", False),
+    ("acme.in", None, False)])
+def test_moved_to(old, new, ok):
+    assert read._moved_to(old, new) is ok
+
+
 def test_pdf_and_huge_pages_not_ok(conn):
     cid = company(conn)
     pages = site()
     pages["https://agentloop.example/about-us"] = Resp(200, {"content-type": "application/pdf"},
                                                        b"%PDF-1.4", "")
-    pages["https://agentloop.example/careers"] = Resp(200, CT, b"<p>x</p>" * 300_000, "")
+    pages["https://agentloop.example/careers"] = Resp(200, CT, b"<p>x</p>" * 700_000, "")
     go(conn, Web(pages))
     ok = {p["url"]: p["ok"] for p in conn.execute("SELECT url, ok FROM pages")}
     assert ok == {"https://agentloop.example/": 1, "https://agentloop.example/about-us": 0,

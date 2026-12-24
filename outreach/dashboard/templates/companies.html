@@ -12,6 +12,12 @@
   {% if q or stage %}<a class="btn" href="/companies">Clear</a>{% endif %}
 </form>
 <p><small>{{ rows | length }} shown, newest first, at most 200</small></p>
+{% if unread %}
+<form class="row" hx-post="/companies/read-again" hx-target="this" hx-swap="outerHTML" hx-disabled-elt="find button">
+  <span>{{ unread }} website{{ '' if unread == 1 else 's' }} could not be read.</span>
+  <button class="small">Read {{ 'it' if unread == 1 else 'them' }} again</button>
+</form>
+{% endif %}
 <div class="split">
   <div>
   {% if rows %}

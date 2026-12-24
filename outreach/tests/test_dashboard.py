@@ -472,6 +472,29 @@ def test_release_a_held_company_with_a_note(env):
                             ).fetchone()[0] == "cleaned"
 
 
+def test_websites_that_could_not_be_read_go_back_with_one_button(env):
+    reasons = ["no readable page (home: under 100 words)", "site not answering (timeout)",
+               "robots.txt unavailable (HTTP 500)", "review list", "replied, said no or bounced: x"]
+    ids = [db.add_company(env.conn, f"H{i}", f"h{i}.example", "test") for i in range(5)]
+    for cid, why in zip(ids, reasons):
+        db.move(env.conn, cid, "cleaned")
+        db.hold(env.conn, cid, why)
+    assert "3 websites could not be read" in " ".join(env.get("/companies").text.split())
+    assert "3 websites will be read again" in env.post("/companies/read-again").text
+    stages = [r["stage"] for r in env.conn.execute("SELECT stage FROM companies ORDER BY id")]
+    assert stages[-5:] == ["cleaned"] * 3 + ["held"] * 2
+    page = env.get("/companies").text
+    assert "could not be read" not in page
+
+
+def test_waiting_companies_say_what_they_wait_for(env):
+    cid = db.add_company(env.conn, "Read Co", "readco.example", "test")
+    db.move(env.conn, cid, "cleaned")
+    assert "Website not read yet" in env.get("/companies").text
+    db.move(env.conn, cid, "read")
+    assert "Website read. Waiting for the AI score" in env.get("/companies").text
+
+
 def test_companies_search_and_stage_filter(env):
     add_companies(env.conn, 3)
     assert "Co1" in env.get("/companies?q=co1").text and "Co2" not in env.get("/companies?q=co1").text

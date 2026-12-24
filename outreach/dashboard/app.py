@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from outreach import (approve, autosend, check, day, db, finder, llm, mark, resume, run, status,
+from outreach import (approve, autosend, check, day, db, finder, llm, mark, read, resume, run, status,
                       write)
 from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
 from outreach import settings_edit, setup_check
@@ -36,6 +36,11 @@ HOST, PORT = "127.0.0.1", 8765          # fixed in code on purpose: never read f
 OWN_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 OWN_ORIGINS = {f"http://{h}" for h in OWN_HOSTS}
 HERE = Path(__file__).parent
+# Companies page: what a company with no reason yet is waiting for.
+WAITING = {"new": "Not checked yet", "cleaned": "Website not read yet",
+           "read": "Website read. Waiting for the AI score",
+           "scouted": "Scored. Waiting for a contact",
+           "has_contact": "Contact found. Waiting for the mail"}
 CSP = "default-src 'self'; frame-ancestors 'none'"
 mimetypes.add_type("text/javascript", ".js")   # Windows can say text/plain: a module would not load
 
@@ -541,9 +546,23 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                     (stage, stage, q, f"%{q}%", f"%{q}%")):
                 sc = _scout(r)
                 rows.append({**dict(r), "field": sc.get("best_field"),
-                             "why": r["reason"] or sc.get("match_reason")})
+                             "why": r["reason"] or sc.get("match_reason") or WAITING.get(r["stage"])})
             return page(request, conn, "companies.html", "companies", title="Companies",
-                        rows=rows, q=q, stage=stage, stages=run.STAGES)
+                        rows=rows, q=q, stage=stage, stages=run.STAGES,
+                        unread=len(read.unread_ids(conn)))
+        finally:
+            conn.close()
+
+    @app.post("/companies/read-again")
+    async def read_again(request: Request):
+        conn = conn_of()
+        try:
+            ids = read.unread_ids(conn)
+            for cid in ids:
+                db.release(conn, cid, "cleaned", "read the website again")
+            log("read_again", path=get_settings().log_path, companies=len(ids), by="dashboard")
+            return msg(request, f"{len(ids)} websites will be read again. Go to Home and press "
+                                "Start my day.")
         finally:
             conn.close()
 

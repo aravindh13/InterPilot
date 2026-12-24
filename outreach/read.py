@@ -6,19 +6,25 @@
 Home, about and careers only (max 3 pages), robots.txt before every URL, one request at a
 time, 3-5 s between requests to a site, public pages only. Website text is DATA: nothing
 written on a page is ever followed; only same-site about/careers links found by our own
-rules are requested.
+rules are requested. A page that is empty until its JavaScript runs is opened once in the
+Edge or Chrome of this computer (real_render), which can reach that one website and nothing else.
 """
 
 import argparse
 import ipaddress
+import os
 import random
 import re
+import shutil
 import socket
 import sqlite3
+import subprocess
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
 
@@ -31,7 +37,7 @@ from outreach.schemas import clean
 USER_AGENT = "InternPilot/0.1 (personal job-search research; reads public pages slowly)"
 ROBOTS_AGENT = "InternPilot"
 TIMEOUT = 15
-MAX_BYTES = 2 * 1024 * 1024
+MAX_BYTES = 5 * 1024 * 1024
 MAX_REDIRECTS = 5
 BACKOFF = (2, 4)            # 2 retries
 GAP = (3.0, 5.0)            # seconds between requests to one site
@@ -100,6 +106,72 @@ def real_resolve(host: str) -> list[str]:
         raise FetchError("connection", f"DNS {e}") from None
 
 
+RENDER_SECONDS = 45
+_BROWSERS = (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe")
+
+
+def find_browser() -> str | None:
+    """Edge (part of Windows) or Chrome."""
+    bases = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+    return next((str(p) for b in _BROWSERS for base in bases
+                 if base and (p := Path(base) / b).exists()), None)
+
+
+def real_render(url: str, ips: list[str]) -> bytes | None:
+    """The page after its own JavaScript ran, or None. An empty, throw-away browser profile (no
+    logins, no cookies of the user), no images, our honest User-Agent. The browser can reach only
+    this host at the address we already checked: every other name and address is "not found".
+    The first look lasts 0.2 s of page time, too short to pass a "checking your browser" page:
+    if the site shows one, it is given back as it is (held as captcha) and we stop there."""
+    exe, host = find_browser(), (urlsplit(url).hostname or "").lower()
+    if not exe or not ips or not re.fullmatch(r"[a-z0-9.-]+", host):
+        return None
+    ip = min(ips, key=lambda x: ":" in x)      # IPv4 first
+    ip = f"[{ip}]" if ":" in ip else ip
+    first = _dump(exe, url, host, ip, 200)
+    if first is None or _CAPTCHA.search(first.decode("utf-8", "replace")):
+        return first
+    time.sleep(GAP[0])
+    return _dump(exe, url, host, ip, 8000)
+
+
+def _dump(exe: str, url: str, host: str, ip: str, page_ms: int) -> bytes | None:
+    bare = host.removeprefix("www.")
+    with tempfile.TemporaryDirectory(prefix="internpilot-", ignore_cleanup_errors=True) as tmp:
+        out = Path(tmp) / "page.html"
+        with open(out, "wb") as fh:
+            p = subprocess.Popen(
+                [exe, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
+                 "--disable-background-networking", "--disable-sync", "--disable-component-update",
+                 "--mute-audio", "--no-proxy-server", "--blink-settings=imagesEnabled=false",
+                 f"--user-data-dir={Path(tmp) / 'profile'}", f"--user-agent={USER_AGENT}",
+                 f"--host-resolver-rules=MAP {bare} {ip}, MAP www.{bare} {ip}, MAP * ~NOTFOUND",
+                 f"--virtual-time-budget={page_ms}", "--dump-dom", url],
+                stdout=fh, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            end = time.monotonic() + RENDER_SECONDS
+            while time.monotonic() < end and p.poll() is None:
+                time.sleep(0.3)
+                if out.read_bytes()[-20:].rstrip().endswith(b"</html>"):
+                    break              # it often writes the page and then never closes
+        finally:
+            if p.poll() is None:       # the browser we started, with its own child processes
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
+                               timeout=20)
+                p.kill()
+                p.wait(10)
+        html = out.read_bytes()
+        for _ in range(20):            # Windows frees the profile files a moment after the stop
+            shutil.rmtree(Path(tmp) / "profile", ignore_errors=True)
+            if not (Path(tmp) / "profile").exists():
+                break
+            time.sleep(0.5)
+    if not html or b"main-frame-error" in html:      # the browser's own "can't reach" page
+        return None
+    return re.sub(rb"data:[\w/+.;=-]+,[\w+/=%-]+", b"", html)     # pictures inside the page
+
+
 def real_online() -> bool:
     """Is MY internet up? Plain TCP to two public resolvers, no DNS needed."""
     for addr in (("1.1.1.1", 443), ("8.8.8.8", 53)):
@@ -122,8 +194,11 @@ class Fetcher:
 
     def __init__(self, transport: Callable = real_transport, resolve: Callable = real_resolve,
                  sleep: Callable = time.sleep, clock: Callable = time.monotonic,
-                 rand: Callable = random.uniform):
+                 rand: Callable = random.uniform, render: Callable | None = None):
         self.transport, self.resolve = transport, resolve
+        # A fake transport (tests) never opens a real browser.
+        self.render = render or (real_render if transport is real_transport else None)
+        self.ips: dict[str, list[str]] = {}
         self.sleep, self.clock, self.rand = sleep, clock, rand
         self.robots: dict[str, RobotFileParser | None | str] = {}
         self.last: dict[str, float] = {}
@@ -141,6 +216,7 @@ class Fetcher:
         ips = self.resolve(host)
         if not ips or any(_bad_ip(ip) for ip in ips):
             raise Refused(f"private network address ({host})")
+        self.ips[host] = ips
         return host
 
     def _wait(self, host: str) -> None:
@@ -213,8 +289,20 @@ class Fetcher:
         return rp
 
     def get(self, url: str, site: str | None) -> Resp:
-        """Follow redirects by hand; scheme, address, same-site and robots.txt at every hop."""
-        return self._follow(url, site, robots=True)
+        """Follow redirects by hand; scheme, address, same-site and robots.txt at every hop.
+        A page that is empty without JavaScript is read once more in the browser."""
+        resp = self._follow(url, site, robots=True)
+        if self.render and _needs_browser(resp):
+            host = (urlsplit(resp.url).hostname or "").lower()
+            self._wait(host)
+            try:
+                html = self.render(resp.url, self.ips[host])
+            except (OSError, subprocess.SubprocessError):
+                html = None            # no browser help: the page stays as it came
+            if html:
+                resp.body = html
+                resp.headers = {**resp.headers, "content-type": "text/html; charset=utf-8"}
+        return resp
 
 
 # ---------------------------------------------------------------- HTML to text
@@ -313,12 +401,12 @@ def to_page(resp: Resp, kind: str) -> Page:
     """Check one response and turn it into stored text. Never acts on what the page says."""
     import trafilatura
 
-    # Not HTML or too big: refuse before parsing (a 2 MB page takes seconds to parse).
+    # Not HTML or too big: refuse before parsing (a big page takes seconds to parse).
     ctype = resp.headers.get("content-type", "").lower()
     if resp.status < 400 and ctype and "html" not in ctype:
         return Page(resp.url, kind, False, None, f"not HTML ({ctype.split(';')[0].strip()})")
     if resp.status < 400 and len(resp.body) > MAX_BYTES:
-        return Page(resp.url, kind, False, None, "over 2 MB")
+        return Page(resp.url, kind, False, None, "over 5 MB")
 
     html = _decode(resp)
     parser = _Parser()
@@ -342,7 +430,7 @@ def to_page(resp: Resp, kind: str) -> Page:
     elif ctype and "html" not in ctype:
         problem = f"not HTML ({ctype.split(';')[0].strip()})"
     elif len(resp.body) > MAX_BYTES:
-        problem = "over 2 MB"
+        problem = "over 5 MB"
     if problem:
         return Page(resp.url, kind, False, None, problem, parser.links)
 
@@ -357,6 +445,14 @@ def to_page(resp: Resp, kind: str) -> Page:
         return Page(resp.url, kind, False, None, "under 100 words", parser.links)
     text = "\n".join(x for x in (title, parser.meta, body) if x)
     return Page(resp.url, kind, True, text, None, parser.links)
+
+
+def _needs_browser(resp: Resp) -> bool:
+    """A normal answer with scripts and almost no text. Never a captcha or error page (we do not
+    get around those), and never a page that hides its email address from programs."""
+    body = resp.body.lower()
+    return (resp.status == 200 and b"<script" in body and b"email-protection" not in body
+            and b"__cf_email__" not in body and to_page(resp, "home").problem == "under 100 words")
 
 
 # ---------------------------------------------------------------- sentences
@@ -553,12 +649,22 @@ def _pick_links(home: Page, site: str) -> list[tuple[str, str]]:
     return [(k, chosen[k]) for k in ("about", "careers") if k in chosen]
 
 
+_OWN_NAME = re.compile(r"([\w-]{3,})\.(?:(?:co|com|net|org|ac)\.)?[a-z]{2,}")
+
+
+def _moved_to(old: str, new: str | None) -> bool:
+    """acme.in -> acme.ai: the site itself sends us to the same name with another ending."""
+    a, b = _OWN_NAME.fullmatch(old), _OWN_NAME.fullmatch(new or "")
+    return bool(a and b and a[1] == b[1])
+
+
 def fetch_site(row, f: Fetcher, online: Callable[[], bool]) -> list[Page]:
     domain = row["domain"]
     resp, error = None, None
-    for scheme in ("https", "http"):
+    urls = [f"https://{domain}/", f"http://{domain}/"]
+    while urls:
         try:
-            resp = f.get(f"{scheme}://{domain}/", site=domain)
+            resp = f.get(urls.pop(0), site=domain)
             break
         except FetchError as e:
             error = e
@@ -571,7 +677,9 @@ def fetch_site(row, f: Fetcher, online: Callable[[], bool]) -> list[Page]:
         except Refused as e:
             raise Hold(f"home page refused: {e}") from None
         except OffSite as e:
-            raise Hold(f"home page redirects to {e}: check") from None
+            if domain != row["domain"] or not _moved_to(domain, site_key(str(e))):
+                raise Hold(f"home page redirects to {e}: check") from None
+            domain, urls = site_key(str(e)), [str(e)]
     if resp is None:
         if not online():
             raise Stop("internet down")
@@ -606,12 +714,19 @@ def read_company(row, conn: sqlite3.Connection, f: Fetcher,
         problems = "; ".join(f"{p.kind}: {p.problem}" for p in pages)
         raise Hold(f"no readable page ({problems})")
 
+    domain, moved = site_key(ok[0].url) or row["domain"], {}
+    if domain != row["domain"]:        # the company moved to a new domain: keep that one
+        same = conn.execute("SELECT id FROM companies WHERE domain = ?", (domain,)).fetchone()
+        if same:
+            raise Drop(f"same website as company #{same['id']}")
+        moved = {"domain": domain}
+
     found = pick_sentences(ok, keywords)
     save_sentences(conn, row["id"], found)
-    if not name_on_site(row["name"], row["domain"], ok):
-        raise Hold("name not on website")
+    if not name_on_site(row["name"], domain, ok):
+        raise Hold("name not on website", **moved)
     if not any(s.does for s in found):
-        raise Hold("review list")
+        raise Hold("review list", **moved)
 
     hiring = row["hiring"]  # never set to 0 here
     if any(p.kind == "careers" and careers_hiring(p.text) for p in ok):
@@ -619,7 +734,7 @@ def read_company(row, conn: sqlite3.Connection, f: Fetcher,
     can_pay, why = row["can_pay"], row["can_pay_why"]  # never set to 0 here
     if can_pay is None and (why := pay_signal(row["name"], ok)):
         can_pay = 1
-    return {"hiring": hiring, "can_pay": can_pay, "can_pay_why": why,
+    return {**moved, "hiring": hiring, "can_pay": can_pay, "can_pay_why": why,
             "code_score": code_score(hiring, can_pay, row["team_size"])}
 
 
@@ -628,6 +743,17 @@ def run(conn: sqlite3.Connection, keywords: re.Pattern, f: Fetcher | None = None
     f = f or Fetcher()
     return db.run_step(conn, "cleaned", "read",
                        lambda row: read_company(row, conn, f, online, keywords), limit=limit)
+
+
+# Held only because the website could not be read that day.
+UNREAD = ("no readable page%", "site not answering%", "robots.txt unavailable%",
+          "home page redirects%")
+
+
+def unread_ids(conn: sqlite3.Connection) -> list[int]:
+    where = " OR ".join(["reason LIKE ?"] * len(UNREAD))
+    return [r["id"] for r in conn.execute(
+        f"SELECT id FROM companies WHERE stage = 'held' AND ({where}) ORDER BY id", UNREAD)]
 
 
 def repick(conn: sqlite3.Connection, keywords: re.Pattern) -> dict[str, int]:
