@@ -263,47 +263,84 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     # ------------------------------------------------------------ Run today
     def _job(kind: str, only: int | None = None):
-        """Runs in a thread with its own connection; unlocks out/run.lock at the end."""
-        s = get_settings()
-        conn = db.connect(s.db_path)
+        """Runs in a thread with its own connection. However it ends: the page says why, the log
+        has it, out/run.lock is free and the buttons work again."""
+        day_job = kind in ("run", "find")
+        s = conn = None
         try:
+            s = get_settings()
+            conn = db.connect(s.db_path)
             if kind == "run":
-                try:
-                    ctx = ctx_builder(s, conn)
-                except Exception as e:
-                    gone = setup_check.missing(s, paths.root)
-                    todo = [label for k, label in setup_check.STEPS
-                            if k in gone and k not in ("gmail", "resume_link")]
-                    state.run.step = "error"
-                    state.run.last_error = (f"finish Setup first: {', '.join(todo)}" if todo
-                                            else f"{type(e).__name__}: {e}")
-                    state.run.result, state.run.running = "Could not start.", False
-                    return
-                steps = run_steps or day.make(s, paths.root, state.run.notes, clock())
-                run.run_today(conn, ctx, state.run, paths.out, clock(),
-                              pause_check=lambda: db.pause_reason(conn, get_settings()),
-                              steps=steps)
+                _day(s, conn)
             elif kind == "find":
                 _find(s, conn)
             else:
+                _refresh(s, conn, kind, only)
+        except Exception as e:
+            why = f"{type(e).__name__}: {e}"
+            if day_job:
+                state.run.step, state.run.last_error = "error", why
+                state.run.result = "Could not start."
+            else:
+                state.refresh.step, state.refresh.error = "failed", why
+        finally:
+            try:
+                if conn is not None:
+                    conn.close()
+                if s is not None:
+                    st = state.run if day_job else state.refresh
+                    log({"run": "day", "find": "find"}.get(kind, "refresh"), path=s.log_path,
+                        step=st.step, **({"result": st.result, "error": st.last_error} if day_job
+                                         else {"error": st.error}))
+            finally:
                 try:
-                    deps = refresh_deps(s, conn)
-                except Exception as e:
-                    state.refresh.step, state.refresh.error = "failed", f"{type(e).__name__}: {e}"
-                    return
-                if kind == "refresh_keep":
-                    deps.keep_strategy = True
-                if only is not None:
-                    deps.only = frozenset({only})
-                resume.refresh(conn, deps, state.refresh, paths.snapshot)
+                    db.unlock(paths.lock)
+                finally:
+                    state.run.running = False
+
+    def _day(s, conn) -> None:
+        try:
+            ctx = ctx_builder(s, conn)
+        except Exception as e:
+            gone = setup_check.missing(s, paths.root)
+            todo = [label for k, label in setup_check.STEPS
+                    if k in gone and k not in ("gmail", "resume_link")]
+            state.run.step, state.run.result = "error", "Could not start."
+            state.run.last_error = (f"finish Setup first: {', '.join(todo)}" if todo
+                                    else f"{type(e).__name__}: {e}")
+            return
+        run.run_today(conn, ctx, state.run, paths.out, clock(),
+                      pause_check=lambda: db.pause_reason(conn, get_settings()),
+                      steps=run_steps or day.make(s, paths.root, state.run.notes, clock()))
+
+    def _refresh(s, conn, kind: str, only: int | None) -> None:
+        try:
+            deps = refresh_deps(s, conn)
+        except Exception as e:
+            state.refresh.step = "failed"
+            state.refresh.error = f"Nothing was changed. {type(e).__name__}: {e}"
+            return
+        deps.keep_strategy = deps.keep_strategy or kind == "refresh_keep"
+        if only is not None:
+            deps.only = frozenset({only})
+        resume.refresh(conn, deps, state.refresh, paths.snapshot)
+
+    def _recover() -> None:
+        """A refresh that was cut off (window closed, power cut) is put back at the next start."""
+        if not db.acquire_lock(paths.lock, clock()):
+            return                          # another program works now: it is not cut off
+        conn = conn_of()
+        try:
+            if why := resume.recover(conn, paths.snapshot, paths.profile, paths.strategy):
+                state.refresh.step, state.refresh.error = "failed", why
+                log("refresh_recovered", path=s0.log_path, result=why)
+        except (OSError, sqlite3.Error) as e:
+            state.refresh.step = "failed"
+            state.refresh.error = f"An unfinished refresh could not be put back: {e}"
         finally:
             conn.close()
             db.unlock(paths.lock)
-            state.run.running = False
-            st = state.run if kind in ("run", "find") else state.refresh
-            log({"run": "day", "find": "find"}.get(kind, "refresh"), path=s.log_path, step=st.step,
-                **({"result": st.result, "error": st.last_error} if st is state.run
-                   else {"error": st.error}))
+    _recover()
 
     def _find(s, conn) -> None:
         def should_stop() -> str | None:

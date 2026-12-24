@@ -8,6 +8,8 @@ import yaml
 from reportlab.pdfgen import canvas
 
 from outreach import approve, db, llm, resume
+from outreach.config import Settings
+from outreach.log import LOCAL
 from outreach.tests.fakes import BODY, FakeClient, seed
 from outreach.tests.test_dashboard import HX, PROFILE, Env
 from outreach.tests.test_strategy import PROFILE as SPROFILE, field
@@ -555,3 +557,78 @@ def test_a_pause_set_by_the_user_survives_a_refresh(tmp_path, fail, when):
     assert state.step == ("failed" if fail else "done")
     assert conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()[0] \
         == "paused from dashboard"
+
+
+# ---------------------------------------------------------------- B7: the program is closed in the middle
+
+class Closed(BaseException):
+    """The window was closed: no except or else of the refresh runs."""
+
+
+def cut_off(tmp_path, when="scores"):
+    new = {"version": 1, "fields": [field(mail_angle="I built an AI planner for trips.")]}
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient(new))
+    old = [(priv / n).read_bytes() for n in ("profile.yaml", "strategy.yaml")]
+
+    def on_step(name):
+        if name == when:
+            with conn:
+                conn.execute("INSERT INTO flags (name, value) VALUES ('marker', '1')")
+            raise Closed
+    with pytest.raises(Closed):
+        resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "refresh-snapshot", on_step)
+    assert db.pause_reason(conn, Settings()) == "refresh running"
+    assert (priv / "strategy.yaml").read_bytes() != old[1]
+    return conn, priv, old
+
+
+def start_again(tmp_path):
+    from outreach.dashboard import app as dash
+    s = Settings(db_path=tmp_path / "t.db", log_path=tmp_path / "out" / "log.jsonl")
+    (tmp_path / "out").mkdir(exist_ok=True)
+    return dash.create_app(lambda: s, tmp_path)
+
+
+@pytest.mark.parametrize("pause", [None, "my own pause"])
+def test_a_refresh_that_was_cut_off_is_put_back_at_the_next_start(tmp_path, pause):
+    conn, priv, old = cut_off(tmp_path)
+    if pause:
+        db.set_pause(conn, pause)
+    for step in ("failed", "idle"):                       # the second start changes nothing
+        app = start_again(tmp_path)
+        assert [(priv / n).read_bytes() for n in ("profile.yaml", "strategy.yaml")] == old
+        assert db.pause_reason(conn, Settings()) == pause
+        assert conn.execute("SELECT COUNT(*) FROM flags WHERE name = 'marker'").fetchone()[0] == 0
+        assert not (tmp_path / "run.lock").exists()
+        assert app.state.refresh.step == step and bool(app.state.refresh.error) == (step == "failed")
+
+
+def test_a_mail_sent_after_it_was_cut_off_is_never_forgotten(tmp_path):
+    conn, priv, old = cut_off(tmp_path)
+    (mid,) = seed(conn)
+    with conn:
+        conn.execute("UPDATE mails SET status = 'sent' WHERE id = ?", (mid,))
+    snap = tmp_path / "refresh-snapshot"
+    why = resume.recover(conn, snap, priv / "profile.yaml", priv / "strategy.yaml")
+    assert "database was kept" in why and db.pause_reason(conn, Settings()) is None
+    assert conn.execute("SELECT status FROM mails WHERE id = ?", (mid,)).fetchone()[0] == "sent"
+    assert (priv / "strategy.yaml").read_bytes() == old[1]
+
+
+def test_a_refresh_while_another_program_works_is_not_touched(tmp_path):
+    conn, priv, old = cut_off(tmp_path)
+    assert db.acquire_lock(tmp_path / "run.lock", datetime.now(LOCAL))
+    assert start_again(tmp_path).state.refresh.step == "idle"
+    assert db.pause_reason(conn, Settings()) == "refresh running"
+
+
+def test_refresh_works_without_a_strategy_file(tmp_path):
+    new = {"version": 1, "fields": [field()]}
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient(new))
+    (priv / "strategy.yaml").unlink()
+    assert resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap").step == "done"
+    (priv / "strategy.yaml").unlink()
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient(new), fail_at="scout is down")
+    (priv / "strategy.yaml").unlink()
+    assert resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap").step == "failed"
+    assert not (priv / "strategy.yaml").exists()

@@ -6,6 +6,7 @@ Nothing here opens the real tracker.db, reads .env or calls an AI or Gmail.
 import json
 import re
 import threading
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,8 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from outreach import approve, db, run
-from outreach.config import Settings
+from outreach.config import ConfigError, Settings
 from outreach.dashboard import app as dash
+from outreach.log import LOCAL
 from outreach.tests.fakes import BODY, LINK, seed
 
 HOME = "http://127.0.0.1:8765"
@@ -721,3 +723,54 @@ def test_the_companies_page_shows_more_than_200(env):
         env.conn.executemany("INSERT INTO companies (name, domain, source) VALUES (?, ?, 'test')",
                              [(f"Firm{i:03}", f"firm{i}.example") for i in range(205)])
     assert "Firm000" in env.get("/companies").text
+
+
+# ---------------------------------------------------------------- B8: a job always ends and says why
+
+def job_app(env, **kw):
+    env.app = dash.create_app(kw.pop("get", lambda: env.settings), env.root, **kw)
+    env.client = TestClient(env.app, base_url=HOME)
+
+
+def test_a_refresh_that_cannot_copy_the_files_ends_and_says_why(env):
+    paths = env.app.state.paths
+    paths.profile.unlink()
+    job_app(env, refresh_deps=lambda s, c: SimpleNamespace(
+        keep_strategy=False, profile_path=paths.profile, strategy_path=paths.strategy))
+    env.post("/resume/refresh", data={"yes": "yes"})
+    env.wait()
+    assert env.app.state.refresh.step == "failed" and not env.app.state.run.running
+    assert not paths.lock.exists() and "FileNotFoundError" in env.get("/run/status").text
+
+
+@pytest.mark.parametrize("url", ["/run", "/resume/refresh"])
+def test_a_bad_env_in_the_middle_ends_the_job_and_frees_the_lock(env, url):
+    def get():
+        if threading.current_thread() is getattr(env.app.state, "thread", None):
+            raise ConfigError("Bad setting in .env: DAILY_NEW_LIMIT")
+        return env.settings
+    job_app(env, get=get)
+    env.post(url, data={"yes": "yes"})
+    env.wait()
+    st = env.app.state
+    assert "DAILY_NEW_LIMIT" in (st.run.last_error if url == "/run" else st.refresh.error)
+    assert not st.run.running and not st.paths.lock.exists()
+
+
+def test_a_log_that_cannot_be_written_does_not_block_the_buttons(env, monkeypatch):
+    def full(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(dash, "log", full)
+    monkeypatch.setattr(threading, "excepthook", lambda a: None)
+    env.post("/run")
+    env.wait()
+    assert not env.app.state.run.running and not env.app.state.paths.lock.exists()
+
+
+def test_the_lock_is_freed_although_another_program_reads_it(tmp_path):
+    p = tmp_path / "run.lock"
+    assert db.acquire_lock(p, datetime.now(LOCAL))
+    f = p.open()
+    threading.Timer(0.3, f.close).start()
+    db.unlock(p)
+    assert not p.exists()

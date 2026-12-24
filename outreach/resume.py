@@ -567,12 +567,73 @@ class RefreshState:
     summary: dict = field(default_factory=dict)
 
 
+OUR_PAUSE = "refresh running"
+UNFINISHED = "unfinished"            # in the snapshot folder while a refresh is going
+PUT_BACK = "The old profile, strategy and database were put back."
+KEPT_DB = ("The old profile and strategy were put back. The database was kept, because mails "
+           "changed or replies came in since then: press Refresh again to finish the scores.")
+
+
+def _pause_now(conn: sqlite3.Connection) -> str | None:
+    r = conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()
+    return None if r is None else (r["why"] or "pause flag set")
+
+
+def _history(conn: sqlite3.Connection) -> list:
+    """What was sent, refused or came back: a copy older than this must never replace it."""
+    return [conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0],
+            *(list(r) for r in conn.execute("SELECT id, status FROM mails WHERE status IN "
+                                            "('sending', 'sent', 'stuck', 'rejected', 'cancelled') "
+                                            "ORDER BY id"))]
+
+
+def _copies(snap_dir: Path) -> tuple[Path, Path, Path]:
+    return snap_dir / "profile.yaml", snap_dir / "strategy.yaml", snap_dir / "tracker.db"
+
+
+def _put_back(conn: sqlite3.Connection, snap_dir: Path, profile_path: Path,
+              strategy_path: Path) -> str:
+    """The 3 old copies come back. Returns what was done, in words for the user."""
+    p_copy, s_copy, d_copy = _copies(snap_dir)
+    user_pause = _pause_now(conn)
+    shutil.copyfile(p_copy, profile_path)
+    if s_copy.exists():
+        shutil.copyfile(s_copy, strategy_path)
+    else:                               # there was none before
+        Path(strategy_path).unlink(missing_ok=True)
+    snap = sqlite3.connect(d_copy)
+    snap.row_factory = sqlite3.Row
+    try:
+        if same := _history(snap) == _history(conn):
+            snap.backup(conn)           # also puts the flags back, so the old pause state returns
+    finally:
+        snap.close()
+    if user_pause not in (None, OUR_PAUSE):
+        db.set_pause(conn, user_pause)
+    elif _pause_now(conn) == OUR_PAUSE:
+        db.clear_pause(conn)
+    (snap_dir / UNFINISHED).unlink(missing_ok=True)
+    return PUT_BACK if same else KEPT_DB
+
+
+def recover(conn: sqlite3.Connection, snap_dir: Path, profile_path: Path,
+            strategy_path: Path) -> str | None:
+    """A refresh that never ended (window closed, power cut) is put back. Returns what was done,
+    or None. The caller holds out/run.lock, so no refresh is running now."""
+    if (Path(snap_dir) / UNFINISHED).exists():
+        return ("The program was closed while a refresh was running. "
+                + _put_back(conn, Path(snap_dir), profile_path, strategy_path))
+    if _pause_now(conn) == OUR_PAUSE:   # left by a refresh that ended, or by an older version
+        db.clear_pause(conn)
+    return None
+
+
 def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, snap_dir: Path,
             on_step=lambda name: None) -> RefreshState:
     """strategy -> sentences -> scores -> unsent mails. The old profile, strategy and database
     are copied first and flags.pause says "refresh running" until every step worked. Any failure
-    puts all 3 copies back. A pause that is not ours (set before or during it) always stays.
-    The caller holds out/run.lock.
+    puts all 3 copies back; if the program is closed, recover() does it at the next start. A
+    pause that is not ours (set before or during it) always stays. The caller holds out/run.lock.
     ponytail: a mark or approval made in the terminal while this runs is lost if it fails (the
     dashboard refuses them); restore only the refreshed companies if that ever hurts."""
     from outreach import refresh as refresher
@@ -580,20 +641,20 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
 
     snap_dir = Path(snap_dir)
     snap_dir.mkdir(parents=True, exist_ok=True)
-    p_copy, s_copy, d_copy = (snap_dir / "profile.yaml", snap_dir / "strategy.yaml",
-                              snap_dir / "tracker.db")
+    recover(conn, snap_dir, deps.profile_path, deps.strategy_path)
+    p_copy, s_copy, d_copy = _copies(snap_dir)
     shutil.copyfile(deps.profile_path, p_copy)
-    shutil.copyfile(deps.strategy_path, s_copy)
+    s_copy.unlink(missing_ok=True)
+    if Path(deps.strategy_path).exists():
+        shutil.copyfile(deps.strategy_path, s_copy)
     snap = sqlite3.connect(d_copy)
     try:
         conn.backup(snap)
     finally:
         snap.close()
-    def pause_now() -> str | None:
-        r = conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()
-        return None if r is None else (r["why"] or "pause flag set")
-    if pause_now() is None:
-        db.set_pause(conn, "refresh running")
+    (snap_dir / UNFINISHED).write_text("the 3 copies here are complete", encoding="utf-8")
+    if _pause_now(conn) is None:
+        db.set_pause(conn, OUR_PAUSE)
     try:
         def step(name):
             state.step = name
@@ -624,18 +685,11 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
                          "tokens": deps.budget.used}
         state.step = "done"
     except Exception as e:           # any failure (a Stop too): all 3 old copies come back
-        user_pause = pause_now()
-        shutil.copyfile(p_copy, deps.profile_path)
-        shutil.copyfile(s_copy, deps.strategy_path)
-        snap = sqlite3.connect(d_copy)
-        try:
-            snap.backup(conn)        # also puts the flags back, so the old pause state returns
-        finally:
-            snap.close()
-        if user_pause not in (None, "refresh running"):
-            db.set_pause(conn, user_pause)
-        state.step, state.error = "failed", f"{type(e).__name__}: {e}"
+        state.error = f"{type(e).__name__}: {e}"
+        state.error = f"{_put_back(conn, snap_dir, deps.profile_path, deps.strategy_path)} {state.error}"
+        state.step = "failed"
     else:
-        if pause_now() == "refresh running":      # only our own pause, only after success
+        (snap_dir / UNFINISHED).unlink(missing_ok=True)
+        if _pause_now(conn) == OUR_PAUSE:         # only our own pause, only after success
             db.clear_pause(conn)
     return state

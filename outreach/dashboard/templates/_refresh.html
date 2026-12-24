@@ -4,6 +4,6 @@
   {% elif refresh.step == 'done' %}
     <span class="orb-status" data-step="done">Refresh finished: {{ refresh.summary.companies }} companies scored again, {{ refresh.summary.replaced }} unsent mails replaced.</span> <a href="/review">Open Review mails</a>
   {% elif refresh.step == 'failed' %}
-    <span class="orb-status" data-step="error">Refresh failed, the old profile, strategy and database were put back. {{ refresh.error }}</span>
+    <span class="orb-status" data-step="error">Refresh failed. {{ refresh.error }}</span>
   {% endif %}
 </div>

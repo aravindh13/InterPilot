@@ -590,6 +590,11 @@ def touch_lock(path: Path) -> None:
 
 
 def unlock(path: Path) -> None:
+    for _ in range(40):
+        try:
+            return Path(path).unlink(missing_ok=True)
+        except PermissionError:         # Windows: another program reads it right now
+            time.sleep(0.05)
     Path(path).unlink(missing_ok=True)
 
 

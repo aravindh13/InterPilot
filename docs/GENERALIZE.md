@@ -74,3 +74,10 @@ Severity: **high** = a user is stopped, a private detail leaks, or good mails ar
 
 These open bugs also hit other users and are fixed there: B9 (log in again), B12 (release), B14 (one bad line in
 `.env`), B21 (No and Yes in a list), B28 ("Hi Dr.,").
+
+## Status
+
+| Id | Status | Commit |
+|---|---|---|
+| G1 | fixed | `963ba2c` |
+| G24 | fixed | `963ba2c` |
