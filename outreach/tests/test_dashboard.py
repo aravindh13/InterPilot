@@ -3,6 +3,7 @@
 Nothing here opens the real tracker.db, reads .env or calls an AI or Gmail.
 """
 
+import json
 import re
 import threading
 from pathlib import Path
@@ -597,3 +598,13 @@ def test_results_lists_replies_with_reply_today(env):
     assert "Reply today" in page and "wants a call" in page
     env.post("/companies/1/answered")
     assert "Answered" in env.get("/results").text
+
+
+def test_how_a_run_ended_is_in_the_log(env):
+    def steps(conn, ctx, on_step=None):
+        raise db.Stop("token limit: used up")
+    env.steps = steps
+    env.post("/run")
+    env.wait()
+    last = json.loads(Path(env.settings.log_path).read_text(encoding="utf-8").splitlines()[-1])
+    assert last["action"] == "day" and "token limit" in last["result"]

@@ -4,7 +4,7 @@ Every button calls the function the matching command calls: approve.*, db.releas
 status.report, run.run_today, resume.*. This package never sends and never imports send.py or
 the Gmail client, and it writes nothing to the database itself (a test reads the source).
 It serves 127.0.0.1 only. The page code is async so a request and its sqlite connection stay
-on one thread (ponytail: a slow AI call in the resume upload holds the page; fine for one user).
+on one thread. Work that asks an AI runs in its own thread, so PAUSE and Stop always answer.
 """
 
 import json
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import yaml
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -285,6 +286,10 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             conn.close()
             db.unlock(paths.lock)
             state.run.running = False
+            st = state.run if kind in ("run", "find") else state.refresh
+            log({"run": "day", "find": "find"}.get(kind, "refresh"), path=s.log_path, step=st.step,
+                **({"result": st.result, "error": st.last_error} if st is state.run
+                   else {"error": st.error}))
 
     def _find(s, conn) -> None:
         def should_stop() -> str | None:
@@ -658,6 +663,9 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         if up is None or isinstance(up, str):
             return msg(request, "Choose a PDF file first.", True)
         data = await up.read(resume.MAX_BYTES + 1)
+        return await run_in_threadpool(read_resume, request, data)
+
+    def read_resume(request: Request, data: bytes):      # in a thread: the AI can take minutes
         conn, s = conn_of(), get_settings()
         try:
             try:

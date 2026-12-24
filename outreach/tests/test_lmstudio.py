@@ -242,3 +242,21 @@ def test_agent_providers_share_one_per_provider(conn, monkeypatch):
 def test_lmstudio_scout_batch_defaults_to_one():
     assert scout.default_batch("lmstudio") == 1
     assert scout.default_batch("groq") == scout.BATCH
+
+
+def test_free_local_calls_do_not_use_up_the_paid_run_limit(server):
+    """24 Dec 2026: the local Scout used all 100,000 tokens, so the Writer never started."""
+    budget = llm.Budget(5000)
+    local = llm.LMStudioProvider(MODEL, base=server.base)
+    for _ in range(12):                                         # 600 tokens each: over 5000
+        llm.call_agent(local, model=MODEL, system="s", context="c", untrusted=None,
+                       output_model=Out, budget=budget, max_tokens=500)
+    assert budget.used == 0 and budget.calls == 12 and budget.output_used == 1200
+
+
+def test_a_slow_local_model_gets_enough_time(monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "real_post", lambda *a, timeout: seen.append(timeout))
+    llm.LMStudioProvider(MODEL).post("u", {}, {})
+    # 8000 answer tokens (the target fields) at 12 tokens a second
+    assert seen[0] >= 8000 / 12

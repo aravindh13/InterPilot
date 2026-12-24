@@ -24,11 +24,11 @@ from outreach import db, llm, read, strategy
 
 MAX_BYTES = 5 * 1024 * 1024
 MIN_TEXT = 200
-FIELDS = ("projects", "skills", "education", "awards", "links", "research")
+FIELDS = ("projects", "experience", "skills", "education", "awards", "links", "research")
 LINK_NAMES = ("github", "linkedin", "demo_video")           # resume_link is never one of them
 ATTRS = {"projects": {"details", "tools", "status", "result", "link"},
          "education": {"degree", "college", "status", "cgpa"},
-         "awards": {"place", "project"}, "research": {"venue", "role"}}
+         "experience": {"role"}, "awards": {"place", "project"}, "research": {"venue", "role"}}
 TARGET_WORDS = re.compile(r"\b(target|targets|targeting|targeted|goal|goals|aim|aims|aiming|"
                           r"aimed|expected)\b", re.I)
 TARGET_KEY = "target_not_achieved"
@@ -133,9 +133,9 @@ def clean_text(text: str) -> list[str]:
 
 class Suggestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    field: Literal["projects", "skills", "education", "awards", "links", "research"]
+    field: Literal["projects", "experience", "skills", "education", "awards", "links", "research"]
     action: Literal["add", "change"]
-    name: str                      # the item: project / skill / award / research title / link name
+    name: str                      # the item: project / company of a job / skill / award / research title / link name
     attr: str | None = None        # for a change: which part (details, tools, status, result ...)
     value: str
     proof: str                     # an exact quote of the resume
@@ -149,12 +149,14 @@ class Suggestions(BaseModel):
 SYSTEM = """You compare a student's new resume with their current profile and suggest changes.
 Return only items that are new in the resume (action add) or different from the profile
 (action change). The profile can be empty or nearly empty: then everything on the resume is new.
-Go through the whole resume and return every project, every skill (one item per resume
+Go through the whole resume and return every project, every job, every skill (one item per resume
 line, value = the new skills with commas between them), every education part, award, research paper and link that is not in the profile. Each item has:
-- field: projects, skills, education, awards, links or research
-- name: the project, skill, award, research title or link name (github, linkedin, demo_video)
+- field: projects, experience (jobs and internships), skills, education, awards, links or research
+- name: the project, the company of a job, skill, award, research title or link name (github, linkedin, demo_video)
 - attr: for a change, the part that changes (education is always a change; projects: details, tools, status, result, link;
-  education: degree, college, status, cgpa; awards: place; research: venue, role)
+  experience: role; education: degree, college, status, cgpa; awards: place; research: venue, role)
+- a new job: one item with attr role and the role as value, and one item for each thing they did
+- attr is one word from that list; degree, college and status are 3 separate items
 - value: the new text, using only words and numbers from the proof
 - proof: the resume line or lines that show the value, copied exactly
 Never invent anything. Never suggest contact details, pay, or anything not on a resume line.
@@ -177,12 +179,19 @@ def ai_profile(profile: dict) -> dict:
 
 
 def suggest(client, lines: list[str], profile: dict, budget, model: str) -> list[Suggestion]:
+    got: list[Suggestion] = []
+
+    def empty(d: Suggestions) -> str | None:        # asked again once; then the good ones are used
+        got[:] = d.items
+        n = sum(not s.value.strip() or not (s.name.strip() or s.field == "education")
+                for s in d.items)
+        return f"{n} items have an empty name or value: fill in both for every item" if n else None
     ans = llm.call_agent(client, model=model, system=SYSTEM,
                          context=json.dumps({"profile": ai_profile(profile)},
                                             ensure_ascii=False, indent=1),
                          untrusted="\n".join(lines), output_model=Suggestions, budget=budget,
-                         max_tokens=4000, effort="low", untrusted_note=NOTE)
-    return ans.data.items if ans.data else []
+                         max_tokens=4000, effort="low", untrusted_note=NOTE, check=empty)
+    return ans.data.items if ans.data else got
 
 
 # ---------------------------------------------------------------- 5. code checks every suggestion
@@ -202,12 +211,18 @@ def full_lines(quote: str, lines: list[str]) -> str | None:
     q, ls = _norm(quote), [_norm(x) for x in lines]
     if not q:
         return None
-    hit = re.compile(rf"(?<!\w){re.escape(q)}(?!\w)")
+    hit = re.compile(rf"(?<!\w){re.escape(q)}(?!\w)", re.I)
     for n in range(1, 5):
         for i in range(len(ls) - n + 1):
             if hit.search(joined := " ".join(ls[i:i + n])):
                 return joined
     return None
+
+
+def proof_of(s: Suggestion, lines: list[str]) -> str | None:
+    """The lines the AI quoted. A small model can miscopy the quote: a value that is itself in
+    the resume, word for word, is proof too."""
+    return full_lines(s.proof, lines) or full_lines(s.value, lines)
 
 
 def _split_skills(items: list[Suggestion]) -> list[Suggestion]:
@@ -226,9 +241,9 @@ def check_one(s: Suggestion, lines: list[str]) -> str | None:
     """Why this suggestion is dropped, or None."""
     if s.field not in FIELDS:
         return "field not allowed"
-    if full_lines(s.proof, lines) is None:
+    if (proof := proof_of(s, lines)) is None:
         return "proof is not in the resume"
-    if not _nums(s.value) <= _nums(s.proof):
+    if not _nums(s.value) <= _nums(proof):
         return "a number in the value is not in the proof line"
     if not s.name.strip() or not s.value.strip():
         return "empty name or value"
@@ -241,6 +256,8 @@ def check_one(s: Suggestion, lines: list[str]) -> str | None:
     elif s.field == "education":
         if s.action != "change" or s.attr not in ATTRS["education"]:
             return "education can only change degree, college, status or cgpa"
+    elif s.field == "experience" and _nums(s.value) and TARGET_WORDS.search(proof):
+        return "a goal is not something you did"
     elif s.action == "change" and s.attr not in ATTRS.get(s.field, set()):
         return f"{s.attr!r} cannot be changed on {s.field}"
     return None
@@ -252,12 +269,14 @@ def check_all(items: list[Suggestion], lines: list[str], profile: dict
     kept, dropped, seen = [], [], set()
     for s in _split_skills(items):
         if s.field == "education":      # there is one education: a new part is a change of it
-            s = s.model_copy(update={"action": "change"})
+            s = s.model_copy(update={"action": "change", "name": s.name.strip() or s.attr or ""})
+        if s.field == "experience" and s.attr:          # "role: Shop assistant" -> "role"
+            s = s.model_copy(update={"attr": s.attr.split(":")[0].strip().lower()})
         why = check_one(s, lines)
         if why:
             dropped.append((s, why))
             continue
-        s = s.model_copy(update={"proof": full_lines(s.proof, lines)})
+        s = s.model_copy(update={"proof": proof_of(s, lines)})
         key = (s.field, s.action, s.name.lower(), s.attr, s.value)
         if key in seen:
             continue
@@ -280,7 +299,7 @@ def check_all(items: list[Suggestion], lines: list[str], profile: dict
     return kept, dropped
 
 
-def _find(items, name: str, keys=("name", "short_name", "resume_title", "title")):
+def _find(items, name: str, keys=("name", "short_name", "resume_title", "title", "company")):
     n = name.strip().lower()
     for it in items or []:
         if isinstance(it, dict) and any(str(it.get(k, "")).strip().lower() == n for k in keys):
@@ -301,8 +320,13 @@ def _old_value(profile: dict, ch: dict):
     if item is None:
         return None
     if ch["kind"] == "add":
-        return item.get("name") or item.get("title")
+        return item.get("name") or item.get("title") or item.get("company")
     return item.get(TARGET_KEY if ch.get("target") else ch["attr"], "") or "(nothing)"
+
+
+def _same(key: str, v) -> str:
+    """Compare key: a phone by its last 10 digits (+91 98765 43210 is 9876543210)."""
+    return re.sub(r"\D", "", str(v or ""))[-10:] if key == "phone" else str(v or "").strip().lower()
 
 
 def code_only_changes(found: dict, profile: dict) -> list[dict]:
@@ -311,7 +335,7 @@ def code_only_changes(found: dict, profile: dict) -> list[dict]:
     out = []
     for key in ("email", "phone"):
         new = found.get(key)
-        if new and str(old.get(key, "")).strip() != new:
+        if new and _same(key, old.get(key)) != _same(key, new):
             out.append({"kind": "code_only", "field": "code_only", "name": key, "attr": key,
                         "value": new, "old": old.get(key), "proof": f"found in the PDF ({key})",
                         "target": False})
@@ -334,6 +358,9 @@ def missing(profile: dict, text: str) -> list[dict]:
     for p in profile.get("projects") or []:
         if not seen(p.get("name"), p.get("short_name"), p.get("resume_title")):
             out.append({"field": "projects", "name": p["name"]})
+    for j in profile.get("experience") or []:
+        if j.get("company") and not seen(j["company"]):
+            out.append({"field": "experience", "name": j["company"]})
     for a in profile.get("awards") or []:
         if not seen(a.get("name")):
             out.append({"field": "awards", "name": a["name"]})
@@ -366,6 +393,16 @@ def _apply(data, ch: dict) -> None:
         data[name.lower()] = v
     elif f == "education":
         data.setdefault("education", {})[ch["attr"]] = v
+    elif f == "experience" and ch["kind"] == "add":     # one job, all the ticked pieces
+        if (item := _find(data.get(f), name)) is None:
+            item = {"company": name, "role": "TODO", "facts": [], "status": "TODO"}
+            if not data.get(f):
+                data[f] = []
+            data[f].append(item)
+        if ch["attr"] == "role":
+            item["role"] = v
+        elif v not in item["facts"]:
+            item["facts"].append(v)
     elif ch["kind"] == "add" and (item := _find(data.get(f), name)) is not None:
         # the AI gave one new project in pieces: one project, all the ticked pieces
         key = TARGET_KEY if ch["target"] else {"projects": "details", "awards": "place",
@@ -463,7 +500,7 @@ def unapprove_mails(conn: sqlite3.Connection, changes: list[dict], removals: lis
     for x in [*removals, *[c for c in changes if c["kind"] == "change" or c["field"] == "skills"]]:
         item = _find(profile.get(x["field"]) or [], x["name"]) if x["field"] != "skills" else None
         for n in (x["name"], *(str(item.get(k)) for k in ("name", "short_name", "resume_title",
-                                                          "title") if item and item.get(k))):
+                                                          "title", "company") if item and item.get(k))):
             if len(n.strip()) >= 3:
                 terms.add(n.strip().lower())
     n = 0

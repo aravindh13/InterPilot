@@ -59,8 +59,9 @@ class Budget:
                              f"{estimate}, limit {self.limit} (MAX_TOKENS_PER_RUN)")
 
     def add(self, input_tokens: int, output_tokens: int, cached: int = 0,
-            cache_write: int = 0) -> None:
-        self.used += input_tokens + output_tokens + cached + cache_write
+            cache_write: int = 0, free: bool = False) -> None:
+        if not free:            # a local model costs nothing: only paid tokens count to the limit
+            self.used += input_tokens + output_tokens + cached + cache_write
         self.input_used += input_tokens
         self.output_used += output_tokens
         self.cached_used += cached
@@ -120,6 +121,7 @@ class Reply:
 
 class Provider:
     name = "provider"
+    free = False            # True: a local model, not counted against MAX_TOKENS_PER_RUN
 
     def complete(self, *, model: str, system: str, blocks: list[tuple[str, bool]],
                  history: list[tuple[str, str]], schema_model: type[BaseModel],
@@ -367,14 +369,16 @@ def real_get(url: str, timeout: float = 10):
 
 class LMStudioProvider(GroqProvider):
     """LM Studio's local OpenAI-compatible server: the same request as Groq (strict
-    json_schema), no key, no limits, 5 minutes per call. check() must pass first."""
+    json_schema), no key, no limits, 20 minutes per call (a laptop writes about 12 tokens a
+    second, and target fields may take 8000). check() must pass first."""
     name = "lmstudio"
+    free = True
     key_hint = ("LM Studio asks for an API token (401): turn off 'Require authentication' "
                 "in its server settings")
 
     def __init__(self, model: str, base: str = LMSTUDIO_URL, post=None, get=real_get,
                  say: Callable[[str], None] = print):
-        super().__init__("", None, post or (lambda u, h, b: real_post(u, h, b, timeout=300)),
+        super().__init__("", None, post or (lambda u, h, b: real_post(u, h, b, timeout=1200)),
                          say=say)
         self.model, self.base, self.get = model, base.rstrip("/"), get
         self.url = f"{self.base}/chat/completions"
@@ -560,12 +564,13 @@ def call_agent(client, *, model: str, system: str, context: str, untrusted: str 
     answer = Answer(None)
     for attempt in (1, 2):
         estimate = estimate_tokens(chars, max_tokens)
-        budget.check(estimate)
+        if not provider.free:
+            budget.check(estimate)
         reply = provider.complete(model=model, system=system, blocks=blocks, history=history,
                                   schema_model=output_model, max_tokens=max_tokens,
                                   effort=effort, estimate=estimate)
         budget.add(reply.input_tokens, reply.output_tokens, reply.cached_tokens,
-                   reply.cache_write_tokens)
+                   reply.cache_write_tokens, free=provider.free)
         answer.input_tokens += reply.input_tokens + reply.cached_tokens + reply.cache_write_tokens
         answer.output_tokens += reply.output_tokens
         error = None

@@ -417,3 +417,82 @@ def test_one_new_project_in_pieces_is_saved_as_one(tmp_path):
     assert len(items) == 1 and items[0]["target_not_achieved"] == "Target: 1000 users"
     assert items[0]["details"] == ("Six repeat patterns for wallpaper, finished in Adobe "
                                    "Illustrator and printed twice.")
+
+
+@pytest.mark.parametrize("old, offered", [
+    ("+91 98765 43210", False), ("9876543210", False), ("+91 98765 00000", True), (None, True)])
+def test_the_same_phone_written_another_way_is_no_change(old, offered):
+    got = resume.code_only_changes({"email": None, "phone": "+919876543210"},
+                                   {"code_only": {"phone": old}})
+    assert bool(got) is offered
+
+
+def test_a_job_is_suggested_and_saved_as_one_job(tmp_path):
+    lines = ["Harbour Lane Fabrics, Shop assistant", "Helped customers choose fabrics.",
+             "Arranged the window display.", "Goal: 500 new customers"]
+    kept, dropped = resume.check_all([resume.Suggestion(**sug(
+        field="experience", action="add", name="Harbour Lane Fabrics", attr=a, value=v, proof=pr))
+        for a, v, pr in (("role", "Shop assistant", lines[0]), (None, lines[1], lines[1]),
+                         ("facts", lines[2], lines[2]), (None, "500 new customers", lines[3]))],
+        lines, {"experience": []})
+    assert [why for _, why in dropped] == ["a goal is not something you did"]
+    p = tmp_path / "profile.yaml"
+    p.write_text("name: Asha\nexperience: []\n", encoding="utf-8")
+    resume.save(p, kept, [], tmp_path / "bk", NOW)
+    assert yaml.safe_load(p.read_text(encoding="utf-8"))["experience"] == [{
+        "company": "Harbour Lane Fabrics", "role": "Shop assistant", "status": "TODO",
+        "facts": lines[1:3]}]
+
+
+def test_a_job_already_in_the_profile_is_not_added_twice():
+    line = "Harbour Lane Fabrics, Shop assistant"
+    kept, _ = resume.check_all([resume.Suggestion(**sug(
+        field="experience", action="add", name="harbour lane fabrics", value=line, proof=line))],
+        [line], {"experience": [{"company": "Harbour Lane Fabrics", "role": "Shop assistant"}]})
+    assert kept == []
+    assert resume.missing({"experience": [{"company": "Old Shop"}]}, line)[0]["name"] == "Old Shop"
+
+
+def test_pause_works_while_the_ai_reads_a_resume(env):
+    import threading
+    inside, go_on = threading.Event(), threading.Event()
+
+    def slow(request):
+        inside.set()
+        assert go_on.wait(20)
+        return {"items": []}
+    env.ai = FakeClient(slow)
+    with env.client:                                    # one event loop, as in the real server
+        t = threading.Thread(target=upload, args=(env, make_pdf()))
+        t.start()
+        assert inside.wait(20)
+        done = threading.Event()
+        threading.Thread(target=lambda: (env.post("/pause"), done.set())).start()
+        ok = done.wait(5)
+        go_on.set()
+        t.join(20)
+    assert ok, "PAUSE waited for the AI"
+
+
+def test_a_miscopied_quote_is_fine_when_the_value_itself_is_in_the_resume():
+    def one(**kw):
+        return resume.check_all([resume.Suggestion(**sug(**kw))], WRAPPED, {"experience": []})[0]
+    bad = "Skills\nsewing,\ns screen printing"
+    assert one(field="skills", name="x", value="Screen printing", proof=bad)
+    assert not one(field="skills", name="x", value="welding", proof=bad)
+    assert one(name="App", value="1000 users", proof="made up")[0]["target"]    # still a goal
+    kept = one(field="experience", name="Shop", attr="role: helper", value="sewing", proof=bad)
+    assert kept[0]["attr"] == "role"
+
+
+def test_empty_boxes_are_asked_again_once_and_the_good_items_are_kept():
+    good, bad = sug(field="skills", name="sewing", value="sewing", proof="x"), sug(value="")
+    ai = FakeClient({"items": [good, bad]}, {"items": [good, good]})
+    items = resume.suggest(ai, WRAPPED, {}, llm.Budget(100_000), "m")
+    assert len(ai.requests) == 2 and len(items) == 2
+    ai = FakeClient({"items": [good, bad]})                     # empty again: the rest is used
+    kept, dropped = resume.check_all(resume.suggest(ai, WRAPPED, {}, llm.Budget(100_000), "m"),
+                                     WRAPPED, {})
+    assert len(ai.requests) == 2 and [k["name"] for k in kept] == ["sewing"] and len(dropped) == 1
+    edu = sug(field="education", name="", attr="status", value="second year", proof="second year")
+    assert len(resume.suggest(FakeClient({"items": [edu]}), WRAPPED, {}, llm.Budget(100_000), "m")) == 1

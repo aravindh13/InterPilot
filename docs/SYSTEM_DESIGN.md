@@ -336,7 +336,8 @@ As built in Phase 4 (`outreach/llm.py`, Anthropic Python SDK 2.x):
   message never contains the key. The SDK itself retries twice first.
 - `Budget(MAX_TOKENS_PER_RUN)` (default 100,000): before every call, used + estimate
   (characters / 4 + max_tokens) must fit, or `TokenLimit` stops the run first. Real
-  `usage` tokens (cache reads and writes included) are added after each call.
+  `usage` tokens (cache reads and writes included) are added after each call. LM Studio calls
+  are free and do not count (a local Scout must not stop the paid Writer).
 - Cache: one `llm_calls` row per company, key = sha256(agent, model, PROMPT_VERSION,
   profile_version, that company's input). A different batch never pays twice; the
   call's tokens are split evenly over its companies.
@@ -649,7 +650,7 @@ code checks every suggestion, and Aravind approves each one. The work lives in
 **5. Code checks each suggestion. Any failure drops it.**
 - `proof` must be an exact line of the cleaned resume text.
 - Every number in `value` must also be in `proof`.
-- `field` must be on an allowed list: projects, skills, education, awards, links
+- `field` must be on an allowed list: projects, experience, skills, education, awards, links
   and research. The AI can never suggest `code_only`, `target_not_achieved`,
   `do_not_contact` or `resume_link`.
 - **Targets.** If `proof` describes a target or goal (target, targeting,

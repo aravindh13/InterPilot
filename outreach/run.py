@@ -215,9 +215,10 @@ def estimate(conn: sqlite3.Connection, ctx: RunCtx, used_today: int = 0,
     to_write = left["cleaned"] + left["read"] + left["scouted"] + left["has_contact"]
     tokens_write = w["typical_tokens"] + per_mail * (to_write - w["mails"] - len(w["held_before_ai"]))
     total = tokens_scout + tokens_write
+    paid = total - (tokens_scout if ctx.provider == "lmstudio" else 0)      # local = free
     return {"left": left, "scout_tokens": tokens_scout, "write_tokens": max(tokens_write, 0),
             "total": total, "used_today": used_today, "tpd": tpd,
-            "over": tpd is not None and used_today + total > tpd}
+            "over": tpd is not None and used_today + paid > tpd}
 
 
 def render_estimate(e: dict) -> str:

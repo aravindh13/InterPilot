@@ -151,3 +151,12 @@ def test_batch_is_passed_to_scout(conn, monkeypatch):
     monkeypatch.setattr(run.scout, "run", lambda *a, **kw: got.update(kw) or {"moved": 0})
     run.run_all(conn, SimpleNamespace(**{**vars(CTX), "batch": 3}))
     assert got["batch"] == 3
+
+
+def test_a_local_scout_is_not_counted_against_groq(conn, monkeypatch):
+    monkeypatch.setattr(run.scout, "estimate", lambda *a, **k: {"tokens": 150_000})
+    monkeypatch.setattr(run.write, "estimate", lambda *a, **k: {
+        "mails": 1, "typical_tokens": 3000, "held_before_ai": []})
+    ctx = SimpleNamespace(profile={}, strategy=None, scout_model="m", provider="lmstudio", wctx=None)
+    e = run.estimate(conn, ctx, used_today=100_000, tpd=200_000)
+    assert not e["over"] and "fits today" in run.render_estimate(e)

@@ -9,7 +9,7 @@
     {% for c in pending.changes %}
       <label class="change"><input type="checkbox" name="take" value="{{ c.id }}">
         <b>{{ 'New' if c.kind == 'add' else ('Contact detail' if c.kind == 'code_only' else 'Changed') }}</b>
-        {{ c.field }}: <b>{{ c.name }}</b>{% if c.attr and c.kind != 'add' %} → {{ c.attr }}{% endif %}
+        {{ c.field }}: <b>{{ c.name }}</b>{% if c.attr and (c.kind != 'add' or c.field == 'experience') %} → {{ c.attr }}{% endif %}
         {% if c.target %}<span class="tag">a goal: saved as target_not_achieved, never as a result</span>{% endif %}
         <br>{% if c.kind != 'add' %}<small>old:</small> <span class="old">{{ c.old }}</span><br>{% endif %}
         <small>new:</small> <span class="new">{{ c.value }}</span><br>
