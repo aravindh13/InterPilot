@@ -686,8 +686,10 @@ code checks every suggestion, and Aravind approves each one. The work lives in
   file, check that it loads, then `os.replace` it over the old one.
 - **Undo** puts back the copy made by the last save. It is one level.
 - Unsent mails (`drafted`, `passed` or `approved`) whose claims use a removed or
-  changed item lose their approval and go back to `drafted`. This is code only, with
-  no AI. A removed fact can never be sent.
+  changed item lose their approval and count as written with an old profile. They stay in
+  Review mails with "Write this mail again" and cannot be approved before that. This is code
+  only, with no AI. A removed fact can never be sent. A changed link only changes the signature.
+  Undo makes these mails approvable again.
 
 **8. Refresh, only on Yes**
 - After saving, the page shows how many companies need new scores (stage

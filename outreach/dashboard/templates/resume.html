@@ -34,7 +34,7 @@
 <div class="card">
   <h2>Saved</h2>
   <p>{{ saved.changes }} changes saved, {{ saved.removed }} items removed. Backup: <span class="mono">{{ saved.backup }}</span>.
-     {{ saved.unapproved }} unsent mails that used a changed or removed item went back to "drafted" and need a new check and a new A.</p>
+     {{ saved.unapproved }} unsent mails that used a changed or removed item lost their approval. They wait in Review mails with the button "Write this mail again".</p>
   <h3>Refresh with the new profile?</h3>
   <p>{{ counts.companies }} companies (scouted or with a contact) need new scores and {{ counts.mails }} unsent mails need a new check.
      About <b>{{ counts.tokens }}</b> tokens{% if counts.guess %} <span class="tag">guess: no AI calls recorded yet</span>{% endif %}.

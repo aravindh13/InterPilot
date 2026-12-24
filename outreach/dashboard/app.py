@@ -753,6 +753,12 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         finally:
             conn.close()
 
+    def sign_again(conn, before: dict) -> None:
+        """A changed name, phone or link: the unsent mails get the new signature, by code."""
+        now, s = load_profile(paths.profile), get_settings()
+        if write.signature(now, s) != write.signature(before, s):
+            approve.resign(conn, now, s)
+
     @app.post("/resume/save")
     async def resume_save(request: Request):
         form, pend = await request.form(), state.pending
@@ -771,7 +777,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                                      clock())
             except resume.Refused as e:
                 return msg(request, str(e), True)
-            n = resume.unapprove_mails(conn, changes, removals, before)
+            n = resume.unapprove_mails(conn, changes, removals, before, backup.name)
+            sign_again(conn, before)
             state.saved = {"changes": len(changes), "removed": len(removals), "backup": backup.name,
                            "unapproved": n}
             state.pending = None
@@ -785,11 +792,19 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         if why := refreshing():
             return msg(request, why, True)
         try:
+            before = load_profile(paths.profile)
             back = resume.undo(paths.profile, paths.profile_backups)
         except resume.Refused as e:
             return msg(request, str(e), True)
         state.saved = None
-        return msg(request, f"Profile put back from {back.name}.")
+        conn = conn_of()
+        try:
+            resume.undo_mails(conn, back.name)
+            sign_again(conn, before)
+        finally:
+            conn.close()
+        return msg(request, f"Profile put back from {back.name}. Mails that lost their approval "
+                            "wait in Review mails.")
 
     @app.post("/resume/refresh")
     async def resume_refresh(request: Request):

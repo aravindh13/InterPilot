@@ -493,26 +493,50 @@ def undo(profile_path: Path, backup_dir: Path) -> Path:
 
 
 def unapprove_mails(conn: sqlite3.Connection, changes: list[dict], removals: list[dict],
-                    profile: dict) -> int:
-    """Unsent mails whose text or claims use a changed or removed item go back to `drafted`,
-    approval gone. Code only, no AI. A removed fact can never be sent."""
+                    profile: dict, tag: str = "") -> int:
+    """Unsent first mails whose text or claims use a changed or removed item lose their approval
+    and count as written with an old profile: they stay in Review mails, with the button "Write
+    this mail again", and cannot be approved or sent before that. So a removed fact is never sent.
+    Code only, no AI. Links are not here (approve.resign changes them by code), and a follow-up
+    only quotes a mail that was sent already. tag: the backup name, for undo_mails()."""
     terms = set()
     for x in [*removals, *[c for c in changes if c["kind"] == "change" or c["field"] == "skills"]]:
+        if x["field"] == "links":
+            continue
+        if x["field"] == "education":           # its name is only "degree": the old value counts
+            old = str(x.get("old") or "").strip().lower()
+            if len(old) >= 3 and not strategy._todo(old):
+                terms.add(old)
+            continue
         item = _find(profile.get(x["field"]) or [], x["name"]) if x["field"] != "skills" else None
         for n in (x["name"], *(str(item.get(k)) for k in ("name", "short_name", "resume_title",
                                                           "title", "company") if item and item.get(k))):
             if len(n.strip()) >= 3:
                 terms.add(n.strip().lower())
     n = 0
-    for r in conn.execute("SELECT id, subject, body, claims_json FROM mails WHERE status IN "
-                          "('drafted','passed','approved')").fetchall():
+    for r in conn.execute("SELECT id, subject, body, claims_json FROM mails WHERE kind = 'first' "
+                          "AND status IN ('drafted','passed','approved')").fetchall():
         blob = " ".join((r["subject"], r["body"], r["claims_json"] or "")).lower()
         if any(t in blob for t in terms):
             with conn:
-                conn.execute("UPDATE mails SET status = 'drafted', approved_hash = NULL, "
-                             "approved_at = NULL WHERE id = ?", (r["id"],))
+                conn.execute("UPDATE mails SET status = 'passed', approved_hash = NULL, "
+                             "approved_at = NULL, profile_version = ? || profile_version "
+                             "WHERE id = ? AND status IN ('drafted','passed','approved')",
+                             (_old_mark(tag), r["id"]))
             n += 1
     return n
+
+
+def _old_mark(tag: str) -> str:
+    return f"changed {tag}:"
+
+
+def undo_mails(conn: sqlite3.Connection, tag: str) -> None:
+    """After Undo the words in these mails are true again: only the new approval is missing."""
+    mark = _old_mark(tag)
+    with conn:
+        conn.execute("UPDATE mails SET profile_version = substr(profile_version, ?) "
+                     "WHERE substr(profile_version, 1, ?) = ?", (len(mark) + 1, len(mark), mark))
 
 
 # ---------------------------------------------------------------- 8. refresh, only on Yes

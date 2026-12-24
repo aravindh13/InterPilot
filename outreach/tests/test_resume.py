@@ -7,7 +7,7 @@ import pytest
 import yaml
 from reportlab.pdfgen import canvas
 
-from outreach import db, llm, resume
+from outreach import approve, db, llm, resume
 from outreach.tests.fakes import BODY, FakeClient, seed
 from outreach.tests.test_dashboard import HX, PROFILE, Env
 from outreach.tests.test_strategy import PROFILE as SPROFILE, field
@@ -233,9 +233,54 @@ def test_remove_is_only_done_when_chosen_and_it_unapproves_mails_that_used_it(en
     env.post("/resume/save", data={rid: "remove"})
     assert "Agent Planner" not in [p["name"] for p in profile_of(env).get("projects", [])]
     row = env.conn.execute("SELECT status, approved_hash FROM mails WHERE id = ?", (mid,)).fetchone()
-    assert row["status"] == "drafted" and row["approved_hash"] is None      # a removed fact can
+    assert row["status"] == "passed" and row["approved_hash"] is None       # a removed fact can
+    with pytest.raises(approve.Refused, match="older resume"):
+        approve.approve(env.conn, mid, "v1")
+    assert mid in [m["id"] for m in approve.queue(env.conn)]                # still on the screen
     assert env.conn.execute("SELECT status FROM mails WHERE id = ?", (other,)).fetchone()[0] \
         == "approved"                                                        # never be sent
+
+
+def test_a_changed_link_goes_into_the_signature_and_undo_puts_it_back(env):        # B5
+    p = env.root / "private" / "profile.yaml"
+    p.write_text(p.read_text(encoding="utf-8") + "github: https://github.com/old\n", encoding="utf-8")
+    from outreach import write
+    sign = write.signature(yaml.safe_load(p.read_text(encoding="utf-8")), env.settings)
+    (mid,) = seed(env.conn, status="approved", body=BODY.removesuffix("Asha") + sign)
+    env.app.state.pending = {"missing": [], "changes": [
+        {"id": "s0", "kind": "change", "field": "links", "name": "GitHub", "attr": None,
+         "value": "https://github.com/new", "old": "https://github.com/old", "target": False}]}
+    env.post("/resume/save", data={"take": "s0"})
+    m = approve.load(env.conn, mid)
+    assert m["body"].endswith("GitHub: https://github.com/new") and m["status"] == "passed"
+    assert m["profile_version"] == "v1"                     # not old: it only needs a new A
+    env.post("/resume/undo")
+    assert approve.load(env.conn, mid)["body"].endswith("GitHub: https://github.com/old")
+
+
+def test_a_changed_link_or_degree_does_not_hide_mails(tmp_path):                   # B5
+    conn = db.connect(tmp_path / "t.db")
+    db.init_db(conn)
+    signed = BODY + "\nGitHub: https://github.com/old"
+    a, b, c = (seed(conn, status="approved", body=x)[0] for x in
+               (signed, signed + "\nI have a degree.", signed + "\nI study B.Tech AI."))
+    with conn:
+        conn.execute("UPDATE mails SET kind = 'followup' WHERE id = ?", (a,))
+    old = {"links": [], "education": {"degree": "B.Tech AI"}, "skills": ["words", "word"]}
+    link = {"kind": "change", "field": "links", "name": "GitHub", "old": "https://github.com/old"}
+    degree = {"kind": "change", "field": "education", "name": "degree", "attr": "degree",
+              "old": "B.Tech AI"}
+    state = lambda: [r[0] for r in conn.execute("SELECT status FROM mails ORDER BY id")]  # noqa: E731
+    assert resume.unapprove_mails(conn, [link], [], old, "p1") == 0
+    assert state() == ["approved"] * 3
+    assert resume.unapprove_mails(conn, [degree], [], old, "p1") == 1       # only the real use
+    assert state() == ["approved", "approved", "passed"]
+    assert resume.unapprove_mails(conn, [], [{"field": "skills", "name": "word"}], old, "p2") == 2
+    assert state() == ["approved", "passed", "passed"]                      # never the follow-up
+    resume.undo_mails(conn, "p2")
+    approve.approve(conn, b, "v1")                                          # Undo helps now
+    with pytest.raises(approve.Refused, match="older resume"):
+        approve.approve(conn, c, "v1")                                      # p1 still counts
 
 
 def test_a_save_that_does_not_load_changes_nothing(tmp_path, monkeypatch):
