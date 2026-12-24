@@ -16,6 +16,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from outreach import check, personal
+from outreach.config import NOT_UTF8
 
 
 class PitchError(Exception):
@@ -100,8 +101,12 @@ def other_work_words(ap: dict, name: str, keep_text: str) -> set[str]:
 def load_pitches(path: Path) -> Pitches:
     if not Path(path).exists():
         raise PitchError(f"{path} is missing: write your approved pitches first")
-    with open(path, encoding="utf-8") as f:
-        data = yaml.safe_load(f) or {}
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except UnicodeDecodeError:
+        raise PitchError(NOT_UTF8.format(Path(path).name)) from None
+    except yaml.YAMLError as e:
+        raise PitchError(f"{Path(path).name} has a typing mistake: {' '.join(str(e).split())}") from None
     try:
         p = Pitches.model_validate(data)
     except ValidationError as e:

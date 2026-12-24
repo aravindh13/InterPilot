@@ -26,7 +26,7 @@ from fastapi.templating import Jinja2Templates
 
 from outreach import (approve, autosend, check, day, db, finder, llm, mark, read, resume, run, status,
                       write)
-from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
+from outreach.config import KEY_FIELDS, ROOT, ConfigError, load_profile, load_settings
 from outreach import settings_edit, setup_check
 from outreach.dashboard import settings_pages
 from outreach.log import LOCAL, log
@@ -43,6 +43,9 @@ WAITING = {"new": "Not checked yet", "cleaned": "Website not read yet",
            "has_contact": "Contact found. Waiting for the mail"}
 CSP = "default-src 'self'; frame-ancestors 'none'"
 mimetypes.add_type("text/javascript", ".js")   # Windows can say text/plain: a module would not load
+
+
+BAD_FILE = (ConfigError, yaml.YAMLError)       # their text says which file and what to do
 
 
 @dataclass
@@ -138,6 +141,17 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         resp.headers["X-Content-Type-Options"] = "nosniff"
         return resp
 
+    async def plain_error(request: Request, e: Exception):
+        """A file that cannot be read: one sentence that names it, with PAUSE still there."""
+        text = f"This page cannot be shown. {e}" if isinstance(e, BAD_FILE) else \
+            f"This did not work ({type(e).__name__}: {e}). Try again."
+        if request.headers.get("hx-request") == "true":
+            return msg(request, text, True)
+        return templates.TemplateResponse(request, "problem.html", {
+            "text": text, "db_ok": not isinstance(e, sqlite3.Error)}, status_code=500)
+    for kind in (*BAD_FILE, sqlite3.Error, OSError):
+        app.add_exception_handler(kind, plain_error)
+
     @app.get("/favicon.ico")
     async def favicon():
         return Response(status_code=204)      # no icon: stops a 404 line in the browser console
@@ -218,11 +232,17 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     # ------------------------------------------------------------ pause (every screen)
     @app.post("/pause")
     async def pause(request: Request):
-        conn = conn_of()
+        try:
+            conn = conn_of()
+        except ConfigError:             # .env cannot be read: PAUSE works all the same
+            conn = db.connect(s0.db_path)
         try:
             db.set_pause(conn, "paused from dashboard")
-            log("pause", path=get_settings().log_path, by="dashboard")
-            return page(request, conn, "_pause.html")
+            log("pause", path=s0.log_path, by="dashboard")
+            try:
+                return page(request, conn, "_pause.html")
+            except BAD_FILE as e:
+                return msg(request, f"PAUSED: nothing is sent. {e}")
         finally:
             conn.close()
 

@@ -551,8 +551,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--scheduled", action="store_true",
                    help="for the Auto-send task: same guards, and it stops when Auto-send is off")
     args = p.parse_args(argv)
-    settings = load_settings()
-    out_dir = settings.db_path.parent
+    try:
+        settings, bad = load_settings(), None
+        out_dir = settings.db_path.parent
+    except ConfigError as e:            # nobody sees a scheduled run: the dashboard must show it
+        settings, bad, out_dir = None, str(e), ROOT / "out"
     if args.scheduled:
         # pythonw has no console: what this run says goes to a file
         import sys
@@ -562,8 +565,11 @@ def main(argv: list[str] | None = None) -> None:
 
     def stop(why: str) -> None:
         print(f"stopped: {why}")
-        save_last(out_dir, Report(settings.mode, stopped=why), args.scheduled)
+        save_last(out_dir, Report(settings.mode if settings else "?", stopped=why), args.scheduled)
 
+    if bad:
+        stop(bad)
+        return
     if args.scheduled and not settings.auto_send:
         stop("Auto-send is off")
         return

@@ -21,7 +21,7 @@ import yaml
 from dotenv import dotenv_values
 
 from outreach import check, db, personal, pitches, strategy
-from outreach.config import SEND_LIMITS, ConfigError, load_settings
+from outreach.config import NOT_UTF8, SEND_LIMITS, ConfigError, load_settings
 from outreach.resume import _yaml
 
 FILES = {"profile": "private/profile.yaml", "strategy": "private/strategy.yaml",
@@ -93,7 +93,10 @@ def path_of(root: Path, name: str) -> Path:
 
 def text_of(root: Path, name: str) -> str:
     p = path_of(root, name)
-    return p.read_text(encoding="utf-8-sig") if p.exists() else ""
+    try:
+        return p.read_text(encoding="utf-8-sig") if p.exists() else ""
+    except UnicodeDecodeError:
+        raise Refused(NOT_UTF8.format(FILES[name])) from None
 
 
 def digest(root: Path, name: str) -> str:

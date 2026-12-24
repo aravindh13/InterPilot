@@ -31,6 +31,10 @@ class ConfigError(Exception):
     pass
 
 
+NOT_UTF8 = ("{} has letters saved in an old Windows encoding: open it in Notepad, choose File, "
+            "Save as, Encoding UTF-8")
+
+
 class Settings(BaseModel):
     model_config = {"extra": "ignore", "frozen": True}
 
@@ -144,7 +148,10 @@ def load_settings(env_file: Path | None = ROOT / ".env",
                   environ: Mapping[str, str] | None = None) -> Settings:
     """Read .env, then real environment variables (they win). os.environ is not changed."""
     environ = os.environ if environ is None else environ
-    raw = dict(dotenv_values(env_file)) if env_file and Path(env_file).exists() else {}
+    try:
+        raw = dict(dotenv_values(env_file)) if env_file and Path(env_file).exists() else {}
+    except UnicodeDecodeError:
+        raise ConfigError("Bad setting in .env:\n  " + NOT_UTF8.format(".env")) from None
     names = {name.upper() for name in Settings.model_fields}
     raw.update({k: v for k, v in environ.items() if k.upper() in names})
     # An empty value means "not set": missing or empty MODE = dry-run, empty key = None.
@@ -162,4 +169,7 @@ def load_settings(env_file: Path | None = ROOT / ".env",
 def load_profile(path: Path = ROOT / "private" / "profile.yaml") -> dict:
     """The only source of facts about the user."""
     with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+        try:
+            return yaml.safe_load(f) or {}
+        except UnicodeDecodeError:      # a YAMLError, because every caller handles that one
+            raise yaml.YAMLError(NOT_UTF8.format(Path(path).name)) from None

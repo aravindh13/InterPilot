@@ -3,6 +3,7 @@
 Nothing here opens the real tracker.db, reads .env or calls an AI or Gmail.
 """
 
+import io
 import json
 import re
 import threading
@@ -774,3 +775,46 @@ def test_the_lock_is_freed_although_another_program_reads_it(tmp_path):
     threading.Timer(0.3, f.close).start()
     db.unlock(p)
     assert not p.exists()
+
+
+# ---------------------------------------------------------------- B14: a file that cannot be read
+
+def test_a_bad_line_in_env_is_named_on_every_page_and_pause_still_works(env):
+    bad = []
+
+    def get():
+        if bad:
+            raise ConfigError("Bad setting in .env:\n  DAILY_NEW_LIMIT: at most 25")
+        return env.settings
+    job_app(env, get=get)
+    bad.append(1)
+    for url in ("/", "/review", "/companies", "/results", "/settings/sending", "/setup"):
+        r = env.get(url)
+        assert "DAILY_NEW_LIMIT" in r.text and 'hx-post="/pause"' in r.text, url
+        assert "Traceback" not in r.text
+    assert "DAILY_NEW_LIMIT" in env.post("/run").text                      # a small panel, not a page
+    assert "PAUSED" in env.post("/pause").text
+    assert db.pause_reason(env.conn, env.settings) == "paused from dashboard"
+    env.app.state.thread.join(10)
+
+
+def test_a_profile_in_an_old_windows_encoding_is_named(env):
+    env.app.state.paths.profile.write_bytes("name: Zoë\nskills: [Python]\n".encode("cp1252"))
+    for url in ("/", "/review", "/profile", "/settings/profile", "/settings/projects", "/setup"):
+        r = env.get(url)
+        assert "Traceback" not in r.text and (r.status_code == 200 or "UTF-8" in r.text), url
+    assert "UTF-8" in env.get("/settings/profile").text
+
+
+def test_a_scheduled_send_with_a_bad_env_leaves_a_note(tmp_path, monkeypatch, capsys):
+    from outreach import config, send
+
+    def bad(*a):
+        raise ConfigError("Bad setting in .env: DAILY_NEW_LIMIT")
+    monkeypatch.setattr(config, "load_settings", bad)
+    monkeypatch.setattr(config, "ROOT", tmp_path)
+    monkeypatch.setattr("sys.stdout", io.StringIO())
+    monkeypatch.setattr("sys.stderr", io.StringIO())
+    send.main(["--scheduled"])
+    last = json.loads((tmp_path / "out" / "last_send.json").read_text(encoding="utf-8"))
+    assert "DAILY_NEW_LIMIT" in last["stopped"] and last["scheduled"] and last["sent"] == 0

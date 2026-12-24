@@ -14,6 +14,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from outreach import personal
+from outreach.config import NOT_UTF8
 
 # Safety rules are fixed in code. A strategy file that names any of them is refused.
 SAFETY_KEYS = frozenset({
@@ -120,8 +121,13 @@ def parse_strategy(data, profile: dict) -> Strategy:
 def load_strategy(path: Path, profile: dict) -> Strategy:
     if not Path(path).exists():
         raise StrategyError(f"{path} is missing; write it from profile.yaml first")
-    with open(path, encoding="utf-8") as f:
-        return parse_strategy(yaml.safe_load(f), profile)
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        raise StrategyError(NOT_UTF8.format(Path(path).name)) from None
+    except yaml.YAMLError as e:
+        raise StrategyError(f"{Path(path).name} has a typing mistake: {' '.join(str(e).split())}") from None
+    return parse_strategy(data, profile)
 
 
 # The ONLY profile fields an AI may see. Everything else (code_only, target_not_achieved,

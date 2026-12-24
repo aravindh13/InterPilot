@@ -4,10 +4,12 @@
 opens the browser."""
 
 import socket
+import sqlite3
 import sys
 import threading
 import webbrowser
 
+from outreach.config import ConfigError
 from outreach.dashboard.app import HOST, PORT
 
 URL = f"http://{HOST}:{PORT}"
@@ -28,7 +30,10 @@ def main(argv: list[str]) -> None:
         if "--open" in argv:
             webbrowser.open(URL)
         return
-    app = create_app()
+    try:
+        app = create_app()
+    except (ConfigError, sqlite3.Error, OSError) as e:
+        sys.exit(f"InternPilot cannot start. {e}\nCorrect it, then start again.")
     if "--open" in argv:
         threading.Timer(1.5, webbrowser.open, [URL]).start()
     # The host is fixed in code (never read from settings), so it can not listen on the network.
