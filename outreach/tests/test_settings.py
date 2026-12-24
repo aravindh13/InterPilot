@@ -394,6 +394,15 @@ def test_undo_never_switches_real_sending_back_on(web):
     saved(mode("review"))
     saved(web.post("/settings/undo"))                        # back to dry-run is always fine
     assert load_settings(web.root / ".env", {}).mode == "dry-run"
+
+
+def test_words_that_yaml_reads_as_yes_or_no_stay_words(web):                          # B21
+    saved(web.post("/settings/profile", base=web.base("profile"), name="Asha Rao",
+                   skills="No\nYes\non\nOff\n12:30\nPython\nC++\nAI Agents"))
+    assert web.yaml("profile")["skills"] == ["No", "Yes", "on", "Off", "12:30", "Python", "C++", "AI Agents"]
+    assert "- Python\n" in (web.root / edit.FILES["profile"]).read_text(encoding="utf-8")
+
+
 def test_a_save_says_so_when_only_the_mails_could_not_follow(web, monkeypatch):        # B19
     import sqlite3
 

@@ -18,7 +18,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict
+from ruamel.yaml.representer import RoundTripRepresenter
 
 from outreach import db, llm, personal, read, strategy
 
@@ -354,9 +356,23 @@ def missing(profile: dict, text: str) -> list[dict]:
 
 # ---------------------------------------------------------------- 7. save only what was ticked
 
+class _Words(RoundTripRepresenter):
+    """Quotes a text that the loaders (YAML 1.1) would read as something else: No, on, 12:30."""
+
+
+def _text(rep, v: str):
+    odd = len(v) < 40 and _SHORT_WORD.fullmatch(v) and yaml.safe_load(v) != v
+    return rep.represent_scalar("tag:yaml.org,2002:str", v, style='"' if odd else None)
+
+
+_SHORT_WORD = re.compile(r"[\w.:+-]+")
+_Words.add_representer(str, _text)
+
+
 def _yaml():
     from ruamel.yaml import YAML
     y = YAML()          # round-trip: comments and order stay
+    y.Representer = _Words
     y.preserve_quotes = True
     y.width = 100
     y.indent(mapping=2, sequence=4, offset=2)
