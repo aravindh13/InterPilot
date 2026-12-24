@@ -394,3 +394,13 @@ def test_undo_never_switches_real_sending_back_on(web):
     saved(mode("review"))
     saved(web.post("/settings/undo"))                        # back to dry-run is always fine
     assert load_settings(web.root / ".env", {}).mode == "dry-run"
+def test_a_save_says_so_when_only_the_mails_could_not_follow(web, monkeypatch):        # B19
+    import sqlite3
+
+    def busy(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr("outreach.approve.resign", busy)
+    saved(web.post("/settings/profile", base=web.base("profile"), name="Asha R. Rao"))
+    page = web.get("/settings/profile").text
+    assert "Saved" in page and "were not updated" in page and "database is locked" in page
+    assert web.yaml("profile")["name"] == "Asha R. Rao"

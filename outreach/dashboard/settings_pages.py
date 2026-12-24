@@ -1,5 +1,6 @@
 """The Settings pages: forms only. Every rule, check, backup and Undo is in settings_edit.py."""
 
+import sqlite3
 from types import SimpleNamespace
 
 import yaml
@@ -71,7 +72,13 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
             before = snapshot()
             new = build(form)
             notes = edit.commit(root, paths.lock, new, clock(), what)
-            after(before, f"Saved: {what}.", notes)
+            try:
+                after(before, f"Saved: {what}.", notes)
+            except (sqlite3.Error, OSError) as e:       # the files are saved already
+                state.flash = {"lines": [f"Saved: {what}.", "But the unsent mails were not updated "
+                                         f"({e}). The next Start my day updates the signature; for a "
+                                         "new resume link, save it again."],
+                               "notes": list(notes), "counts": None}
         try:
             await run_in_threadpool(work)
         except edit.Refused as e:
