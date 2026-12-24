@@ -20,7 +20,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from outreach import db, llm, read, strategy
+from outreach import db, llm, personal, read, strategy
 
 MAX_BYTES = 5 * 1024 * 1024
 MIN_TEXT = 200
@@ -33,19 +33,6 @@ TARGET_WORDS = re.compile(r"\b(target|targets|targeting|targeted|goal|goals|aim|
                           r"aimed|expected)\b", re.I)
 TARGET_KEY = "target_not_achieved"
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-_PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
-# ponytail: address check is a word list; add words if one gets through.
-_STREET = (r"(?:Road|Street|Nagar|Colony|Avenue|Lane|Cross|Grove|Drive|Close|Court|Crescent|Terrace|"
-           r"Gardens|Way|Place|Square|Rd|St|Ave|Blvd)")
-# Anywhere in the resume: a postcode, a house number with its street, a flat number, a label.
-_ADDRESS = re.compile(
-    r"\b\d{6}\b(?! [a-z])|"                                                # 600042
-    r"(^|,)\s*\d{5} [^\W\d_a-z]|\b[A-Z]{2} \d{5}\b|"                      # 10115 Berlin, NY 10001
-    r"\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b|"                               # NW1 6XE
-    rf"\b(?!\d+(?:st|nd|rd|th) Place)\d[\w/-]*,? (?:[^\W\d_][\w.'-]* ){{0,3}}{_STREET}\b\.?\s*(?:[,;|\d-]|$)|"     # 14 Elm Grove
-    r"(?i:\b(?:flat|door|apartment|apt)\b\.?\s*(?:no\b\.?)?\s*[#:]?\s*\d|"
-    r"stra(?:ss|ß)e \d|\b(?:rue|calle)\b.*\d|\d.*\brue\b|^\s*address\b)")
 # In the contact lines at the top a street name alone is enough. Further down it can be a company
 # ("Harbour Lane Fabrics") or a project ("Smart Street Light").
 _HEADER, _HEADER_ADDRESS = 8, re.compile(
@@ -102,14 +89,10 @@ def text_of(path: Path) -> str:
 
 # ---------------------------------------------------------------- 3. private details stay in code
 
-def _phones(line: str) -> list[str]:
-    return [m.group(0) for m in _PHONE.finditer(line) if sum(c.isdigit() for c in m.group(0)) >= 10]
-
-
 def private_details(text: str) -> dict:
     """The email and phone, read by code (never by the AI)."""
-    email = _EMAIL.search(text)
-    phones = [p for line in text.splitlines() for p in _phones(line)]
+    email = next((m for m in personal.EMAIL.finditer(text) if "@" in m.group(0)), None)
+    phones = [p for line in text.splitlines() for p in personal.phones(line)]
     return {"email": email.group(0) if email else None,
             "phone": re.sub(r"[^\d+]", "", phones[0]) if phones else None}
 
@@ -118,12 +101,9 @@ def clean_text(text: str) -> list[str]:
     """Resume lines without emails, phones or address lines: the only text an AI gets."""
     lines, raws = [], [r for r in text.splitlines() if r.strip()]
     for i, raw in enumerate(raws):
-        if _ADDRESS.search(raw) or (i < _HEADER and _HEADER_ADDRESS.search(raw)):
+        if personal.ADDRESS.search(raw) or (i < _HEADER and _HEADER_ADDRESS.search(raw)):
             continue
-        line = _EMAIL.sub(" ", raw)
-        for p in _phones(line):
-            line = line.replace(p, " ")
-        line = " ".join(line.split())
+        line = " ".join(personal.take_out(raw).split())
         if line:
             lines.append(line)
     return lines
@@ -172,8 +152,8 @@ def ai_profile(profile: dict) -> dict:
     out = strategy.allowed_profile(profile)
     for key in ("awards", "research"):
         if profile.get(key):
-            out[key] = json.loads(json.dumps(profile[key], default=str))
-    out["links"] = {k: profile[k] for k in LINK_NAMES if profile.get(k) and
+            out[key] = personal.strip(json.loads(json.dumps(profile[key], default=str)))
+    out["links"] = {k: personal.strip(profile[k]) for k in LINK_NAMES if profile.get(k) and
                     not strategy._todo(profile[k])}
     return out
 

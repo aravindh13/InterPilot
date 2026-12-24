@@ -13,6 +13,8 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from outreach import personal
+
 # Safety rules are fixed in code. A strategy file that names any of them is refused.
 SAFETY_KEYS = frozenset({
     "daily_limit", "daily_new_limit", "sending_hours", "send_hours", "pause", "approval",
@@ -151,10 +153,11 @@ def _pick(d, keys: set[str]):
 
 
 def allowed_profile(profile: dict) -> dict:
-    """An allow-list copy of the profile for AI calls. TODO values are left out."""
+    """An allow-list copy of the profile for AI calls. TODO values are left out, and so is every
+    phone number, email and address written inside a text."""
     out = {}
     for field, keys in _ALLOWED.items():
-        v = profile.get(field)
+        v = personal.strip(profile.get(field))
         if keys is None:
             v = _keep(v)
         elif isinstance(v, list):

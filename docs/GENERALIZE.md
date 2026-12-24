@@ -1,6 +1,6 @@
 # What still assumes one kind of user (Phase 1, 24 Dec 2026)
 
-Nothing here is fixed yet. Phase 3 starts only after a yes.
+The fixes started on 25 Dec 2026, after a yes. The table "Status" at the end shows what is done.
 
 Proof: **run** = shown with invented users in a small test. **read** = only seen in the code.
 Severity: **high** = a user is stopped, a private detail leaks, or good mails are held.

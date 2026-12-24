@@ -14,7 +14,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
-from outreach import db, llm
+from outreach import db, llm, personal
 from outreach.clean import code_score
 from outreach.db import Drop, Hold
 from outreach.read import _INJECTION, _SELF, cached_pages, main_word, pay_signal
@@ -115,8 +115,8 @@ def build_side(profile: dict, strategy: Strategy) -> Side:
         if e.get("status"):
             line += f". Status: {e['status']}"  # e.g. not live: always said
         projects.append(ProjectLine(name=e["company"], line=line))
-    fields = [FieldBrief(id=f.id, name=f.name, strong_match=f.strong_match,
-                         keywords=f.website_keywords) for f in strategy.fields]
+    fields = [FieldBrief(id=f.id, name=f.name, strong_match=personal.strip(f.strong_match),
+                         keywords=personal.strip(f.website_keywords)) for f in strategy.fields]
     return Side(list(ap.get("skills", [])), projects, fields)
 
 

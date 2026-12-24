@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from outreach import check
+from outreach import check, personal
 
 
 class PitchError(Exception):
@@ -129,6 +129,8 @@ def _common(text: str, label: str, never=()) -> str | None:
                      (check._PROMISE, "a promise to build")):
         if rx.search(text):
             return f"{label} has {what}"
+    if what := personal.found(text):
+        return f"{label} has {what}: only the signature shows contact details"
     if hit := check.never_hit(text, never):
         return f'{label} has "{hit}", which is on your never-mention list'
     return check.we_problem(text, label)

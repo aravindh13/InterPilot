@@ -20,7 +20,7 @@ from pathlib import Path
 import yaml
 from dotenv import dotenv_values
 
-from outreach import check, db, pitches, strategy
+from outreach import check, db, personal, pitches, strategy
 from outreach.config import SEND_LIMITS, ConfigError, load_settings
 from outreach.resume import _yaml
 
@@ -260,6 +260,23 @@ def check_profile(p) -> None:
                 raise Refused(f"two items in {section} have the name {name}")
             seen.add(name.lower())
             _https(f"{name}: link", it.get("link"))
+    _no_private(p)
+
+
+def _no_private(p: dict) -> None:
+    """Contact details have their own boxes: inside any other text they are refused."""
+    for section in (*ITEMS, "skills", "target_roles", "education"):
+        items = p.get(section) or []
+        for it in items if isinstance(items, list) else [items]:
+            for k, v in (it.items() if isinstance(it, dict) else [("", it)]):
+                if personal.strip(v) != v:
+                    where = " ".join(str(x) for x in (
+                        it.get((ITEMS.get(section) or ("", ""))[1]) if isinstance(it, dict) else None,
+                        k) if x)
+                    what = next((w for t in check.flatten(v) if (w := personal.found(t))),
+                                "a phone number")
+                    raise Refused(f"{section}: {where + ' has' if where else 'there is'} {what}. "
+                                  "Take it out: contact details go only in About me")
 
 
 def check_all(root: Path, new: dict[str, str]) -> list[str]:

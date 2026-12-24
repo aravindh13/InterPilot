@@ -24,7 +24,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from outreach import check, db, llm, pitches
+from outreach import check, db, llm, personal, pitches
 from outreach.db import Hold
 from outreach.read import _INJECTION
 from outreach.schemas import Fact, Hints, Person, Project, WriterInput, WriterOutput
@@ -709,10 +709,11 @@ def render(r: MailResult, preview: bool = False) -> str:
 
 
 def load_samples(root: Path) -> list[str]:
-    """The user's own sample mails (private/samples/), else the invented ones in samples/."""
+    """The user's own sample mails (private/samples/), else the invented ones in samples/.
+    The AI sees them, so phones, emails and addresses are taken out."""
     own = Path(root) / "private" / "samples"
     folder = own if any(own.glob("*.txt")) else Path(root) / "samples"
-    return [p.read_text(encoding="utf-8") for p in sorted(Path(folder).glob("*.txt"))]
+    return [personal.strip(p.read_text(encoding="utf-8")) for p in sorted(Path(folder).glob("*.txt"))]
 
 
 def main(argv: list[str] | None = None) -> None:
