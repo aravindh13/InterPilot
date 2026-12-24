@@ -18,6 +18,8 @@ It runs on your own Windows computer and opens in your browser.
 - An AI: a [Groq](https://console.groq.com) key (there is a free plan), an
   [Anthropic](https://console.anthropic.com) key (paid), or [LM Studio](https://lmstudio.ai) on
   your own computer (no key).
+- Companies with a website in English, in any city or country. The kinds of company come from your
+  own target fields; so far it has mostly been tried with tech companies.
 - Your resume as a PDF, and a link to it that opens without a login.
 
 ## Set it up
@@ -65,7 +67,7 @@ Without it, put a search file (from google-maps-scraper, Outscraper or Apify) in
 4. Open **Review mails**. Each mail stands next to its proof. Press **A** to approve, **E** to edit
    or **R** to reject.
 5. Approved mails go out in one of two ways:
-   - **Auto-send** on Home: Windows sends them on weekdays at 9:40 Indian time. Your computer must
+   - **Auto-send** on Home: Windows sends them on weekdays at 9:40. Your computer must
      be on. The switch starts off.
    - by hand: `.venv\Scripts\python -m outreach.send`
 6. When a company replies, answer it yourself in Gmail.
@@ -87,7 +89,7 @@ These rules are in the code. No setting can change them.
 - **The AI cannot send, and it cannot add links.** Code adds the resume, LinkedIn and GitHub links.
   There are never more than three.
 - **Few mails.** At most 25 a day, with a slow start of 5, then 10, then 15. Only Monday to Friday,
-  between 9:00 and 18:00 Indian time.
+  between 9:00 and 18:00 on your computer's clock.
 - **Never twice.** One first mail per person and one follow-up. Nothing more after a reply or a no.
 - **It stops by itself** when too many mails bounce, or when Gmail reports a problem.
 

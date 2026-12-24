@@ -10,10 +10,10 @@ import pytest
 from outreach import approve, db, mark, send
 from outreach.clean import make_rules
 from outreach.config import Settings
-from outreach.log import IST
+from outreach.log import LOCAL
 from outreach.tests.fakes import BODY, FakeGmail, seed
 
-MONDAY = datetime(2026, 12, 21, 10, 0, tzinfo=IST)
+MONDAY = datetime(2026, 12, 21, 10, 0, tzinfo=LOCAL)
 RULES = make_rules(["Chennai"], [], [])
 
 

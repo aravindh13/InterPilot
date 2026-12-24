@@ -11,10 +11,10 @@ from outreach import approve, db, followup, gmail_read, inbox, mark, send, statu
 from outreach.clean import make_rules
 from outreach.config import Settings
 from outreach.gmail_read import ReadError
-from outreach.log import IST
+from outreach.log import LOCAL
 from outreach.tests.fakes import FakeGmail, seed
 
-MON = datetime(2026, 12, 21, 10, 0, tzinfo=IST)          # a Monday
+MON = datetime(2026, 12, 21, 10, 0, tzinfo=LOCAL)          # a Monday
 RULES = make_rules(["Chennai"], [], [])
 
 

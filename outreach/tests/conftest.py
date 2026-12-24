@@ -2,8 +2,13 @@
 (only git, for the privacy tests)."""
 
 import subprocess
+from zoneinfo import ZoneInfo
 
 import pytest
+import tzlocal
+
+# Before outreach is imported: the tests give the same result in every country.
+tzlocal.get_localzone = lambda: ZoneInfo("Asia/Kolkata")
 
 
 @pytest.fixture(autouse=True)

@@ -115,7 +115,7 @@ def morning(conn: sqlite3.Connection, settings, profile: dict, strategy, now: da
 def main(argv: list[str] | None = None) -> None:
     from outreach import gmail_read
     from outreach.config import ROOT, load_profile, load_settings
-    from outreach.log import IST, log
+    from outreach.log import LOCAL, log
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
     p = argparse.ArgumentParser(prog="python -m outreach.inbox")
@@ -142,7 +142,7 @@ def main(argv: list[str] | None = None) -> None:
         version = profile_version(profile, load_strategy(ROOT / "private" / "strategy.yaml",
                                                          profile))
         if settings.follow_ups:
-            made = followup.create_due(conn, datetime.now(IST), version, str(profile["name"]))
+            made = followup.create_due(conn, datetime.now(LOCAL), version, str(profile["name"]))
     except (StrategyError, FileNotFoundError, KeyError) as e:
         print(f"no follow-ups made: {type(e).__name__}: {e}")
     log("inbox", path=settings.log_path, threads=res["threads"], replies=len(res["replies"]),

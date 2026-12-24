@@ -17,6 +17,7 @@ import csv
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,12 +102,14 @@ def site_key(url: str | None) -> str | None:
     return host
 
 
-LEGAL_WORDS = {"pvt", "private", "ltd", "limited", "llp", "inc", "llc", "opc", "corp", "co"}
+LEGAL_WORDS = {"pvt", "private", "ltd", "limited", "llp", "inc", "llc", "opc", "corp", "co",
+               "plc", "pty", "gmbh", "bv", "srl", "sarl"}
 
 
 def norm_name(name: str | None) -> str:
     """Whole-name compare key: 'Acme Systems Pvt. Ltd.' -> 'acme systems'."""
-    words = re.sub(r"[^a-z0-9 ]", " ", (name or "").lower().replace("&", " and ")).split()
+    text = unicodedata.normalize("NFKC", name or "").lower().replace("&", " and ")
+    words = re.sub(r"[\W_]", " ", text).split()     # every alphabet: an empty key would pass the block list
     while words and words[-1] in LEGAL_WORDS:
         words.pop()
     return " ".join(words)

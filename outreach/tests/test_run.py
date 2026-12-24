@@ -9,10 +9,10 @@ from types import SimpleNamespace
 import pytest
 
 from outreach import db, run
-from outreach.log import IST
+from outreach.log import LOCAL
 from outreach.tests.fakes import seed
 
-NOW = datetime(2026, 12, 21, 10, 0, tzinfo=IST)
+NOW = datetime(2026, 12, 21, 10, 0, tzinfo=LOCAL)
 
 
 @pytest.fixture

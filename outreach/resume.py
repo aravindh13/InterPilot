@@ -37,7 +37,9 @@ _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
 # ponytail: address check is a word list; add words if one gets through.
 _ADDRESS = re.compile(r"\b\d{6}\b|\b(road|street|nagar|colony|avenue|lane|cross|apartments?|"
-                      r"flat|door no)\b", re.I)
+                      r"flat|door no|rue|calle)\b|stra(ss|ß)e\b|"
+                      r"(?-i:(^|,)\s*\d{5} [^\W\d_a-z]|\b[A-Z]{2} \d{5}\b|"      # 10115 Berlin, NY 10001
+                      r"\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b)", re.I)          # NW1 6XE
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 
 

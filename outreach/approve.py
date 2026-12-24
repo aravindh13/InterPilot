@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from outreach import check, db, write
-from outreach.log import IST
+from outreach.log import LOCAL
 
 LINK_LINE = re.compile(r"^My resume: (https://\S+)[ \t]*$", re.M)
 ANY_LINK_LINE = re.compile(r"^My resume: .*$", re.M)
@@ -117,7 +117,7 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
                       "in Review mails, or python -m outreach.refresh for all)")
     if any(w.startswith("RED") for w in m["warning_list"]) and not red_ok:
         raise Refused("this mail has a RED warning: it needs your explicit yes (type true)")
-    at = (now or datetime.now(IST)).isoformat(timespec="seconds")
+    at = (now or datetime.now(LOCAL)).isoformat(timespec="seconds")
     with conn:
         n = conn.execute(
             "UPDATE mails SET status = 'approved', approved_hash = ?, approved_at = ? "

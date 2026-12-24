@@ -233,3 +233,21 @@ def test_all_samples(conn):
     counts = run(conn, rules())
     assert counts == {"moved": 8, "dropped": 10, "held": 2}
     assert run(conn, rules()) == {"moved": 0, "dropped": 0, "held": 0}  # rerun does nothing
+
+
+@pytest.mark.parametrize("address, city", [
+    ("10 Fleet St, London EC1A 1BB, UK", "London"), ("Marienplatz 1, 80331 München", "München"),
+    ("Av. Paulista 1, São Paulo - SP, 01310", "São Paulo"),
+    ("100 King St W, Toronto, ON M5X 1A9", "Toronto"), ("2 Guindy, Chennai - 600119", "Chennai")])
+def test_addresses_of_any_country_name_their_city(address, city):
+    from outreach.clean import address_city, norm_city
+    assert address_city(address, {norm_city(city)}) == norm_city(city)
+    assert address_city("London Road, Leeds LS1 4AP", {"london"}) is None
+
+
+@pytest.mark.parametrize("blocked, found", [("株式会社サクラ", "株式会社サクラ"),
+                                            ("Müller GmbH", "Mu\u0308ller")])
+def test_do_not_contact_works_in_every_alphabet(blocked, found):
+    from outreach.find import norm_name
+    rules = make_rules(["Berlin"], [blocked], [])
+    assert norm_name(found) and norm_name(found) in rules.block_names

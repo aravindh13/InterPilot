@@ -422,7 +422,7 @@ def test_limit(conn):
 
 
 @pytest.mark.parametrize("sentence,does", [
-    ("Sarvam is India's full-stack sovereign AI platform for speech and text.", True),
+    ("Sarnam is India's full-stack sovereign AI platform for speech and text.", True),
     ("To this end, we've built a full-stack AI platform, developed in India.", True),
     ("Acme AI builds voice agents that answer clinic phone calls.", True),
     ("Every day is a new chance to grow, to learn, and to be better.", False),
@@ -515,17 +515,17 @@ def test_repick_skips_dropped(conn):
 # ---------------------------------------------------------------- can_pay from own pages
 
 def _page(text):
-    return Page("https://revrag.example/", "home", True, text)
+    return Page("https://lumrag.example/", "home", True, text)
 
 
 @pytest.mark.parametrize("text", [
     "We raised seed funding from two investors in Chennai last year.\n",
-    "RevRag AI secures $2.5 Mn seed funding led by Accion Ventures.\n",
+    "LumRag AI secures $2.5 Mn seed funding led by Acorn Ventures.\n",
     "Our customers include three of the largest banks in India today.\n",
 ])
 def test_pay_signal_own_company(text):
     from outreach.read import pay_signal
-    assert pay_signal("RevRag AI", [_page(text)]) == text.strip()
+    assert pay_signal("LumRag AI", [_page(text)]) == text.strip()
 
 
 @pytest.mark.parametrize("text", [
@@ -535,7 +535,7 @@ def test_pay_signal_own_company(text):
 ])
 def test_pay_signal_ignores_others(text):
     from outreach.read import pay_signal
-    assert pay_signal("RevRag AI", [_page(text)]) is None
+    assert pay_signal("LumRag AI", [_page(text)]) is None
 
 
 def test_can_pay_set_with_reason_never_zero(conn):

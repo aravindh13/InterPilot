@@ -349,7 +349,7 @@ Order of guards, cheapest first. Any "no" stops the run, not just the mail.
 1. lock file out/send.lock (O_EXCL). Another send running? exit.
 2. MODE == dry-run?        write mails to out/outbox/*.md and exit
 3. PAUSE=true in .env, or flags.pause set?            exit
-4. Mon-Fri and SEND_START-SEND_END IST (inside 9:00-18:00)?  else exit
+4. Mon-Fri and SEND_START-SEND_END local time (inside 9:00-18:00)?  else exit
 5. bounce rate > 5%?  50 sent and 0 replies?           set flags.pause, exit
 6. today's budget = min(DAILY_NEW_LIMIT, ramp by week since first send, 25) - sent today
 for each approved mail, best score first, while budget > 0:
@@ -379,7 +379,7 @@ As built in Phase 7:
 - Before each mail the approved hash (subject, body, address) is checked again. `claim()` also
   matches subject, body and hash in the `UPDATE`.
 - A mail found `sending` at the start of a run becomes `stuck`.
-- Today's count is read from `mails.sent_at` (IST), so it survives a restart.
+- Today's count is read from `mails.sent_at` (local time), so it survives a restart.
 - dry-run changes nothing: it writes `out/outbox/<mail id>.md` with the guards that would have
   stopped the mail in real use.
 - `python -m outreach.send --clear-pause` removes the pause flag written by code.
@@ -444,7 +444,7 @@ As built in Phase 11:
   when it is not given the check. `--test-to-self` is not covered: it only mails your own address.
 - `--scheduled` (the Auto-send task): all guards, plus `AUTO_SEND` is read again before each mail, so
   switching it off stops a run between two mails. Every run writes its end to `out/last_send.json`.
-- `autosend.py` makes the Windows task "InternPilot send" (Mon-Fri 9:40 IST, or 10 minutes after the
+- `autosend.py` makes the Windows task "InternPilot send" (Mon-Fri 9:40 local time, or 10 minutes after the
   window opens if 9:40 is outside it; also on battery; one at a time; 4-hour limit).
 - Links: at most 3, each one exactly a link code adds (`write.code_links`: resume, LinkedIn, GitHub);
   checked again in `approve()`. `approve.resign` changes the signature of unsent mails by code and

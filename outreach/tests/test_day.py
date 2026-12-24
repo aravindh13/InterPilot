@@ -15,14 +15,14 @@ from outreach import autosend, day, db, finder, run, send
 from outreach.config import Settings, load_settings
 from outreach.dashboard import app as dash
 from outreach.gmail_read import NoLogin, ReadError
-from outreach.log import IST
+from outreach.log import LOCAL
 from outreach.strategy import parse_strategy
 from outreach.tests.fakes import LINK, FakeGmail, seed
 from outreach.tests.test_dashboard import HX
 from outreach.tests.test_settings import Web, make_root
 from outreach.tests.test_write import ML, PROFILE, field
 
-NOW = datetime(2026, 12, 21, 9, 45, tzinfo=IST)         # a Monday
+NOW = datetime(2026, 12, 21, 9, 45, tzinfo=LOCAL)         # a Monday
 STRAT = parse_strategy({"version": 1, "fields": [field(resume_link=LINK), ML]}, PROFILE)
 MAPS = '{"title": "Pump AI", "web_site": "https://pump.example", "address": "Chennai"}\n'
 
@@ -118,7 +118,7 @@ def test_a_long_run_keeps_its_lock_fresh(conn, tmp_path):
     lock = tmp_path / "out" / "run.lock"
     db.acquire_lock(lock, NOW - timedelta(hours=9))
     go(conn, tmp_path)
-    assert not db.acquire_lock(lock, datetime.now(IST))         # still ours, not "old"
+    assert not db.acquire_lock(lock, datetime.now(LOCAL))         # still ours, not "old"
 
 
 @pytest.mark.parametrize("name, head, want", [
@@ -354,7 +354,7 @@ def web(tmp_path):
         return "3 places found. Press Start my day to read them."
     w.app = dash.create_app(lambda: load_settings(w.root / ".env", {}), w.root,
                             ctx_builder=lambda s, c: SimpleNamespace(profile=PROFILE, strategy=STRAT),
-                            clock=lambda: datetime.now(IST), find_companies=fake_find,
+                            clock=lambda: datetime.now(LOCAL), find_companies=fake_find,
                             windows=autosend.Windows(w.root, w.tasks, w.root / "startup"))
     w.client = type(w.client)(w.app, base_url="http://127.0.0.1:8765")
     return w

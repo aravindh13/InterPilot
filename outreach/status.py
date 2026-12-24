@@ -111,7 +111,7 @@ def next_steps(r: dict) -> list[str]:
                         "when you are ready (real sending is Phase 9).")
         else:
             todo.append(f"{m['approved']} approved mail(s) wait for the next send window "
-                        "(Mon-Fri 9:30-11:30 IST).")
+                        "(Mon-Fri, inside your sending window).")
     if r["held"] or r["held_mails"]:
         todo.append("Look at the held companies / mails above; fix one and python -m "
                     "outreach.db release ID STAGE \"note\".")
@@ -158,7 +158,7 @@ def render(r: dict) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     from outreach.config import ROOT, load_profile, load_settings
-    from outreach.log import IST
+    from outreach.log import LOCAL
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
     settings = load_settings()
@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> None:
                                                          profile))
     except (StrategyError, FileNotFoundError):
         pass
-    print(render(report(conn, settings, datetime.now(IST), version)))
+    print(render(report(conn, settings, datetime.now(LOCAL), version)))
 
 
 if __name__ == "__main__":

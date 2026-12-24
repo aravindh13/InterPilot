@@ -36,3 +36,17 @@ def test_token_counts_shown_keys_masked(tmp_path):
     assert entry["keywords"] == ["ai"]
     assert entry["auth_token"] == "***"
     assert FAKE_KEY not in path.read_text(encoding="utf-8")
+
+
+def test_the_clock_is_the_one_of_this_computer(monkeypatch):
+    import importlib.util
+    from zoneinfo import ZoneInfo
+
+    import tzlocal
+
+    from outreach import log
+    monkeypatch.setattr(tzlocal, "get_localzone", lambda: ZoneInfo("Europe/Berlin"))
+    spec = importlib.util.spec_from_file_location("log_again", log.__file__)
+    again = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(again)
+    assert again.LOCAL.key == "Europe/Berlin"

@@ -13,7 +13,7 @@ from pydantic import (BaseModel, Field, SecretStr, ValidationError, field_valida
                       model_validator)
 
 ROOT = Path(__file__).resolve().parent.parent
-SEND_LIMITS = (time(9, 0), time(18, 0))     # the sending window must be inside this; IST
+SEND_LIMITS = (time(9, 0), time(18, 0))     # the sending window must be inside this (local time)
 
 KEY_FIELDS = ("anthropic_api_key", "groq_api_key", "outscraper_api_key", "apify_token",
               "skrapp_api_key")
@@ -40,7 +40,7 @@ class Settings(BaseModel):
     region: list[str] = []      # empty: clean stops and says so
     remote: bool = True         # keep remote companies outside those cities too
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
-    send_start: time = time(9, 30)      # IST, Monday to Friday, inside SEND_LIMITS
+    send_start: time = time(9, 30)      # local time, Monday to Friday, inside SEND_LIMITS
     send_end: time = time(11, 30)
     follow_ups: bool = True
     auto_send: bool = False     # may the Windows task send? Set by the Auto-send switch

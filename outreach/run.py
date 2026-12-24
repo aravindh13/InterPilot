@@ -23,7 +23,7 @@ from datetime import datetime
 from pathlib import Path
 
 from outreach import clean, contact, db, find, llm, read, scout, write
-from outreach.log import IST
+from outreach.log import LOCAL
 
 KEEP_BACKUPS = 7
 UNREAD_SENTENCES = 8            # assumed per company that is not read yet (estimate only)
@@ -328,7 +328,7 @@ def main(argv: list[str] | None = None) -> None:
 
     settings = load_settings()
     out_dir = settings.db_path.parent
-    now = datetime.now(IST)
+    now = datetime.now(LOCAL)
     lock = out_dir / "run.lock"
     if not db.acquire_lock(lock, now):
         print(f"stopped: another run is going ({lock.name}); if none is, delete {lock}")

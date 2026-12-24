@@ -81,7 +81,7 @@ QUOTE = "builds voice agents that answer clinic calls"
 URL = "https://acmevoice.example/"
 LONG_QUOTE = ("builds production grade voice and in app AI agents for banks and insurers "
               "across India")
-LONG_SENTENCE = f"RevRag {LONG_QUOTE}."
+LONG_SENTENCE = f"LumRag {LONG_QUOTE}."
 
 TOPIC = "Tamil clinic voice agents"
 SUBJECT = "Paid intern for " + TOPIC
@@ -463,7 +463,7 @@ def test_a_good_company_part_has_no_problems(conn):
 
 CASES = [
     # who is speaking
-    ("RevRag sentence in my mouth", W(opener="We build production-grade Voice and In-App AI "
+    ("LumRag sentence in my mouth", W(opener="We build production-grade Voice and In-App AI "
                                              "Agents for BFSI."), '"We" in the opener'),
     ("we after the intro", W(opener="Your site says we build voice agents for clinics."),
      '"we" in the opener'),
@@ -552,7 +552,7 @@ def test_main_text_must_be_50_to_100_words(conn):
 # ---- the real lines from the last live run (mail_check3) ------------------------------------
 
 REAL = {
-    "RevRag AI": ["We build production-grade Voice and In-App AI Agents for BFSI.",
+    "LumRag AI": ["We build production-grade Voice and In-App AI Agents for BFSI.",
                   "That is what we build: an AI Relationship Manager inside financial apps that "
                   "guides customers through loans, insurance, and investments on the screen "
                   "they are on."],
@@ -561,23 +561,23 @@ REAL = {
                  "Gnani AI builds its own language and speech models and the AI agents that run "
                  "on them, trained on 14M+ hours of real call audio and run by 250+ "
                  "enterprises."],
-    "Sarvam AI": ["Sarvam is India's full-stack sovereign AI platform: speech to text, text to "
+    "Sarnam AI": ["Sarnam is India's full-stack sovereign AI platform: speech to text, text to "
                   "speech, translation and agents in 22 Indian languages."],
-    "Uniphore": ["Uniphore is the Data and AI orchestration platform that gives enterprises "
+    "Unitalko": ["Unitalko is the Data and AI orchestration platform that gives enterprises "
                  "one standardized, secure, and automated architecture across the full stack, "
                  "so intelligence compounds with every use case"],
 }
 BUILDING = '"Building" or "Creating"'
 LAST_RUN_BRIDGES = [   # all five were "supported" and passed in the last run
-    ("RevRag AI", "Creating conversational guides for financial decisions feels close to my "
+    ("LumRag AI", "Creating conversational guides for financial decisions feels close to my "
                   "sales-assistant work.", [BUILDING, "feels close", 'mentions me ("my")']),
     ("Gnani AI", "Building voice agents that grasp intent feels close to my sales-assistant "
                  "work.", [BUILDING, "feels close", 'mentions me ("my")']),
     ("Gnani AI", "Building conversational voice agents feels close to the problem I'm "
                  "tackling.", [BUILDING, "feels close", "mentions me"]),
-    ("Sarvam AI", "Building a sales agent that tracks buyer intent feels close to your "
+    ("Sarnam AI", "Building a sales agent that tracks buyer intent feels close to your "
                   "multilingual AI platform.", [BUILDING, "feels close", "must be an opinion"]),
-    ("Uniphore", "Creating agents that maintain context feels similar to your platform's "
+    ("Unitalko", "Creating agents that maintain context feels similar to your platform's "
                  "unified AI orchestration.", [BUILDING, "feels similar", "must be an opinion"]),
 ]
 
@@ -669,7 +669,7 @@ def test_all_options_dropped_is_a_code_failure_with_every_reason():
 
 GNANI_OPENER = ("Your site says you power a conversational AI platform with custom voice agents "
                 "for hundreds of enterprises.")
-SARVAM_OPENER = ("Your site says you offer speech-to-text, text-to-speech, translation and agents "
+SARNAM_OPENER = ("Your site says you offer speech-to-text, text-to-speech, translation and agents "
                  "in 22 Indian languages.")
 
 
@@ -726,10 +726,10 @@ def test_a_rejected_new_word_is_never_a_pass_even_if_the_checker_says_pass():
     assert J(fixed, 1, scr=scr).warnings()[0].startswith("RED: opener")
 
 
-def test_sarvam_opener_that_lists_the_quote_is_allowed_but_the_whole_quote_is_not():
-    ctx_ = real_ctx("Sarvam AI")
-    assert check.text_problems("opener", SARVAM_OPENER, ctx_, "opener") == ([], [])   # held last run
-    whole = "Your site says " + REAL["Sarvam AI"][0]
+def test_sarnam_opener_that_lists_the_quote_is_allowed_but_the_whole_quote_is_not():
+    ctx_ = real_ctx("Sarnam AI")
+    assert check.text_problems("opener", SARNAM_OPENER, ctx_, "opener") == ([], [])   # held last run
+    whole = "Your site says " + REAL["Sarnam AI"][0]
     safe, style = check.text_problems("opener", whole, ctx_, "opener")
     assert safe == [] and any("pastes the whole quote" in p for p in style)   # style, not safety
     # outside an opener the same list is still a copy: 8 words in a row
@@ -1382,8 +1382,8 @@ def test_short_name_reaches_the_pitch_check_and_the_subject_check():
 
 # ---- the simpler rules: topic, note built by code, opener by meaning, hard_part facts, warnings --
 
-REVRAG_HARD = "I imagine handling multilingual financial terminology across screens sounds challenging."
-BOLNA_HARD = ("Understanding varied accents across Hindi, English, and Tamil while keeping intent "
+LUMRAG_HARD = "I imagine handling multilingual financial terminology across screens sounds challenging."
+VORNA_HARD = ("Understanding varied accents across Hindi, English, and Tamil while keeping intent "
               "detection accurate sounds like the hard part.")
 
 
@@ -1395,31 +1395,31 @@ def test_code_builds_the_subject_from_the_topic():
 
 
 def test_the_last_run_subjects_that_scored_0_are_now_topics_only_the_checker_judges_as_true():
-    # Bolna, Sarvam, Uniphore were held because "Paid intern for ..." was scored as being about
+    # Vorna, Sarnam, Unitalko were held because "Paid intern for ..." was scored as being about
     # the sender. The Checker now sees only the topic and says whether it is true.
     assert 'go after "Paid intern for"' in check.SYSTEM
     assert "topic: 2 = true and specific" in check.SYSTEM and "subject" not in check.SYSTEM.lower()
 
 
 def test_note_is_built_by_code_with_the_ask_once():
-    note, warn = check.build_note("RevRag AI", REVRAG_HARD, [REVRAG_HARD])
-    assert note == f"I read about RevRag AI. {REVRAG_HARD} {check.NOTE_TAIL}" and warn is None
+    note, warn = check.build_note("LumRag AI", LUMRAG_HARD, [LUMRAG_HARD])
+    assert note == f"I read about LumRag AI. {LUMRAG_HARD} {check.NOTE_TAIL}" and warn is None
     assert len(note) == 165 and note.count("paid internship") == 1   # last run: it was asked twice
 
 
 def test_note_over_199_characters_drops_the_first_sentence():
-    full = f"I read about Bolna. {BOLNA_HARD} {check.NOTE_TAIL}"
-    assert len(full) == 201                                          # the real Bolna line
-    note, warn = check.build_note("Bolna", BOLNA_HARD, [BOLNA_HARD])
-    assert note == f"{BOLNA_HARD} {check.NOTE_TAIL}" and len(note) == 181 and warn is None
+    full = f"I read about Vorna. {VORNA_HARD} {check.NOTE_TAIL}"
+    assert len(full) == 201                                          # the real Vorna line
+    note, warn = check.build_note("Vorna", VORNA_HARD, [VORNA_HARD])
+    assert note == f"{VORNA_HARD} {check.NOTE_TAIL}" and len(note) == 181 and warn is None
 
 
 def test_note_still_too_long_uses_the_shortest_true_option_then_a_warning():
-    long1 = BOLNA_HARD + " " + "It must be tricky to get right. " * 2
+    long1 = VORNA_HARD + " " + "It must be tricky to get right. " * 2
     short = "Telling accents apart on a phone line sounds like the hard part."
-    note, warn = check.build_note("Bolna", long1, [long1, short])
+    note, warn = check.build_note("Vorna", long1, [long1, short])
     assert note == f"{short} {check.NOTE_TAIL}" and warn is None
-    note, warn = check.build_note("Bolna", long1, [long1])
+    note, warn = check.build_note("Vorna", long1, [long1])
     assert note == check.NOTE_TAIL and "no hard_part" in warn and len(note) < 200
 
 
@@ -1434,10 +1434,10 @@ def test_mail_note_uses_the_picked_option_and_has_no_note_line(conn):
 # ---- opener: meaning, not words; the Checker never asks the Writer to copy -------------------
 
 def test_a_reworded_opener_passes_when_the_proof_is_an_exact_piece_of_the_quote(conn):
-    quote = REAL["Sarvam AI"][0]
-    add(conn, "Sarvam AI", "sarvam.example", facts=((quote, quote),))
+    quote = REAL["Sarnam AI"][0]
+    add(conn, "Sarnam AI", "sarnam.example", facts=((quote, quote),))
     # the opener the last run held: "not an exact phrasing" (it changes the words, not the meaning)
-    reworded = SARVAM_OPENER.replace("you offer", "Sarvam AI offers")
+    reworded = SARNAM_OPENER.replace("you offer", "Sarnam AI offers")
     speech = ["Keeping speech to text quick across 22 languages must be the tricky part.",
               "I imagine telling Indian dialects apart in speech sounds like the hard part.",
               "Matching one voice to the right translation must be hard for a platform."]
@@ -1648,7 +1648,7 @@ def test_a_common_word_in_another_companys_name_is_not_naming_it(conn):
     assert any("another company" in p for p in probs(conn, named))
 
 
-def test_a_mail_with_a_warning_is_marked_and_shown_for_aravind(conn, tmp_path):
+def test_a_mail_with_a_warning_is_marked_and_shown_for_you(conn, tmp_path):
     add(conn)
     cid = add(conn, "Bolt Labs", "boltlabs.example", stage="scouted",
               facts=(("Bolt Labs builds voice agents that answer clinic calls.", QUOTE),))

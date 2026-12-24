@@ -61,8 +61,9 @@ def norm_city(city: str | None) -> str:
 def address_city(address: str | None, region) -> str | None:
     """Region city named by a whole address part. 'Chennai - 600119' and
     'Electronic City Phase 1' count; 'Bangalore Road, Mumbai' does not."""
-    for part in str(address or "").split(","):
-        words = re.sub(r"[^a-z ]", " ", part.lower()).split()
+    for part in re.split(r",| - ", str(address or "")):
+        part = re.sub(r"\b(?=[a-z]*\d)[a-z\d]{2,4}\b", " ", part.lower())      # postcode: EC1A 1BB
+        words = re.sub(r"[\W\d_]", " ", part).split()
         city = norm_city(" ".join(w for w in words if w not in _ADDRESS_NOISE))
         if city in region:
             return city

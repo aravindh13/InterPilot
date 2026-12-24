@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from outreach import db, send, setup_check, setup_wizard
 from outreach.config import ROOT, Settings, load_settings
 from outreach.dashboard import app as dash
-from outreach.log import IST
+from outreach.log import LOCAL
 from outreach.tests.fakes import LINK, FakeClient, FakeGmail, seed
 from outreach.tests.test_dashboard import HOME, HX
 from outreach.tests.test_send import MONDAY, RULES
@@ -48,7 +48,7 @@ def test_a_new_person_goes_from_nothing_to_ready(tmp_path):
                  "skills": ["Python"], "projects": ["Bus Times"], "experience": []},
              "mail_angle": "x", "demo_offer": "x", "resume_link": "TODO"}
     ai = FakeClient({"version": 1, "fields": [field]})
-    app = dash.create_app(get, tmp_path, clock=lambda: datetime.now(IST), popen=popen,
+    app = dash.create_app(get, tmp_path, clock=lambda: datetime.now(LOCAL), popen=popen,
                           check_link=lambda url: None, ai_factory=lambda s, c: ai)
     web = TestClient(app, base_url=HOME)
 

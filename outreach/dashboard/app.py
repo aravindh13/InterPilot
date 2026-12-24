@@ -28,7 +28,7 @@ from outreach import (approve, autosend, check, day, db, finder, llm, mark, resu
 from outreach.config import KEY_FIELDS, ROOT, load_profile, load_settings
 from outreach import settings_edit, setup_check
 from outreach.dashboard import settings_pages
-from outreach.log import IST, log
+from outreach.log import LOCAL, log
 from outreach.strategy import StrategyError, _todo, check_link, load_strategy, profile_version
 
 HOST, PORT = "127.0.0.1", 8765          # fixed in code on purpose: never read from settings
@@ -88,7 +88,7 @@ def real_refresh_deps(paths: Paths) -> Callable:
 def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                ctx_builder: Callable | None = None, run_steps: Callable | None = None,
                ai_factory: Callable | None = None, refresh_deps: Callable | None = None,
-               clock: Callable[[], datetime] = lambda: datetime.now(IST),
+               clock: Callable[[], datetime] = lambda: datetime.now(LOCAL),
                check_link: Callable = check_link, windows=None,
                find_companies: Callable = finder.find,
                popen: Callable | None = None) -> FastAPI:

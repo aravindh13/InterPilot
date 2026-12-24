@@ -361,21 +361,21 @@ def test_anthropic_no_credit_message():
 
 # ---------------------------------------------------------------- customer voice
 
-def _fact_problem(sentence, name="Bolna"):
+def _fact_problem(sentence, name="Vorna"):
     sents = [scout.Sentence(text=sentence, url="https://x.example/")]
     f = scout.Fact(text="t", quote=sentence[:60], url="https://x.example/")
     return scout.fact_problem(f, name, sents)
 
 
-def test_bolna_customer_quote_dropped():
-    s = "Bolna’s platform is easy to use and integrates smoothly with our products."
+def test_vorna_customer_quote_dropped():
+    s = "Vorna’s platform is easy to use and integrates smoothly with our products."
     assert _fact_problem(s) == "customer quote or praise"
 
 
 @pytest.mark.parametrize("s", ["We build AI agents for our customers in India.",
                                "Our platform automates calls for banks and clinics."])
 def test_real_company_sentences_kept(s):
-    assert _fact_problem(s, "Bolna") is None
+    assert _fact_problem(s, "Vorna") is None
 
 
 def test_recheck_applies_new_rule_from_cache_with_zero_calls(conn):

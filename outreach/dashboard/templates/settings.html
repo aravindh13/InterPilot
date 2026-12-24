@@ -134,7 +134,7 @@
   {{ form_open('/settings/sending', d.base) }}
     <div class="form">
       <label class="field">New mails a day (1 to 25)<input type="number" name="DAILY_NEW_LIMIT" min="1" max="25" value="{{ s.daily_new_limit }}"></label>
-      <label class="field">Send from (Indian time)<input type="time" name="SEND_START" value="{{ s.send_start.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
+      <label class="field">Send from (this computer's time)<input type="time" name="SEND_START" value="{{ s.send_start.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
       <label class="field">Until<input type="time" name="SEND_END" value="{{ s.send_end.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
     </div>
     {{ tick('FOLLOW_UPS', 'One follow-up after 4 working days without a reply', s.follow_ups) }}

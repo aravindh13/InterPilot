@@ -1,7 +1,7 @@
 [
   {"title": "Agentloop AI", "website": "http://agentloop.example/about", "city": "Chennai", "address": "12 Anna Salai, Chennai", "categoryName": "Software company", "categories": ["Software company"], "phone": "+91 00000 00001"},
-  {"title": "Tavina Systems", "website": "https://nevara.example", "city": "Bangalore", "address": "7 MG Road, Bangalore", "categoryName": "Software company", "categories": ["Software company"], "description": "LLM tools for retailers"},
-  {"title": "TAVIN Systems Pvt. Ltd.", "website": "https://nevar-systems.example", "city": "Chennai", "address": "2 Guindy, Chennai", "categoryName": "Software company", "categories": ["Software company"]},
+  {"title": "Tavina Systems", "website": "https://tavina.example", "city": "Bangalore", "address": "7 MG Road, Bangalore", "categoryName": "Software company", "categories": ["Software company"], "description": "LLM tools for retailers"},
+  {"title": "TAVIN Systems Pvt. Ltd.", "website": "https://tavin-systems.example", "city": "Chennai", "address": "2 Guindy, Chennai", "categoryName": "Software company", "categories": ["Software company"]},
   {"title": "Pondy Code Works", "website": "https://pondycode.example", "city": null, "address": "5 Beach Road, Pondicherry 605001", "categoryName": "Software company", "categories": ["Software company"]},
   {"title": "Nowhere Analytics", "website": "https://nowhere.example", "city": null, "address": null, "categoryName": "Data analytics", "categories": []},
   "oops, not an object"

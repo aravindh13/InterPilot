@@ -346,3 +346,9 @@ def test_an_ai_strategy_that_fails_the_checks_changes_nothing(tmp_path):
     old = (priv / "strategy.yaml").read_bytes()
     state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap")
     assert state.step == "failed" and (priv / "strategy.yaml").read_bytes() == old
+
+
+def test_address_lines_of_other_countries_never_reach_the_ai():
+    text = ("Hauptstrasse 5, 10115 Berlin\n12 Baker, London NW1 6XE\nBrooklyn, NY 11201\n"
+            "Trained on 50000 images\nHackathon winner 2024")
+    assert resume.clean_text(text) == ["Trained on 50000 images", "Hackathon winner 2024"]

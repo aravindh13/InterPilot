@@ -13,13 +13,13 @@ from outreach import db, send, setup_check
 from outreach import settings_edit as edit
 from outreach.config import ConfigError, Settings, load_settings
 from outreach.dashboard import app as dash
-from outreach.log import IST
+from outreach.log import LOCAL
 from outreach.strategy import StrategyError
 from outreach.tests.fakes import BODY, LINK, seed
 from outreach.tests.test_dashboard import HOME, HX
 from outreach.tests.test_write import ML, PROFILE, field, make_pitches
 
-NOW = datetime(2026, 12, 21, 10, 0, tzinfo=IST)
+NOW = datetime(2026, 12, 21, 10, 0, tzinfo=LOCAL)
 KEY = "gsk_SECRETSECRETSECRET1234"
 GH, LI = "https://github.com/asha-rao", "https://www.linkedin.com/in/asha-rao"
 
@@ -60,7 +60,7 @@ class Web:
             if "login" in url:
                 raise StrategyError("the link asks for a login")
         self.app = dash.create_app(lambda: load_settings(root / ".env", {}), root,
-                                   clock=lambda: datetime.now(IST), check_link=check_link)
+                                   clock=lambda: datetime.now(LOCAL), check_link=check_link)
         self.client = TestClient(self.app, base_url=HOME)
         self.conn = db.connect(root / "out" / "t.db")
 
@@ -150,7 +150,7 @@ def test_a_save_from_an_old_page_or_during_a_run_is_refused(web):
     before = web.files()
     refused(web, before, web.post("/settings/profile", base="old", name="B"), "reload")
     lock = web.root / "out" / "run.lock"
-    db.acquire_lock(lock, datetime.now(IST))
+    db.acquire_lock(lock, datetime.now(LOCAL))
     r = web.post("/settings/profile", base=web.base("profile"), name="B")
     assert "a run is going" in r.text and web.files() == before and lock.exists()
     lock.unlink()

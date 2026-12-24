@@ -23,7 +23,7 @@ from outreach.schemas import (FieldBrief, Fact, ProjectLine, ScoutBatchOutput, S
 from outreach.strategy import Strategy, allowed_profile, profile_version, valid_field
 
 AGENT = "scout"
-PROMPT_VERSION = "scout-2"
+PROMPT_VERSION = "scout-3"
 BATCH = 5
 MAX_TOKENS = 3000   # 5 companies need about 1,500; the rest is room
 
@@ -61,9 +61,9 @@ that book doctor appointments", "url": "https://lumen.example/"}], "unsure": fal
 
 Example 2 (invented):
 Company 102 "Brightside Interiors", sentence "Brightside designs modular kitchens for
-homes in Pune." No field fits.
+homes in Pune." The only field is again ai_agents, so no field fits.
 -> {"id": 102, "what_they_do": "Interior design for homes", "field_fit": 0,
-"best_field": null, "match": 0, "match_reason": "No software or AI work",
+"best_field": null, "match": 0, "match_reason": "Not in the student's field",
 "best_project": null, "facts": [{"text": "Designs modular kitchens", "quote": "designs
 modular kitchens for homes in Pune", "url": "https://brightside.example/"}],
 "unsure": false}

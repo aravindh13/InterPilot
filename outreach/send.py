@@ -10,7 +10,7 @@ outreach/gmail.py, made in main(); tests use a fake). A test reads every other m
 if one of them can send, imports the Gmail client or sets a mail to `sending` / `sent`.
 
 Guards, cheapest first; any "no" ends the run, not just one mail:
-  1 lock out/send.lock   2 MODE   3 PAUSE   4 Mon-Fri 9:30-11:30 IST   5 bounce rate over 5%,
+  1 lock out/send.lock   2 MODE   3 PAUSE   4 Mon-Fri 9:30-11:30 local   5 bounce rate over 5%,
   or 50 sent and no reply (both set the pause)   6 today's budget = min(DAILY_NEW_LIMIT,
   5 / 10 / 15 by week since the first send, 25) minus mails already sent today.
 Before the first mail: this is the one real database (out/tracker.db), the sent log
@@ -38,7 +38,7 @@ from pathlib import Path
 from outreach import approve, db, write
 from outreach.config import ROOT, SEND_LIMITS
 from outreach.find import norm_name, site_key
-from outreach.log import IST, log
+from outreach.log import LOCAL, log
 
 MAX_PER_DAY = 25
 RAMP = (5, 10, 15)                  # new mails a day in week 1, 2, 3 and later
@@ -69,21 +69,21 @@ class Report:
 
 # ---------------------------------------------------------------- numbers (status.py reads these)
 
-def ist(now: datetime) -> datetime:
-    return now.astimezone(IST)
+def local_time(now: datetime) -> datetime:
+    return now.astimezone(LOCAL)
 
 
 def sent_today(conn: sqlite3.Connection, now: datetime) -> int:
     return conn.execute(
         f"SELECT COUNT(*) FROM mails WHERE status IN ({','.join('?' * len(SENT_LIKE))}) "
-        "AND substr(sent_at, 1, 10) = ?", (*SENT_LIKE, ist(now).date().isoformat())).fetchone()[0]
+        "AND substr(sent_at, 1, 10) = ?", (*SENT_LIKE, local_time(now).date().isoformat())).fetchone()[0]
 
 
 def daily_limit(conn: sqlite3.Connection, settings, now: datetime) -> int:
     first = conn.execute(
         f"SELECT MIN(substr(sent_at, 1, 10)) FROM mails WHERE status IN "
         f"({','.join('?' * len(SENT_LIKE))})", SENT_LIKE).fetchone()[0]
-    week = 0 if first is None else (ist(now).date() - date.fromisoformat(first)).days // 7
+    week = 0 if first is None else (local_time(now).date() - date.fromisoformat(first)).days // 7
     return min(settings.daily_new_limit, RAMP[min(max(week, 0), len(RAMP) - 1)], MAX_PER_DAY)
 
 
@@ -124,12 +124,12 @@ def clear_pause(conn: sqlite3.Connection) -> None:
 
 def window_problem(settings, now: datetime) -> str | None:
     """Monday to Friday and SEND_LIMITS are fixed; .env can only choose hours inside them."""
-    t = ist(now)
+    t = local_time(now)
     if t.weekday() >= 5:
         return f"{t:%A} is not Monday to Friday"
     lo, hi = max(settings.send_start, SEND_LIMITS[0]), min(settings.send_end, SEND_LIMITS[1])
     if not lo <= t.time() < hi:
-        return f"{t:%H:%M} IST is outside {lo.hour}:{lo:%M}-{hi.hour}:{hi:%M}"
+        return f"{t:%H:%M} is outside {lo.hour}:{lo:%M}-{hi.hour}:{hi:%M}"
     return None
 
 
@@ -216,7 +216,7 @@ def set_result(path: Path, mail_id: int, result: str) -> None:
 
 
 def log_row(m: dict, result: str, now: datetime) -> dict:
-    return {"time": ist(now).isoformat(timespec="seconds"), "company": m["company"],
+    return {"time": local_time(now).isoformat(timespec="seconds"), "company": m["company"],
             "domain": site_key(m["domain"]) or "", "email_hash": email_hash(m["email"]),
             "mail_id": m["id"], "result": result}
 
@@ -270,7 +270,7 @@ def claim(conn: sqlite3.Connection, m: dict, now: datetime) -> bool:
         n = conn.execute(
             "UPDATE mails SET status = 'sending', sent_at = ? WHERE id = ? AND "
             "status = 'approved' AND approved_hash = ? AND subject = ? AND body = ?",
-            (ist(now).isoformat(timespec="seconds"), m["id"], m["approved_hash"],
+            (local_time(now).isoformat(timespec="seconds"), m["id"], m["approved_hash"],
              m["subject"], m["body"])).rowcount
     return n == 1
 
@@ -460,7 +460,7 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
                 conn.execute("UPDATE mails SET status = 'sent', gmail_id = ?, thread_id = ?, "
                              "sent_at = ? WHERE id = ? AND status = 'sending'",
                              (answer.get("id"), answer.get("threadId"),
-                              ist(clock()).isoformat(timespec="seconds"), mid))
+                              local_time(clock()).isoformat(timespec="seconds"), mid))
             rep.sent.append(mid)
             sent_one = True
             try:
@@ -503,7 +503,7 @@ def save_last(out_dir: Path, rep: Report, scheduled: bool) -> None:
     """out/last_send.json: what the last send run did, for the dashboard. No address, no text."""
     try:
         (Path(out_dir) / "last_send.json").write_text(json.dumps({
-            "time": datetime.now(IST).isoformat(timespec="seconds"), "mode": rep.mode,
+            "time": datetime.now(LOCAL).isoformat(timespec="seconds"), "mode": rep.mode,
             "sent": len(rep.sent), "skipped": len(rep.skipped), "stuck": len(rep.stuck),
             "stopped": rep.stopped, "scheduled": scheduled}), encoding="utf-8")
     except OSError:
@@ -554,7 +554,7 @@ def main(argv: list[str] | None = None) -> None:
         import sys
         out_dir.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(out_dir / "send_task.log", "a", encoding="utf-8", buffering=1)
-        print(f"--- {datetime.now(IST):%Y-%m-%d %H:%M}")
+        print(f"--- {datetime.now(LOCAL):%Y-%m-%d %H:%M}")
 
     def stop(why: str) -> None:
         print(f"stopped: {why}")
@@ -609,7 +609,7 @@ def main(argv: list[str] | None = None) -> None:
         inbox.run(c, reader)
 
     rep = run(conn, load_settings, client, rules=rules, out_dir=settings.db_path.parent,
-              version=version, clock=lambda: datetime.now(IST),
+              version=version, clock=lambda: datetime.now(LOCAL),
               inbox_check=None if settings.mode == "dry-run" else inbox_check,
               scheduled=args.scheduled, setup=lambda: setup_check.missing(load_settings()))
     save_last(out_dir, rep, args.scheduled)
