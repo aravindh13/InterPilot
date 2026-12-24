@@ -95,6 +95,8 @@ def morning(conn: sqlite3.Connection, settings, profile: dict, strategy, now: da
     from outreach.strategy import profile_version
     try:
         res = run(conn, (connect or gmail_read.connect_read)(settings))
+    except gmail_read.Offline as e:
+        return [f"Replies were not read and no follow-up was made: {e}."]
     except gmail_read.NoLogin:
         return ["Replies were not read: log in to the inbox once (Setup, Gmail). Until then no "
                 "follow-up is made."]
@@ -124,7 +126,7 @@ def main(argv: list[str] | None = None) -> None:
     settings = load_settings()
     if args.login:
         try:
-            gmail_read.connect_read(settings, login=True)
+            gmail_read.connect_read(settings, login="again")
             print("logged in (read-only)")
         except gmail_read.NoLogin as e:
             print(f"stopped: {e}")

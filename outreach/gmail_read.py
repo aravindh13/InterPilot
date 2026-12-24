@@ -6,7 +6,7 @@ so none can be saved. The token is never printed or logged.
 
 from datetime import date
 
-from outreach.google_login import NoLogin, credentials  # noqa: F401
+from outreach.google_login import NoLogin, Offline, credentials  # noqa: F401
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"

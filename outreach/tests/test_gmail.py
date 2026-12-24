@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import RefreshError, TransportError
 from google.oauth2.credentials import Credentials
 
 from outreach import gmail
@@ -120,3 +120,21 @@ def test_a_refused_refresh_is_no_login_without_the_token_text(tmp_path, monkeypa
     with pytest.raises(gmail.NoLogin) as e:
         gmail.connect(s)
     assert SECRET not in str(e.value) and e.value.__cause__ is None
+
+
+def test_no_internet_is_not_a_missing_login(tmp_path, monkeypatch):                  # B9
+    monkeypatch.setattr("google_auth_oauthlib.flow.InstalledAppFlow", Flow)
+    s = settings(tmp_path)
+    s.gmail_token_file.write_text(creds(expired=True).to_json(), encoding="utf-8")
+
+    def offline(self, request):
+        raise TransportError(f"no route {SECRET}")
+    monkeypatch.setattr(Credentials, "refresh", offline)
+    Flow.ran = 0
+    for login in (False, True):
+        with pytest.raises(gmail.NoLogin, match="check your internet") as e:
+            gmail.connect(s, login=login)
+        assert SECRET not in str(e.value)
+    assert Flow.ran == 0
+    gmail.connect(s, login="again")                 # the button opens Google in any case
+    assert Flow.ran == 1

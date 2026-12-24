@@ -4,8 +4,8 @@
      Reading login: <span class="{{ 'yes' if g.reads else 'no' }}">{{ 'done' if g.reads else 'not yet' }}</span>.</p>
   {% if g.busy %}<p class="msgline">Google opened in your browser. Choose your account and allow access there. This page updates by itself.</p>{% endif %}
   {% if g.client and not g.busy %}<div class="row">
-    {% if not g.sends %}<button class="good" hx-post="/setup/login/send" hx-target="#gmail" hx-swap="outerHTML">Log in for sending</button>{% endif %}
-    {% if not g.reads %}<button hx-post="/setup/login/read" hx-target="#gmail" hx-swap="outerHTML">Log in for reading replies (read-only)</button>{% endif %}
+    <button {% if not g.sends %}class="good" {% endif %}hx-post="/setup/login/send" hx-target="#gmail" hx-swap="outerHTML">Log in {{ 'again ' if g.sends }}for sending</button>
+    <button hx-post="/setup/login/read" hx-target="#gmail" hx-swap="outerHTML">Log in {{ 'again ' if g.reads }}for reading replies (read-only)</button>
   </div>{% endif %}
-  <p><small>A login sends nothing. Reading asks Google for headers only, never for the text of a mail. Without it no follow-up is made.</small></p>
+  <p><small>A login sends nothing. Google can end a login (for example after 7 days for a test app): then log in again here. Reading asks Google for headers only, never for the text of a mail. Without it no follow-up is made.</small></p>
 </div>

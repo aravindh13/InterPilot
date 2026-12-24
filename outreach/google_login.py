@@ -9,25 +9,38 @@ class NoLogin(Exception):
     """No usable Gmail login. The message never holds token text."""
 
 
-def credentials(token_file: Path, client_file: Path, scopes: list[str], login: bool, hint: str):
-    from google.auth.exceptions import GoogleAuthError
+class Offline(NoLogin):
+    """Google could not be asked: the saved login may be fine."""
+
+
+OFFLINE = ("Google could not be reached: check your internet connection and try again (your Gmail "
+           "login is still saved)")
+
+
+def credentials(token_file: Path, client_file: Path, scopes: list[str], login: bool | str, hint: str):
+    """login: False = never open a browser; True = only if the saved login does not work;
+    "again" = always (the user pressed the login button, maybe for another account)."""
+    from google.auth.exceptions import GoogleAuthError, TransportError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     token = Path(token_file)
     creds = None
-    if token.exists():
+    if token.exists() and login != "again":
         try:
             creds = Credentials.from_authorized_user_file(str(token), scopes)
             if not creds.valid and creds.refresh_token:
                 creds.refresh(Request())
                 _save(token, creds)
+        except TransportError:          # no internet: the login itself may be fine
+            raise Offline(OFFLINE) from None
         except (GoogleAuthError, ValueError, OSError):    # expired, refused or unreadable
             creds = None
     if creds is None or not creds.valid:
         if not login:
-            raise NoLogin(f"no Gmail login ({hint})")
+            raise NoLogin((f"the Gmail login is too old or was refused ({hint})" if token.exists()
+                           else f"no Gmail login ({hint})"))
         client = Path(client_file)
         if not client.exists():
             raise NoLogin(f"the Google client file is missing: save it as {client}")

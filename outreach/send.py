@@ -567,7 +567,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     if args.login:
         try:
-            gmail.connect(settings, login=True)
+            gmail.connect(settings, login="again")
             print("logged in (nothing was sent)")
         except gmail.NoLogin as e:
             print(f"stopped: {e}")

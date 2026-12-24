@@ -14,7 +14,7 @@ import pytest
 from outreach import autosend, day, db, finder, run, send
 from outreach.config import Settings, load_settings
 from outreach.dashboard import app as dash
-from outreach.gmail_read import NoLogin, ReadError
+from outreach.gmail_read import NoLogin, Offline, ReadError
 from outreach.log import LOCAL
 from outreach.strategy import parse_strategy
 from outreach.tests.fakes import LINK, FakeGmail, seed
@@ -77,6 +77,7 @@ def test_the_day_reads_signs_imports_runs_and_ends_at_ready_to_review(conn, tmp_
 
 
 @pytest.mark.parametrize("error, says", [(NoLogin("x"), "log in to the inbox once"),
+                                         (Offline("check your internet"), "check your internet"),
                                          (ReadError(500, "down"), "could not be read (ReadError)"),
                                          (OSError("no network"), "could not be read (OSError)")])
 def test_without_the_inbox_the_day_goes_on_but_makes_no_follow_up(conn, tmp_path, monkeypatch,

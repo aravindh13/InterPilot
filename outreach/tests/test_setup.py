@@ -92,6 +92,8 @@ def test_a_new_person_goes_from_nothing_to_ready(tmp_path):
     assert started == [[sys.executable, "-m", "outreach.send", "--login"]]
     assert web.post("/setup/login/other", headers=HX).status_code == 404
     (p / "token.json").write_text("{}", encoding="utf-8")
+    app.state.login = None                          # a login that is there may be expired: B9
+    assert "Log in again for sending" in web.get("/setup/gmail").text
     assert setup_check.missing(get(), tmp_path) == {}
     assert "Everything is ready" in web.get("/setup").text and "Setup is not complete" not in web.get("/").text
 
@@ -157,7 +159,7 @@ def test_login_only_logs_in(tmp_path, monkeypatch, capsys, module, name):
     calls = []
     monkeypatch.setattr(name, lambda settings, login=False: calls.append(login))
     importlib.import_module(f"outreach.{module}").main(["--login"])
-    assert calls == [True] and "logged in" in capsys.readouterr().out
+    assert calls == ["again"] and "logged in" in capsys.readouterr().out
     assert not (tmp_path / "out" / "t.db").exists()             # no database, no mail
 
 
