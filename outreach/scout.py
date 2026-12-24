@@ -412,6 +412,7 @@ def default_batch(provider: str) -> int:
     return 1 if provider == "lmstudio" else BATCH
 
 
+@db.alone
 def main(argv: list[str] | None = None) -> None:
     from outreach.config import ROOT, load_profile, load_settings
     from outreach.log import log

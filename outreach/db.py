@@ -1,5 +1,6 @@
 """tracker.db: tables from SYSTEM_DESIGN.md 3.1, stage moves from 3.2, step loop from 3.3."""
 
+import functools
 import hashlib
 import json
 import os
@@ -597,6 +598,28 @@ def unlock(path: Path) -> None:
         except PermissionError:         # Windows: another program reads it right now
             time.sleep(0.05)
     Path(path).unlink(missing_ok=True)
+
+
+def alone(main):
+    """For a terminal command that changes companies or mails: it takes out/run.lock like the
+    dashboard does, so two of them never work at the same time."""
+    @functools.wraps(main)
+    def command(argv: list[str] | None = None):
+        from outreach.config import ConfigError, load_settings
+        try:
+            lock = Path(load_settings().db_path).parent / "run.lock"
+        except ConfigError as e:
+            print(f"stopped: {e}")
+            return None
+        if not acquire_lock(lock, datetime.now()):
+            print(f"stopped: another run is going ({lock.name}), maybe in the dashboard. Try again "
+                  "when it ends")
+            return None
+        try:
+            return main() if argv is None else main(argv)
+        finally:
+            unlock(lock)
+    return command
 
 
 if __name__ == "__main__":

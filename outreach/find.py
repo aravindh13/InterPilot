@@ -256,6 +256,7 @@ def import_file(conn: sqlite3.Connection, source: str, path: Path | str) -> Coun
     return counts
 
 
+@db.alone
 def main(argv: list[str] | None = None) -> None:
     from outreach.config import load_settings
     from outreach.log import log

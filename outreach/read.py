@@ -786,6 +786,7 @@ def load_keywords() -> re.Pattern:
     return keyword_pattern(keywords(strategy))
 
 
+@db.alone
 def main(argv: list[str] | None = None) -> None:
     from outreach.config import load_settings
     from outreach.log import log

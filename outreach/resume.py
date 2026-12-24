@@ -635,7 +635,21 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
     puts all 3 copies back; if the program is closed, recover() does it at the next start. A
     pause that is not ours (set before or during it) always stays. The caller holds out/run.lock.
     ponytail: a mark or approval made in the terminal while this runs is lost if it fails (the
-    dashboard refuses them); restore only the refreshed companies if that ever hurts."""
+    dashboard refuses them); restore only the refreshed companies if that ever hurts.
+    It also holds out/send.lock: a mail sent now must never be forgotten by putting a copy back."""
+    lock = Path(conn.execute("PRAGMA database_list").fetchone()[2]).parent / "send.lock"
+    if not db.acquire_lock(lock, datetime.now()):
+        state.step, state.error = "failed", ("Mails are being sent now: nothing was changed. Try "
+                                             "again when that ends.")
+        return state
+    try:
+        return _refresh(conn, deps, state, snap_dir, on_step)
+    finally:
+        db.unlock(lock)
+
+
+def _refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, snap_dir: Path,
+             on_step) -> RefreshState:
     from outreach import refresh as refresher
     from outreach.config import load_profile
 

@@ -221,6 +221,7 @@ def run(conn: sqlite3.Connection, rules: Rules) -> dict[str, int]:
     return db.run_step(conn, "new", "cleaned", lambda row: round1(row, rules))
 
 
+@db.alone
 def main() -> None:
     from outreach.config import ROOT, ConfigError, load_settings
     from outreach.log import log

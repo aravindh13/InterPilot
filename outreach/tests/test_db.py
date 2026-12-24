@@ -1,5 +1,6 @@
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -229,3 +230,19 @@ def test_drop_kind_saved_and_reopen_only_score(conn):
     assert conn.execute("SELECT stage FROM companies WHERE id = ?", (a,)).fetchone()[0] == "read"
     with pytest.raises(ValueError):
         db.reopen_for_rescore(conn, b, "resume changed")  # rule drops are final
+
+
+def test_a_terminal_command_waits_for_the_dashboard(tmp_path, monkeypatch, capsys):    # B16
+    import importlib
+    from outreach.config import Settings
+    s = Settings(db_path=tmp_path / "t.db", log_path=tmp_path / "l")
+    monkeypatch.setattr("outreach.config.load_settings", lambda *a: s)
+    assert db.acquire_lock(tmp_path / "run.lock", datetime.now())
+    for name in ("refresh", "scout", "write", "contact", "read", "clean", "find"):
+        importlib.import_module(f"outreach.{name}").main()
+        assert "another run is going" in capsys.readouterr().out, name
+    assert not (tmp_path / "t.db").exists()
+    db.unlock(tmp_path / "run.lock")
+    seen = []
+    db.alone(lambda argv=None: seen.append((tmp_path / "run.lock").exists()))()
+    assert seen == [True] and not (tmp_path / "run.lock").exists()

@@ -716,6 +716,7 @@ def load_samples(root: Path) -> list[str]:
     return [personal.strip(p.read_text(encoding="utf-8")) for p in sorted(Path(folder).glob("*.txt"))]
 
 
+@db.alone
 def main(argv: list[str] | None = None) -> None:
     import sys
 

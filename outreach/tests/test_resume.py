@@ -632,3 +632,16 @@ def test_refresh_works_without_a_strategy_file(tmp_path):
     (priv / "strategy.yaml").unlink()
     assert resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap").step == "failed"
     assert not (priv / "strategy.yaml").exists()
+
+
+def test_a_refresh_waits_for_a_send_and_holds_its_lock(tmp_path):                      # B16
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient({"version": 1, "fields": [field()]}))
+    old, lock = (priv / "strategy.yaml").read_bytes(), tmp_path / "send.lock"
+    assert db.acquire_lock(lock, datetime.now())
+    state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap")
+    assert state.step == "failed" and "being sent" in state.error and lock.exists()
+    assert (priv / "strategy.yaml").read_bytes() == old and db.pause_reason(conn, Settings()) is None
+    db.unlock(lock)
+    held = []
+    resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap", lambda n: held.append(lock.exists()))
+    assert held and all(held) and not lock.exists()
