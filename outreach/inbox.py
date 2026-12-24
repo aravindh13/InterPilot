@@ -47,13 +47,14 @@ def run(conn: sqlite3.Connection, reader) -> dict:
     sent = [dict(r) for r in conn.execute(
         "SELECT m.id, m.gmail_id, m.thread_id, m.sent_at, k.email, c.id AS company_id, "
         "c.name AS company FROM mails m JOIN contacts k ON k.id = m.contact_id "
-        "JOIN companies c ON c.id = k.company_id WHERE m.status = ? AND m.thread_id "
+        "JOIN companies c ON c.id = k.company_id WHERE m.status = ? AND m.sent_at "
         "IS NOT NULL ORDER BY m.id", ("sent",))]
     if not sent:
         return out
     threads: dict[str, list[dict]] = {}
     for m in sent:
-        threads.setdefault(m["thread_id"], []).append(m)
+        if m["thread_id"]:          # none: you marked it "It was sent"; a bounce names its address
+            threads.setdefault(m["thread_id"], []).append(m)
     for tid, mails in threads.items():
         c = mails[0]
         try:

@@ -346,3 +346,26 @@ def test_my_own_draft_in_the_thread_is_not_a_reply(conn):
     assert events(conn) == []
     r = Reader({f"T{a}": [ours(a), msg("r1", ["INBOX"]), draft]})     # a real reply still counts
     assert inbox.run(conn, r)["replies"] == ["Co1"]
+
+
+def test_a_bounce_of_a_mail_marked_was_sent_is_found_by_its_address(conn):          # B18
+    (a,) = sent_mail(conn)
+    with conn:
+        conn.execute("UPDATE mails SET thread_id = NULL, gmail_id = NULL")
+    out = inbox.run(conn, Reader(bounces=[msg("d", [], "mailer-daemon@googlemail.com",
+                                              failed=["a@co1.example"], thread_id="x")]))
+    assert out["bounces"] == ["Co1"] and [e["type"] for e in events(conn)] == ["bounce"]
+
+
+def test_a_follow_up_due_during_a_pause_goes_out_once_after_it(conn, tmp_path):      # B2
+    fid, gmail = ready_followup(conn), FakeGmail()
+    log_first_mail(tmp_path)
+    send.set_pause(conn, "holiday")
+    assert "holiday" in go(conn, tmp_path, gmail, lambda c: None).stopped and gmail.calls == 0
+    assert conn.execute("SELECT status FROM mails WHERE id = ?", (fid,)).fetchone()[0] == "approved"
+    send.clear_pause(conn)
+    later = MON + timedelta(days=14)
+    assert go(conn, tmp_path, gmail, lambda c: None, at=later).sent == [fid]
+    assert followup.create_due(conn, later + timedelta(days=30), "v1", "Asha Rao") == []
+    go(conn, tmp_path, gmail, lambda c: None, at=later + timedelta(days=1))
+    assert gmail.calls == 1
