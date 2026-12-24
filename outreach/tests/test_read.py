@@ -679,3 +679,14 @@ def test_points_injection_never_picked():
             "Acme AI helps hospitals automate billing with an LLM platform.\n")
     found = pick_sentences([Page("https://acme.example/", "home", True, text)], KW)
     assert [s.text for s in found] == ["Acme AI helps hospitals automate billing with an LLM platform."]
+
+
+def test_a_page_two_companies_share_stays_with_the_first(conn):                        # B22
+    a = db.add_company(conn, "A", "a.example", "test")
+    b = db.add_company(conn, "B", "b.example", "test")
+    page = Page("https://group.example/", "home", True, "one")
+    save_pages(conn, a, [page])
+    save_pages(conn, b, [page])
+    assert [tuple(r) for r in conn.execute("SELECT company_id, text FROM pages")] == [(a, "one")]
+    save_pages(conn, a, [Page("https://group.example/", "home", True, "new")])
+    assert conn.execute("SELECT text FROM pages").fetchone()[0] == "new"

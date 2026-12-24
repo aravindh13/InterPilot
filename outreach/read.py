@@ -619,8 +619,11 @@ def save_pages(conn: sqlite3.Connection, company_id: int, pages: list[Page]) -> 
     with conn:  # one commit for all pages of a company
         for p in pages:
             conn.execute(
-                "INSERT OR REPLACE INTO pages (company_id, url, text, ok, read_at) "
-                "VALUES (?, ?, ?, ?, datetime('now'))",
+                # a page two companies share stays with the first one: its proof needs it
+                "INSERT INTO pages (company_id, url, text, ok, read_at) "
+                "VALUES (?, ?, ?, ?, datetime('now')) ON CONFLICT (url) DO UPDATE SET "
+                "text = excluded.text, ok = excluded.ok, read_at = excluded.read_at "
+                "WHERE pages.company_id = excluded.company_id",
                 (company_id, p.url, p.text, int(p.ok)))
 
 
