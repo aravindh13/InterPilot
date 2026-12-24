@@ -256,7 +256,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             return page(request, conn, "home.html", "home", title="Home", rep=rep, keys=keys,
                         fields=fields, summary=run.summary(conn), run=state.run,
                         refresh=state.refresh,
-                        lock=paths.lock.exists(), pending=state.pending is not None,
+                        lock=db.lock_held(paths.lock), pending=state.pending is not None,
                         find_problem=find_problem())
         finally:
             conn.close()
@@ -332,7 +332,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             if state.run.running:
                 return "A run is already going."
             if not db.acquire_lock(paths.lock, clock()):
-                return "Another run holds out/run.lock (a terminal run?). If none is going, delete the file."
+                return "Another run is going (out/run.lock), maybe in the terminal. Wait until it ends."
             state.run.running = True
             state.run.stop.clear()
             if kind in ("run", "find"):
@@ -352,7 +352,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     def run_panel(request: Request, note: str | None = None):
         return templates.TemplateResponse(request, "_run.html", {
-            "run": state.run, "note": note, "lock": paths.lock.exists(),
+            "run": state.run, "note": note, "lock": db.lock_held(paths.lock),
             "refresh": state.refresh, "find_problem": find_problem()})
 
     @app.post("/run")

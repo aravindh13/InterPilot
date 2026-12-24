@@ -1,5 +1,6 @@
 """Phase 8: run.py with every step faked: no network, no AI."""
 
+import os
 import re
 import sqlite3
 from datetime import datetime, timedelta
@@ -77,6 +78,22 @@ def test_lock_refuses_a_second_run(tmp_path):
     assert db.acquire_lock(lock, NOW) and not db.acquire_lock(lock, NOW)
     db.unlock(lock)
     assert db.acquire_lock(lock, NOW)
+
+
+def test_a_lock_of_a_program_that_is_gone_is_free(tmp_path):                    # B13
+    lock, now = tmp_path / "run.lock", datetime.now(LOCAL)
+    ten_ago = (now - timedelta(minutes=10)).timestamp()
+    lock.write_text(f"{ten_ago} {os.getpid()}")               # alive: held
+    assert db.lock_held(lock) and not db.acquire_lock(lock, now)
+    lock.write_text(f"{ten_ago} {0x7FFFFFFC}")                # no such program: free
+    assert not db.lock_held(lock) and db.acquire_lock(lock, now)
+    db.touch_lock(lock)                                       # keeps our number in the file
+    assert lock.read_text().split()[1] == str(os.getpid()) and not db.acquire_lock(lock, now)
+    for text in ("", "abc", f"{ten_ago} x"):                      # it died while it wrote the file
+        lock.write_text(text)
+        assert not db.acquire_lock(lock, now)                 # maybe being written just now
+        os.utime(lock, (ten_ago, ten_ago))
+        assert db.acquire_lock(lock, now)
 
 
 def test_backup_is_a_real_copy_and_keeps_seven(conn, tmp_path):

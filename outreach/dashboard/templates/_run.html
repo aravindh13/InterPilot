@@ -27,5 +27,5 @@
   {% if find_problem and not run.running %}<small>Find companies: {{ find_problem }}.</small>{% endif %}
   {% if note %}<p class="err" role="alert">{{ note }}</p>{% endif %}
   {% if run.last_error %}<p class="err">Last error: {{ run.last_error }}</p>{% endif %}
-  {% if lock and not run.running %}<p class="err">out/run.lock exists: a terminal run may be going. If none is, delete the file.</p>{% endif %}
+  {% if lock and not run.running %}<p class="err">Another run is going (out/run.lock), maybe in the terminal.</p>{% endif %}
 </div>

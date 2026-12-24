@@ -565,8 +565,8 @@ and code checks and Checker run again (3.2). It needs a new A before it can be s
   company files stays a terminal command.
 - **Lock.** `out/run.lock` is made with `O_EXCL` and holds the process id and start
   time. `run.py` in the terminal takes the same lock, so two runs never overlap,
-  whichever side starts them. A lock whose process is gone shows as "old lock" with a
-  button to clear it.
+  whichever side starts them. A lock whose process is gone is free: the next run takes it
+  (`db.lock_held`).
 - **Stop.** This sets a stop flag. The job finishes the company it is on (one commit
   per company, 3.3), then exits.
 - **Continue.** Press "Run today" again. The stage queue picks up where it stopped,

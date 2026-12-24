@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -510,8 +511,56 @@ def pause_reason(conn: sqlite3.Connection, settings) -> str | None:
 
 # ---------------------------------------------------------------- lock
 
-LOCK_STALE = 3 * 3600               # ponytail: a lock is old after 3 h; no pid check (os.kill on
-                                    # Windows would kill the process). Delete the lock file by hand.
+LOCK_STALE = 3 * 3600               # seconds without a touch: nobody works on it any more
+
+
+def _alive(pid: int) -> bool:
+    """Is this program running? Only looks: never os.kill on Windows, it would end the program.
+    ponytail: Windows can give an old number to a new program; then LOCK_STALE frees the lock."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass
+        return True
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    k.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    h = k.OpenProcess(0x1000, False, pid)           # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return ctypes.get_last_error() != 87        # 87: no such program; else it may not be opened
+    try:
+        code = wintypes.DWORD()
+        return not k.GetExitCodeProcess(h, ctypes.byref(code)) or code.value == 259  # still active
+    finally:
+        k.CloseHandle(h)
+
+
+def lock_held(path: Path, now: datetime | None = None) -> bool:
+    """False: no lock file, or one left by a program that is gone (its number is in the file)."""
+    path, now = Path(path), time.time() if now is None else now.timestamp()
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True                     # another program is writing it right now
+    try:
+        at, *pid = text.split()
+        if now - float(at) >= LOCK_STALE:
+            return False
+        return not pid or _alive(int(pid[0]))       # no number: made by an older version
+    except ValueError:                  # empty or damaged: the program died while it wrote it
+        try:
+            return time.time() - path.stat().st_mtime < 60
+        except OSError:
+            return False
 
 
 def acquire_lock(path: Path, now: datetime) -> bool:
@@ -521,26 +570,21 @@ def acquire_lock(path: Path, now: datetime) -> bool:
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            try:
-                age = now.timestamp() - float(path.read_text().strip())
-            except (ValueError, OSError):
-                return False
-            if age < LOCK_STALE:
+            if lock_held(path, now):
                 return False
             path.unlink(missing_ok=True)   # old: the program that made it is gone
             continue
         with os.fdopen(fd, "w") as f:
-            f.write(str(now.timestamp()))
+            f.write(f"{now.timestamp()} {os.getpid()}")
         return True
     return False
 
 
 def touch_lock(path: Path) -> None:
     """A long run keeps its own lock fresh (LOCK_STALE). Only for the holder of the lock."""
-    import time
     if Path(path).exists():
         try:
-            Path(path).write_text(str(time.time()))
+            Path(path).write_text(f"{time.time()} {os.getpid()}")
         except OSError:
             pass                        # read by another program right now: the next call does it
 
