@@ -153,19 +153,17 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         except (StrategyError, FileNotFoundError, yaml.YAMLError):
             return None
 
-    def links_of() -> set[str] | None:
+    def rules_of() -> tuple[str, set[str], list[str]]:
+        """(version, links, never-mention list) for approve and edit. If a file cannot be read a
+        check would be skipped, so the button is refused instead."""
         try:
             p = load_profile(paths.profile)
-            return write.code_links(p, load_strategy(paths.strategy, p), get_settings())
-        except (StrategyError, FileNotFoundError, yaml.YAMLError):
-            return None
-
-    def never_of() -> list[str]:
-        try:
-            return check.never_list(load_profile(paths.profile))
-        except (FileNotFoundError, yaml.YAMLError) as e:
-            raise approve.Refused("private/profile.yaml cannot be read, so the never-mention "
-                                  "rule cannot be checked: not changed") from e
+            strat = load_strategy(paths.strategy, p)
+            return (profile_version(p, strat), write.code_links(p, strat, get_settings()),
+                    check.never_list(p))
+        except (StrategyError, OSError, yaml.YAMLError, ValueError, TypeError, AttributeError) as e:
+            raise approve.Refused("private/profile.yaml or private/strategy.yaml cannot be read, so "
+                                  f"this mail cannot be checked: nothing was changed ({e})") from e
 
     def groq_left(s, now: datetime) -> int | None:
         """Groq tokens left in the rolling 24 hours (the same count llm.Limiter uses), or None
@@ -501,8 +499,9 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     @app.post("/review/{mail_id}/approve")
     async def do_approve(request: Request, mail_id: int):
         def go(conn, form):
-            approve.approve(conn, mail_id, version_of(), red_ok=form.get("red_ok") == "yes",
-                            links=links_of(), seen=str(form.get("seen", "")))
+            version, links, _ = rules_of()
+            approve.approve(conn, mail_id, version, red_ok=form.get("red_ok") == "yes",
+                            links=links, seen=str(form.get("seen", "")))
             log("approve", path=get_settings().log_path, mail_id=mail_id, by="dashboard")
         return await _act(request, mail_id, go, "Approved. Nothing was sent.")
 
@@ -539,8 +538,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     async def do_edit(request: Request, mail_id: int):
         def go(conn, form):
             subject, body = approve.parse_edit(str(form.get("text", "")))
-            res = approve.apply_edit(conn, mail_id, subject, body, links_of(),
-                                     never_of(), str(form.get("seen", "")))
+            _, links, never = rules_of()
+            res = approve.apply_edit(conn, mail_id, subject, body, links, never, str(form.get("seen", "")))
             return ("Changed: approval removed, code checks run again. It needs A again."
                     if res["changed"] else "No change.")
         return await _act(request, mail_id, go, "Changed.", edit_back=True, stay=True)

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from outreach import approve, db, run
 from outreach.config import Settings
 from outreach.dashboard import app as dash
-from outreach.tests.fakes import BODY, seed
+from outreach.tests.fakes import BODY, LINK, seed
 
 HOME = "http://127.0.0.1:8765"
 HX = {"HX-Request": "true", "Sec-Fetch-Site": "same-origin"}
@@ -68,6 +68,14 @@ class Env:
 @pytest.fixture
 def env(tmp_path):
     return Env(tmp_path)
+
+
+@pytest.fixture
+def files(monkeypatch):
+    """A profile and strategy that can be read and that made the seeded mails (version v1)."""
+    monkeypatch.setattr(dash, "load_strategy", lambda *a: SimpleNamespace(fields=[]))
+    monkeypatch.setattr(dash, "profile_version", lambda *a: "v1")
+    monkeypatch.setattr(dash.write, "code_links", lambda *a: {LINK})
 
 
 def add_fact(conn, url, quote="We build agents for banks every day"):
@@ -144,7 +152,7 @@ def test_own_origin_is_accepted_and_get_never_changes_anything(env):
 
 # ---------------------------------------------------------------- approve, never send
 
-def test_approve_sets_approved_and_sends_nothing(env):
+def test_approve_sets_approved_and_sends_nothing(env, files):
     (mid,) = seed(env.conn)
     r = env.post(f"/review/{mid}/approve", data=env.seen(mid))
     assert "Approved. Nothing was sent." in r.text
@@ -216,7 +224,7 @@ def test_no_dashboard_file_imports_send_or_gmail_or_writes_sql():
         assert not re.search(r"status\s*=\s*'(sending|sent)'", text), p.name
 
 
-def test_red_warning_needs_a_clear_yes(env):
+def test_red_warning_needs_a_clear_yes(env, files):
     (mid,) = seed(env.conn, warnings=["RED: the number 40 is not in a fact"])
     page = env.get("/review").text
     assert 'name="red_ok"' in page and "required" in page
@@ -256,7 +264,7 @@ def test_a_javascript_link_is_text_not_a_link(env):
 
 # ---------------------------------------------------------------- edit
 
-def test_editing_an_approved_mail_removes_the_approval_and_checks_again(env):
+def test_editing_an_approved_mail_removes_the_approval_and_checks_again(env, files):
     (mid,) = seed(env.conn, status="approved")
     assert status_of(env)["status"] == "approved"
     assert "Subject:" in env.get(f"/review/{mid}/edit").text
@@ -281,7 +289,7 @@ def test_a_bad_edit_is_refused_with_the_reason(env):
     assert "no subject line\n\nbody</textarea>" in r.text      # B1: the typed text is still there
 
 
-def test_only_the_text_that_was_shown_can_be_approved_or_edited(env):       # B3
+def test_only_the_text_that_was_shown_can_be_approved_or_edited(env, files):       # B3
     (mid,) = seed(env.conn)
     old = env.seen(mid)
     assert f'name="seen" value="{old["seen"]}"' in env.get("/review").text
@@ -296,6 +304,18 @@ def test_only_the_text_that_was_shown_can_be_approved_or_edited(env):       # B3
     assert approve.load(env.conn, mid)["body"].endswith("Asha Best")
     env.post(f"/review/{mid}/approve", data=env.seen(mid))
     assert status_of(env)["status"] == "approved"
+
+
+@pytest.mark.parametrize("name, text", [("strategy.yaml", None), ("strategy.yaml", "fields: ["),
+                                        ("strategy.yaml", "fields: []"), ("profile.yaml", "a: [")])
+def test_files_that_cannot_be_read_refuse_approve_and_edit(env, name, text):       # B6
+    (mid,) = seed(env.conn, version="very old")
+    if text is not None:
+        (env.root / "private" / name).write_text(text, encoding="utf-8")
+    r = env.post(f"/review/{mid}/approve", data=env.seen(mid))
+    assert "cannot be read" in r.text and status_of(env)["status"] == "passed"
+    r = env.post(f"/review/{mid}/edit", data=env.seen(mid, text="Subject: a\n\nmy words"))
+    assert "cannot be read" in r.text and "my words</textarea>" in r.text
 
 
 def test_a_refused_reject_keeps_the_reason(env):                            # B1
@@ -610,7 +630,7 @@ def test_groq_tokens_left_counts_the_last_24_hours(tmp_path):
     assert re.search(r"Groq tokens left today</span>\s*<span class=\"v\">700<", e.get("/").text)
 
 
-def test_review_moves_on_to_the_next_mail_and_skip_is_a_link(env):
+def test_review_moves_on_to_the_next_mail_and_skip_is_a_link(env, files):
     seed(env.conn, n=3)
     page = env.get("/review?n=1").text
     assert "2 of 3" in page and 'href="/review?n=2"' in page and 'id="btn-skip"' in page
