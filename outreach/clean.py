@@ -10,6 +10,7 @@ import csv
 import json
 import re
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +26,22 @@ CITY_ALIASES = {
     "guindy": "chennai", "ambattur": "chennai",
     "pondicherry": "puducherry", "pondy": "puducherry", "pondcherry": "puducherry",
     "kovai": "coimbatore", "comibatore": "coimbatore",
+    "gurgaon": "gurugram", "bombay": "mumbai", "andheri": "mumbai", "powai": "mumbai",
+    "new delhi": "delhi", "calcutta": "kolkata", "salt lake": "kolkata",
+    "secunderabad": "hyderabad", "hitec city": "hyderabad", "hitech city": "hyderabad",
+    "gachibowli": "hyderabad", "madhapur": "hyderabad", "cyberabad": "hyderabad",
+    "poona": "pune", "pimpri chinchwad": "pune", "pimpri": "pune", "chinchwad": "pune",
+    "hinjewadi": "pune", "hinjawadi": "pune", "kharadi": "pune",
+    "koramangala": "bengaluru", "indiranagar": "bengaluru", "hsr layout": "bengaluru",
+    "mysore": "mysuru", "mangalore": "mangaluru", "belgaum": "belagavi", "hubli": "hubballi",
+    "cochin": "kochi", "ernakulam": "kochi", "trivandrum": "thiruvananthapuram",
+    "calicut": "kozhikode", "trichur": "thrissur", "baroda": "vadodara", "vizag": "visakhapatnam",
+    "trichy": "tiruchirappalli", "tiruchi": "tiruchirappalli", "tiruchirapalli": "tiruchirappalli",
+    "tuticorin": "thoothukudi", "banaras": "varanasi", "benares": "varanasi",
+    "allahabad": "prayagraj", "simla": "shimla", "greater noida": "noida",
+    "nyc": "new york", "new york city": "new york", "münchen": "munich", "munchen": "munich",
+    "köln": "cologne", "koln": "cologne", "wien": "vienna", "zürich": "zurich", "genève": "geneva",
+    "milano": "milan", "roma": "rome", "praha": "prague", "lisboa": "lisbon", "warszawa": "warsaw",
 }
 # Words removed from an address part before it is compared to a city name.
 _ADDRESS_NOISE = {"phase", "stage", "sector", "block", "post", "pin", "india"}
@@ -54,7 +71,7 @@ class Rules:
 
 
 def norm_city(city: str | None) -> str:
-    c = " ".join(str(city or "").lower().replace(".", " ").split())
+    c = " ".join(re.sub(r"[.\-]", " ", unicodedata.normalize("NFC", str(city or "")).lower()).split())
     return CITY_ALIASES.get(c, c)
 
 
