@@ -1718,3 +1718,16 @@ def test_render_counts_red_and_yellow(conn, tmp_path):
     r = done[0]["result"]
     assert r.status == "passed" and r.warnings[0].startswith("RED")
     assert "WARNINGS (1 RED, 0 yellow)" in done[0]["path"].read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("status, text, ok", [
+    ("finished", "I designed Tidewater, six wallpaper patterns.", True),
+    ("finished", "I've made Tidewater, six wallpaper patterns.", True),
+    ("finished", "I like Tidewater, six wallpaper patterns.", False),
+    ("in development", "I'm designing Tidewater. It's still in development.", True),
+    ("in development", "I designed Tidewater. It's still in development.", False),
+    ("design only", "I made Tidewater, six wallpaper patterns.", False)])
+def test_a_designer_or_writer_need_not_say_built(status, text, ok):
+    ap = {"projects": [{"name": "Tidewater", "details": "six wallpaper patterns", "status": status}]}
+    why = pitches.pitch_problem("Tidewater", text, pitches.work_items(ap)["tidewater"], ap)
+    assert (why is None) is ok, why

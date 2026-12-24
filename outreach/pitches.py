@@ -149,7 +149,9 @@ def pitch_problem(name: str, text: str | None, item: dict, ap: dict,
     if not any(check.named(n, low) for n in names):
         return f"{name}: the pitch does not name {name}"
     if not re.search(check._VERB_RE[verb], low):
-        return f'{name}: status is "{item["status"]}", the pitch must say "{verb}"'
+        also = {"I built": ' (or "I made", "I designed", "I wrote", "I organised")',
+                "I'm building": ' (or "I\'m making", "I\'m designing", "I\'m writing")'}
+        return f'{name}: status is "{item["status"]}", the pitch must say "{verb}"' + also.get(verb, "")
     if verb != "I built" and check._BUILT.search(text):
         return f'{name}: "{check._BUILT.search(text).group(0)}" does not match its status'
     if status == "in development" and not check._DEVELOPING.search(text):

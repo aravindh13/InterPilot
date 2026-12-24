@@ -36,7 +36,7 @@
 
 <div class="grid">
   <section class="card" aria-labelledby="s-h"><h2 id="s-h">Mails per status</h2>
-    <table class="tight">{% for k, v in rep.mails.items() | sort %}<tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>{% else %}<tr><td class="mute">No mails yet: press Run today on Home.</td></tr>{% endfor %}</table>
+    <table class="tight">{% for k, v in rep.mails.items() | sort %}<tr><td>{{ k }}</td><td class="num">{{ v }}</td></tr>{% else %}<tr><td class="mute">No mails yet: press Start my day on Home.</td></tr>{% endfor %}</table>
   </section>
   <section class="card" aria-labelledby="m-h"><h2 id="m-h">Mail quality</h2>
     <table class="tight">

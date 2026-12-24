@@ -881,8 +881,8 @@ held "project status missing" (no status anywhere) or "no approved pitch: ..." w
 
 | Status (start of the text) | Verb |
 |---|---|
-| finished / completed / done | "I built" |
-| in development | "I'm building" |
+| finished / completed / done | "I built" (or made, designed, wrote, organised ...) |
+| in development | "I'm building" (or making, designing, writing ...) |
 | design only | "I designed" |
 | current role | "I work on" |
 | past role (a finished job or internship) | "I worked on" |

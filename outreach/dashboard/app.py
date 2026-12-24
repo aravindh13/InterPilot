@@ -260,7 +260,12 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 try:
                     ctx = ctx_builder(s, conn)
                 except Exception as e:
-                    state.run.step, state.run.last_error = "error", f"{type(e).__name__}: {e}"
+                    gone = setup_check.missing(s, paths.root)
+                    todo = [label for k, label in setup_check.STEPS
+                            if k in gone and k not in ("gmail", "resume_link")]
+                    state.run.step = "error"
+                    state.run.last_error = (f"finish Setup first: {', '.join(todo)}" if todo
+                                            else f"{type(e).__name__}: {e}")
                     state.run.result, state.run.running = "Could not start.", False
                     return
                 steps = run_steps or day.make(s, paths.root, state.run.notes, clock())

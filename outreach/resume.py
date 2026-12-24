@@ -36,10 +36,20 @@ TARGET_KEY = "target_not_achieved"
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"\+?\d[\d\s().-]{8,}\d")
 # ponytail: address check is a word list; add words if one gets through.
-_ADDRESS = re.compile(r"\b\d{6}\b|\b(road|street|nagar|colony|avenue|lane|cross|apartments?|"
-                      r"flat|door no|rue|calle)\b|stra(ss|ß)e\b|"
-                      r"(?-i:(^|,)\s*\d{5} [^\W\d_a-z]|\b[A-Z]{2} \d{5}\b|"      # 10115 Berlin, NY 10001
-                      r"\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b)", re.I)          # NW1 6XE
+_STREET = (r"(?:Road|Street|Nagar|Colony|Avenue|Lane|Cross|Grove|Drive|Close|Court|Crescent|Terrace|"
+           r"Gardens|Way|Place|Square|Rd|St|Ave|Blvd)")
+# Anywhere in the resume: a postcode, a house number with its street, a flat number, a label.
+_ADDRESS = re.compile(
+    r"\b\d{6}\b(?! [a-z])|"                                                # 600042
+    r"(^|,)\s*\d{5} [^\W\d_a-z]|\b[A-Z]{2} \d{5}\b|"                      # 10115 Berlin, NY 10001
+    r"\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b|"                               # NW1 6XE
+    rf"\b(?!\d+(?:st|nd|rd|th) Place)\d[\w/-]*,? (?:[^\W\d_][\w.'-]* ){{0,3}}{_STREET}\b\.?\s*(?:[,;|\d-]|$)|"     # 14 Elm Grove
+    r"(?i:\b(?:flat|door|apartment|apt)\b\.?\s*(?:no\b\.?)?\s*[#:]?\s*\d|"
+    r"stra(?:ss|ß)e \d|\b(?:rue|calle)\b.*\d|\d.*\brue\b|^\s*address\b)")
+# In the contact lines at the top a street name alone is enough. Further down it can be a company
+# ("Harbour Lane Fabrics") or a project ("Smart Street Light").
+_HEADER, _HEADER_ADDRESS = 8, re.compile(
+    r"\b(?:Road|Street|Nagar|Colony|Avenue|Lane|Apartments?)\b|(?i:stra(?:ss|ß)e\b)")
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 
 
@@ -106,9 +116,9 @@ def private_details(text: str) -> dict:
 
 def clean_text(text: str) -> list[str]:
     """Resume lines without emails, phones or address lines: the only text an AI gets."""
-    lines = []
-    for raw in text.splitlines():
-        if _ADDRESS.search(raw):
+    lines, raws = [], [r for r in text.splitlines() if r.strip()]
+    for i, raw in enumerate(raws):
+        if _ADDRESS.search(raw) or (i < _HEADER and _HEADER_ADDRESS.search(raw)):
             continue
         line = _EMAIL.sub(" ", raw)
         for p in _phones(line):
@@ -128,7 +138,7 @@ class Suggestion(BaseModel):
     name: str                      # the item: project / skill / award / research title / link name
     attr: str | None = None        # for a change: which part (details, tools, status, result ...)
     value: str
-    proof: str                     # the exact resume line
+    proof: str                     # an exact quote of the resume
 
 
 class Suggestions(BaseModel):
@@ -138,13 +148,15 @@ class Suggestions(BaseModel):
 
 SYSTEM = """You compare a student's new resume with their current profile and suggest changes.
 Return only items that are new in the resume (action add) or different from the profile
-(action change). Each item has:
+(action change). The profile can be empty or nearly empty: then everything on the resume is new.
+Go through the whole resume and return every project, every skill (one item per resume
+line, value = the new skills with commas between them), every education part, award, research paper and link that is not in the profile. Each item has:
 - field: projects, skills, education, awards, links or research
 - name: the project, skill, award, research title or link name (github, linkedin, demo_video)
-- attr: for a change, the part that changes (projects: details, tools, status, result, link;
+- attr: for a change, the part that changes (education is always a change; projects: details, tools, status, result, link;
   education: degree, college, status, cgpa; awards: place; research: venue, role)
-- value: the new text, using only words and numbers from the proof line
-- proof: ONE resume line, copied exactly, that shows the value
+- value: the new text, using only words and numbers from the proof
+- proof: the resume line or lines that show the value, copied exactly
 Never invent anything. Never suggest contact details, pay, or anything not on a resume line.
 If a line describes a target or goal, copy it as it is: code files those numbers separately."""
 
@@ -183,12 +195,39 @@ def _nums(s: str) -> set[str]:
     return {n.replace(",", "") for n in _NUM.findall(s)}
 
 
+def full_lines(quote: str, lines: list[str]) -> str | None:
+    """The whole resume lines (4 at most) that hold this exact quote, or None. A PDF breaks a
+    sentence over lines and a skill is a part of one. The whole lines count as the proof, so a
+    quote cut out of "Target: 1000 users" is still seen as a goal."""
+    q, ls = _norm(quote), [_norm(x) for x in lines]
+    if not q:
+        return None
+    hit = re.compile(rf"(?<!\w){re.escape(q)}(?!\w)")
+    for n in range(1, 5):
+        for i in range(len(ls) - n + 1):
+            if hit.search(joined := " ".join(ls[i:i + n])):
+                return joined
+    return None
+
+
+def _split_skills(items: list[Suggestion]) -> list[Suggestion]:
+    """'sewing, screen printing' in one item becomes two skills."""
+    out = []
+    for s in items:
+        parts = [x.strip() for x in re.split(r"[,;•]", s.value) if x.strip()]
+        if s.field == "skills" and s.action == "add":
+            out += [s.model_copy(update={"name": x, "value": x, "attr": None}) for x in parts]
+        else:
+            out.append(s)
+    return out
+
+
 def check_one(s: Suggestion, lines: list[str]) -> str | None:
     """Why this suggestion is dropped, or None."""
     if s.field not in FIELDS:
         return "field not allowed"
-    if _norm(s.proof) not in {_norm(x) for x in lines}:
-        return "proof is not a line of the resume"
+    if full_lines(s.proof, lines) is None:
+        return "proof is not in the resume"
     if not _nums(s.value) <= _nums(s.proof):
         return "a number in the value is not in the proof line"
     if not s.name.strip() or not s.value.strip():
@@ -211,11 +250,14 @@ def check_all(items: list[Suggestion], lines: list[str], profile: dict
               ) -> tuple[list[dict], list[tuple[Suggestion, str]]]:
     """(kept, dropped). A kept item is a dict ready for the review page and for save()."""
     kept, dropped, seen = [], [], set()
-    for s in items:
+    for s in _split_skills(items):
+        if s.field == "education":      # there is one education: a new part is a change of it
+            s = s.model_copy(update={"action": "change"})
         why = check_one(s, lines)
         if why:
             dropped.append((s, why))
             continue
+        s = s.model_copy(update={"proof": full_lines(s.proof, lines)})
         key = (s.field, s.action, s.name.lower(), s.attr, s.value)
         if key in seen:
             continue
@@ -324,6 +366,13 @@ def _apply(data, ch: dict) -> None:
         data[name.lower()] = v
     elif f == "education":
         data.setdefault("education", {})[ch["attr"]] = v
+    elif ch["kind"] == "add" and (item := _find(data.get(f), name)) is not None:
+        # the AI gave one new project in pieces: one project, all the ticked pieces
+        key = TARGET_KEY if ch["target"] else {"projects": "details", "awards": "place",
+                                               "research": "venue"}[f]
+        old = "" if strategy._todo(item.get(key)) else str(item[key])
+        if v.lower() not in old.lower():
+            item[key] = f"{old} {v}".strip()
     elif ch["kind"] == "add":
         item = {"projects": {"name": name, "details": "TODO", "status": "TODO"},
                 "awards": {"name": name, "place": v},

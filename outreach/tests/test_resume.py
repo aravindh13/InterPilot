@@ -134,7 +134,7 @@ def test_a_suggestion_without_proof_or_with_a_new_number_is_dropped():
     ])
     assert [k["name"] for k in kept] == ["Fraud Detector"]
     assert sorted(d[1] for d in dropped) == ["a number in the value is not in the proof line",
-                                             "proof is not a line of the resume"]
+                                             "proof is not in the resume"]
 
 
 def test_the_ai_can_never_touch_safety_fields():
@@ -352,3 +352,68 @@ def test_address_lines_of_other_countries_never_reach_the_ai():
     text = ("Hauptstrasse 5, 10115 Berlin\n12 Baker, London NW1 6XE\nBrooklyn, NY 11201\n"
             "Trained on 50000 images\nHackathon winner 2024")
     assert resume.clean_text(text) == ["Trained on 50000 images", "Hackathon winner 2024"]
+
+
+@pytest.mark.parametrize("line", [
+    "14 Elm Grove", "12, Gandhi Street, Velachery", "Flat 4B, Rose Villa", "No. 5, 2nd Cross",
+    "Anna Nagar, Chennai", "Address: Rose Villa", "Door No. 12/3", "221B Baker Street",
+    "Chennai - 600042", "Hauptstraße 5", "12 rue des Fleurs"])
+def test_address_lines_at_the_top_are_removed(line):
+    assert resume.clean_text(f"Asha Rao\n{line}\nSkills: sewing") == ["Asha Rao", "Skills: sewing"]
+
+
+@pytest.mark.parametrize("line", [
+    "14 Elm Grove", "12, Gandhi Street, Velachery", "No. 5, 2nd Cross", "Leeds LS6 2AB",
+    "Address: Rose Villa"])
+def test_an_address_at_the_bottom_is_removed_too(line):
+    assert resume.clean_text("skill\n" * 9 + line) == ["skill"] * 9
+
+
+@pytest.mark.parametrize("line", [
+    "Harbour Lane Fabrics, Shop assistant (part time)", "Built a cross-platform app",
+    "Smart Street Light with 5 sensors", "Flat design icons for 3 shops",
+    "Sorted 250000 records in 2 minutes", "2nd Place, Design Sprint 2025"])
+def test_normal_resume_lines_are_not_taken_for_an_address(line):
+    assert resume.clean_text("skill\n" * 9 + line)[-1] == line
+
+
+def test_a_new_education_part_is_a_change_whatever_the_ai_calls_it():
+    line = "BA Textile Design, second year"
+    kept, dropped = resume.check_all(
+        [resume.Suggestion(**sug(field="education", action="add", name="education", attr="degree",
+                                 value="BA Textile Design", proof=line))],
+        [line], {"education": {"degree": "TODO"}})
+    assert not dropped and kept[0]["kind"] == "change" and kept[0]["value"] == "BA Textile Design"
+
+
+WRAPPED = ["Six repeat patterns for wallpaper, finished in Adobe", "Illustrator and printed twice.",
+           "Skills: sewing, screen printing", "Target: 1000 users", "in the first year"]
+
+
+def test_a_quote_over_two_lines_or_inside_one_is_proof():
+    kept, dropped = resume.check_all([resume.Suggestion(**sug(**x)) for x in (
+        dict(field="projects", action="add", name="Patterns", value="Six patterns in Illustrator",
+             proof="Six repeat patterns for wallpaper, finished in Adobe Illustrator and printed twice."),
+        dict(field="skills", action="add", name="all", value="sewing, screen printing",
+             proof="sewing, screen printing"),
+        dict(field="skills", action="add", name="sew", value="sew", proof="sew"),
+        dict(field="projects", action="add", name="App", value="1000 users", proof="1000 users"))],
+        WRAPPED, {})
+    assert [k["name"] for k in kept] == ["Patterns", "sewing", "screen printing", "App"]
+    assert [why for _, why in dropped] == ["proof is not in the resume"]     # half a word
+    # a quote cut out of a goal line is still a goal, and the page shows the whole line
+    assert kept[3]["target"] and kept[3]["proof"] == "Target: 1000 users"
+
+
+def test_one_new_project_in_pieces_is_saved_as_one(tmp_path):
+    p = tmp_path / "profile.yaml"
+    p.write_text("name: Asha\nprojects: []\n", encoding="utf-8")
+    kept, _ = resume.check_all([resume.Suggestion(**sug(
+        field="projects", action="add", name="Patterns", value=v, proof=v)) for v in (
+        "Six repeat patterns for wallpaper, finished in Adobe", "finished in Adobe",
+        "Illustrator and printed twice.", "Target: 1000 users")], WRAPPED, {})
+    resume.save(p, kept, [], tmp_path / "bk", NOW)
+    items = yaml.safe_load(p.read_text(encoding="utf-8"))["projects"]
+    assert len(items) == 1 and items[0]["target_not_achieved"] == "Target: 1000 users"
+    assert items[0]["details"] == ("Six repeat patterns for wallpaper, finished in Adobe "
+                                   "Illustrator and printed twice.")

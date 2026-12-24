@@ -182,6 +182,17 @@ def test_an_old_mail_gets_a_button_that_redoes_only_its_company(env, monkeypatch
     env.app.state.run.running = False
 
 
+def test_a_run_before_setup_says_finish_setup_first(env):
+    def fails(s, c):
+        raise dash.StrategyError("C:/some/path/strategy.yaml is missing")
+    env.app = dash.create_app(lambda: env.settings, env.root, ctx_builder=fails)
+    env.client = TestClient(env.app, base_url=HOME)
+    env.post("/run")
+    env.wait()
+    page = env.get("/run/status").text
+    assert "finish Setup first: " in page and "Target fields" in page and "some/path" not in page
+
+
 def test_no_dashboard_file_imports_send_or_gmail_or_writes_sql():
     folder = Path(dash.__file__).parent
     files = [p for p in folder.rglob("*") if p.suffix in (".py", ".html", ".js")

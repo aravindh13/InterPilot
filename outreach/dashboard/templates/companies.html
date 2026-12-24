@@ -36,7 +36,7 @@
   {% else %}
     <div class="card empty">
       <h2>No companies match.</h2>
-      <p>{% if q or stage %}Try a shorter search or choose "All stages".{% else %}There are no companies yet. Press <b>Run today</b> on Home to find some.{% endif %}</p>
+      <p>{% if q or stage %}Try a shorter search or choose "All stages".{% else %}There are no companies yet. Press <b>Find companies</b> on Home to find some, or <b>Start my day</b> to read a saved search file.{% endif %}</p>
       {% if q or stage %}<a class="btn" href="/companies">Clear the search</a>{% else %}<a class="btn good" href="/">Go to Home</a>{% endif %}
     </div>
   {% endif %}
