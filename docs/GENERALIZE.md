@@ -82,3 +82,4 @@ These open bugs also hit other users and are fixed there: B9 (log in again), B12
 | G1 | fixed | `963ba2c` |
 | G24 | fixed | `963ba2c` |
 | G7 | fixed | `33d4987` |
+| G6 | fixed | `e82abe3` |

@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 
 from outreach import llm
+from outreach.find import norm_name
 from outreach.read import _GENERIC, main_word
 from outreach.schemas import (CheckerInput, CheckerOutput, Fact, PartCheck, Project, WriterOutput,
                               clean)
@@ -119,11 +120,20 @@ _BUILT = re.compile(r"\b(i|we)( have|'ve)? (built|launched|shipped|deployed|fini
                     r" live\b|\bin production\b", re.I)
 _PLACEHOLDER = re.compile(r"\[[^\]]*\]|\{\{|\}\}|\{[A-Za-z_ ]+\}|<[A-Za-z_ ]+>|\bTODO\b|\bXXX\b",
                           re.I)
-_LINK = re.compile(r"https?://|www\.|[\w.+-]+@[\w-]+\.[\w.]+|\b[\w-]+\.(com|ai|in|io|org|net|co|"
-                   r"dev|app)\b", re.I)
+# ponytail: tools whose name looks like a web address; add names if one is refused.
+_TOOL = (r"(?:(?:asp|vb|ado|ml|signalr|db)\.net|(?:socket|draw|diagrams|engine|matter|p5)\.io|"
+         r"(?:crew|character|fast|open|h2o)\.ai)(?![\w/-]|\.\w)")
+_LINK = re.compile(rf"https?://|www\.|[\w.+-]+@[\w-]+\.[\w.]+|(?<![\w.-])(?!{_TOOL})[\w-]+(?:\.[\w-]+)*?\."
+                   r"(com|ai|in|io|org|net|co|dev|app)\b", re.I)
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
-_PAY = re.compile(r"₹|\brs\.? ?\d|\binr\b|\$ ?\d|\blpa\b|\bper month\b|/ ?month\b|\bstipend of\b"
-                  r"|\b\d+ ?k\b", re.I)
+# "50k rows" and "4K video" are not pay: a bare k needs a pay word next to it.
+_PAY = re.compile(r"₹|\brs\.? ?\d|\binr\b|[$€£] ?\d|\d ?[€£]|\blpa\b|\bctc\b|\bper month\b|/ ?month\b|"
+                  r"\bstipend of\b|\b(?:rupees?|euros?|usd|eur|gbp|dollars?) ?\d|"
+                  r"\d ?(?:rupees?|euros?|usd|eur|gbp|dollars?)\b|"
+                  r"\d ?(?:lakhs?|lacs?|pounds?) (?:per|an?|every) (?:annum|year|month|week|hour)\b|"
+                  r"\b(?:stipend|salary|salaries|wages?|pay|pays|fees?)\b(?:\W+\w+){0,3}?\W+\d[\d.,]* ?(?:k|lakhs?|lacs?)\b|"
+                  r"\b\d[\d.,]* ?k ?(?:/|(?:per|an?|every) (?:month|year|week|annum)\b|(?:pm|p\.m|monthly|stipend|"
+                  r"salary|pay|inr)\b)", re.I)
 _PROMISE = re.compile(r"\bi('ll| will| can| could| would)( also)? (build|create|make|develop|"
                       r"design) (you|for you|a|an|your|it)\b", re.I)
 
@@ -242,6 +252,34 @@ def named(name: str, text: str) -> bool:
                                     text.lower()) is not None
 
 
+def like_a_name(word: str, text: str) -> bool:
+    """This single word is written like a name: a capital letter inside a sentence ("at Precision
+    we"). "a precision part", "Design matters" and a Title Written Like This are normal words."""
+    # ponytail: a one-word name at the very start of a sentence is missed; the Checker sees it.
+    rest = [w for w in re.findall(r"[^\W\d_]{4,}", text) if w.lower() != word.lower()]
+    if rest and all(w[0].isupper() for w in rest):
+        return False
+    for m in re.finditer(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.I):
+        w, before = m.group(0), text[:m.start()].rstrip(" \"'(")
+        if w != w.lower() and ((before and before[-1] not in ".!?:\n") or w != w.capitalize()):
+            return True
+    return False
+
+
+def names_company(name: str, text: str) -> str | None:
+    """How the text names this company, or None: the whole name in any case, or its main word
+    when it is written like a name ("Design Tree Studio" does not own the word "design")."""
+    short = norm_name(name)
+    for full in {name, short}:
+        if len(full.split()) > 1 and named(full, text):
+            return full
+    for word in {name, short, main_word(name) or ""}:
+        if len(word) >= 4 and len(word.split()) == 1 and word.lower() not in COMMON \
+                and like_a_name(word, text):
+            return word
+    return None
+
+
 def we_problem(text: str, label: str) -> str | None:
     for sent in sentences(text):
         if not sent.endswith("?") and _WE.search(sent):
@@ -353,11 +391,8 @@ def text_problems(label: str, text: str, ctx: MailCtx, kind: str = "other"
                  "or no number")
     own = ctx.company.lower()
     for other in ctx.other_companies:
-        for nm in {other, main_word(other) or ""}:
-            if len(nm) >= 4 and nm.lower() not in COMMON and nm.lower() not in own \
-                    and named(nm, text):
-                p.append(f"names another company: {nm}")
-                break
+        if (nm := names_company(other, text)) and nm.lower() not in own:
+            p.append(f"names another company: {nm}")
     for w in sorted(ctx.other_work):
         if named(w, text):
             p.append(f"talks about other work ({w}): only my pitch says what I do")

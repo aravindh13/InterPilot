@@ -44,7 +44,14 @@ _GENERIC = {"powered", "ai-powered", "intelligent", "large-scale", "large", "sca
             "adaptive", "flow", "optimization", "system", "systems", "platform", "project",
             "projects", "tools", "labs", "data", "model", "work", "super", "with",
             "based", "using", "from", "into", "team", "agent", "agents", "agentic", "lab",
-            "and", "the", "for", "app", "apps", "tool"}
+            "and", "the", "for", "app", "apps", "tool", "website", "websites", "site", "web",
+            "webpage", "page", "pages", "dashboard", "dashboards", "portal", "store", "shop",
+            "design", "designs", "redesign", "report", "reports", "analysis", "analyzer",
+            "management", "manager", "monitoring", "monitor", "automatic", "automated", "smart",
+            "online", "mobile", "digital", "machine", "device", "prototype", "study", "tracker",
+            "tracking", "detection", "detector", "prediction", "controller", "control", "kit",
+            "branding", "brand", "poster", "campaign", "portfolio", "game", "clone", "mini",
+            "part", "parts", "printed", "powered", "low-cost", "cost", "low", "new", "my"}
 _ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2,
             "3rd": 3, "4th": 4, "5th": 5}
 
@@ -163,9 +170,14 @@ def pitch_problem(name: str, text: str | None, item: dict, ap: dict,
     extra = check.numbers(text) - check.numbers(item.get("text", ""))
     if extra:
         return f"{name}: number {', '.join(sorted(extra))} is not in profile.yaml"
-    for w in sorted(other_work_words(ap, name, item.get("text", "") + " " + name)):
-        if check.named(w, low):
+    own = item.get("text", "") + " " + name
+    for w in sorted(other_work_words(ap, name, own)):       # "weather" is a word, "Weather" a name
+        if check.like_a_name(w, text):
             return f"{name}: the pitch names other work ({w})"
+    for other in work_items(ap).values():
+        for n in check.project_names(other["name"]) | {(other.get("short_name") or "").lower()}:
+            if n not in _GENERIC and n not in names and not check.named(n, own) and check.named(n, low):
+                return f"{name}: the pitch names other work ({n})"
     return None
 
 

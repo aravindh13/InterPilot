@@ -1,0 +1,102 @@
+"""Rules that must work for any field, city and name (docs/GENERALIZE.md). Invented data only."""
+
+import pytest
+
+from outreach import approve, check, db, pitches, write
+from outreach.clean import address_city, make_rules, norm_city
+from outreach.config import Settings
+from outreach.tests.fakes import BODY, seed
+
+OTHERS = ["Design Tree Studio", "Precision Motion Pvt Ltd", "Website Kart", "Insight Labs",
+          "Motion", "TCS", "Zepto"]
+
+
+# ---------------------------------------------------------------- G2: other companies' names
+
+@pytest.mark.parametrize("text", [
+    "Your site says you design logos for small shops.", "Precision parts must be hard to check.",
+    "Keeping motion smooth on a mobile website sounds hard.", "Mobile App Design Reviews",
+    "I imagine turning an insight into a creative brief is the tricky part."])
+def test_a_normal_word_is_not_another_company(text):
+    assert [c for c in OTHERS if check.names_company(c, text)] == []
+
+
+@pytest.mark.parametrize("text, who", [
+    ("Your site says design tree studio made this.", "Design Tree Studio"),
+    ("This sounds harder than at Precision.", "Precision Motion Pvt Ltd"),
+    ("I imagine precision motion has it too.", "Precision Motion Pvt Ltd"),
+    ("It must be like what Zepto does.", "Zepto"), ("It must be like Motion.", "Motion")])
+def test_a_name_is_still_another_company(text, who):
+    assert [c for c in OTHERS if check.names_company(c, text)] == [who]
+
+
+# ---------------------------------------------------------------- G3, G4, G5: the user's pitches
+
+def item_of(name, details, *others):
+    ap = {"projects": [{"name": name, "status": "finished", "details": details},
+                       *[{"name": o, "status": "finished", "details": "x"} for o in others]]}
+    return pitches.work_items(ap)[name.lower()], ap
+
+
+@pytest.mark.parametrize("name, details, pitch, others", [
+    ("Sales Board", "charts", "I built Sales Board, a dashboard with weather data on a website.",
+     ["Weather Dashboard", "College Website"]),
+    ("Shop Site", "ASP.NET and Socket.io", "I built Shop Site with ASP.NET, Next.js and Socket.io.", []),
+    ("Sales Board", "50k rows, 10k orders", "I built Sales Board on 50k rows and 10k orders.", []),
+    ("Reel", "4K video", "I made Reel, a 4K video for a shop.", [])])
+def test_true_pitches_of_other_fields_are_accepted(name, details, pitch, others):
+    item, ap = item_of(name, details, *others)
+    assert pitches.pitch_problem(name, pitch, item, ap) is None
+
+
+@pytest.mark.parametrize("text, why", [
+    ("I built Sales Board, like my Weather Dashboard.", "other work"),
+    ("I built Sales Board, like my weather dashboard.", "other work"),
+    ("I built Sales Board, see socket.io/evil for more.", "a link"),
+    ("I built Sales Board, see my-socket.io for more.", "a link"),
+    ("I built Sales Board, see asha.dev for more.", "a link")])
+def test_other_work_and_links_are_still_refused(text, why):
+    item, ap = item_of("Sales Board", "charts", "Weather Dashboard")
+    assert why in pitches.pitch_problem("Sales Board", text, item, ap)
+
+
+@pytest.mark.parametrize("text", [
+    "₹15000", "Rs. 15000", "rupees 5000", "5000 rupees", "€500", "500 euros", "£900", "900 GBP",
+    "$ 500", "15k per month", "15k/month", "a stipend of 15k", "salary is about 20 k", "3 lakhs per annum",
+    "3 LPA", "20k stipend"])
+def test_pay_is_seen_in_every_currency(text):
+    assert check._PAY.search(f"I would like {text}.")
+
+
+@pytest.mark.parametrize("text", [
+    "50k rows", "10k orders a day", "4K video", "2 lakh records", "a load of 10 pounds",
+    "a paid internship, and I cleaned 50k rows", "3 thousand users"])
+def test_big_numbers_are_not_pay(text):
+    assert not check._PAY.search(f"It has {text}.")
+
+
+# ---------------------------------------------------------------- G6: names in the signature
+
+@pytest.mark.parametrize("old", ["Asha R.", "P. V. S. N. Raju Kumar", "Ravi Jr.", "ஆஷா ர.", "Asha Rao"])
+def test_every_name_gets_the_new_signature(tmp_path, old):
+    conn = db.connect(tmp_path / "t.db")
+    db.init_db(conn)
+    (mid,) = seed(conn, body=BODY.removesuffix("Asha") + old + "\nGitHub: https://github.com/a")
+    new = {"name": old, "github": "https://github.com/b"}
+    assert approve.resign(conn, new, Settings())["by_hand"] == []
+    body = conn.execute("SELECT body FROM mails WHERE id = ?", (mid,)).fetchone()[0]
+    assert body.endswith(write.signature(new, Settings())) and "github.com/a" not in body
+
+
+# ---------------------------------------------------------------- G7: cities
+
+@pytest.mark.parametrize("chosen, address", [
+    ("Gurgaon", "DLF Phase 2, Gurugram, Haryana 122002"), ("Gurugram", "Sector 44, Gurgaon"),
+    ("Bombay", "Bandra, Mumbai 400050"), ("Delhi", "Connaught Place, New Delhi 110001"),
+    ("Mysore", "Mysuru, Karnataka"), ("Kochi", "Infopark, Cochin 682030"),
+    ("Munich", "Marienplatz 1, 80331 München"), ("Hyderabad", "Secunderabad 500003"),
+    ("Pune", "Pimpri-Chinchwad, Maharashtra"), ("Pimpri-Chinchwad", "Hinjewadi, Pune 411057")])
+def test_a_city_is_found_under_its_other_names(chosen, address):
+    region = make_rules([chosen], [], []).region
+    assert norm_city(chosen) in region and address_city(address, region)
+    assert address_city("Mumbai Road, Nagpur 440001", region) is None
