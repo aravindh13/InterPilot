@@ -151,6 +151,37 @@ def test_approve_sets_approved_and_sends_nothing(env):
     assert "No mails are waiting" in r.text         # the next mail (none left) is shown
 
 
+def test_an_old_mail_gets_a_button_that_redoes_only_its_company(env, monkeypatch):
+    first, second = seed(env.conn, 2)
+    monkeypatch.setattr(dash, "load_strategy", lambda *a: SimpleNamespace(fields=[]))
+    monkeypatch.setattr(dash.write, "code_links", lambda *a: None)
+    monkeypatch.setattr(dash, "profile_version", lambda *a: "new")
+    seen = []
+    monkeypatch.setattr(dash.resume, "refresh", lambda conn, deps, st, snap: (
+        seen.append((deps.only, deps.keep_strategy)), setattr(st, "step", "done"),
+        st.summary.update(companies=1, replaced=1)))
+    app = dash.create_app(lambda: env.settings, env.root, ctx_builder=lambda s, c: None,
+                          refresh_deps=lambda s, c: SimpleNamespace(only=None, keep_strategy=False))
+    env.app, env.client = app, TestClient(app, base_url=HOME)
+    with env.conn:
+        env.conn.execute("UPDATE mails SET profile_version = 'old' WHERE id = ?", (first,))
+        env.conn.execute("UPDATE mails SET profile_version = 'new' WHERE id = ?", (second,))
+    pages = [env.get(f"/review?n={n}").text for n in (0, 1)]
+    assert [f"/review/{first}/rewrite" in p for p in pages].count(True) == 1
+    assert not any(f"/review/{second}/rewrite" in p for p in pages)
+    assert "write it again first" in env.post(f"/review/{first}/approve").text
+    assert "does not need" in env.post(f"/review/{second}/rewrite").text and seen == []
+    assert env.post(f"/review/{first}/rewrite").status_code == 200
+    env.wait()
+    cid = env.conn.execute("SELECT k.company_id FROM mails m JOIN contacts k ON k.id = "
+                           "m.contact_id WHERE m.id = ?", (first,)).fetchone()[0]
+    assert seen == [(frozenset({cid}), True)]
+    assert 'href="/review"' in env.get("/resume/status").text
+    env.app.state.run.running = True            # a run is going: refused, nothing starts
+    assert "already going" in env.post(f"/review/{first}/rewrite").text and len(seen) == 1
+    env.app.state.run.running = False
+
+
 def test_no_dashboard_file_imports_send_or_gmail_or_writes_sql():
     folder = Path(dash.__file__).parent
     files = [p for p in folder.rglob("*") if p.suffix in (".py", ".html", ".js")

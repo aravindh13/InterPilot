@@ -22,6 +22,14 @@
     {% endif %}
   </div>
 
+  {% if stale %}
+  <div class="warnbox">
+    <b>Written with an older profile or strategy</b>
+    <p>It cannot be approved or sent like this. The button scores {{ m.company }} again and writes a new mail with your current profile (about 10,000 AI tokens). This text is replaced, edits too. If the company no longer fits, it is held and no mail is written. Nothing is sent.</p>
+    <form hx-post="/review/{{ m.id }}/rewrite" hx-target="find .result" hx-swap="innerHTML" hx-disabled-elt="find button"><button class="good">Write this mail again</button> <div class="result"></div></form>
+  </div>
+  {% endif %}
+
   <div class="cols">
     <section class="card sheet" aria-label="The mail as the founder will see it">
       <div class="sheet-head">

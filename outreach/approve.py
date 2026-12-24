@@ -113,7 +113,8 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
     if m["kind"] == "first" and (why := write.link_problem(m["body"], links)):
         raise Refused(f"link rule: {why}")
     if version is not None and m["profile_version"] != version:
-        raise Refused("written with an older resume or strategy: run python -m outreach.refresh")
+        raise Refused("written with an older resume or strategy: write it again first (the button "
+                      "in Review mails, or python -m outreach.refresh for all)")
     if any(w.startswith("RED") for w in m["warning_list"]) and not red_ok:
         raise Refused("this mail has a RED warning: it needs your explicit yes (type true)")
     at = (now or datetime.now(IST)).isoformat(timespec="seconds")

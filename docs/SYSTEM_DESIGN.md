@@ -811,6 +811,8 @@ deleted (logged to log.jsonl first; a `cancelled` row would block the new one th
 `UNIQUE(contact_id, kind)`), contacts are kept, and after Scout the ones with a contact get
 it back with no website visit (`contact.run`) and a new mail (`write.run`). A company with
 any mail that is sending, sent, stuck, rejected or cancelled is never touched.
+In the dashboard, Review mails shows "Write this mail again" on such a mail: the same refresh
+for that one company (`RefreshDeps.only`), with the strategy kept as it is.
 
 ### 3.13 Contacts (`contact.py`, Phase 5)
 `python -m outreach.contact [--limit N] [--estimate]`: `scouted` -> `has_contact` or `held`.

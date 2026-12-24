@@ -465,6 +465,7 @@ class RefreshDeps:
     provider: str = "anthropic"
     scout_client: object = None      # per-agent provider; None = client
     keep_strategy: bool = False      # after a Settings save: the user just wrote it by hand
+    only: frozenset[int] | None = None   # company ids: "Write this mail again"; None = all
 
 
 @dataclass
@@ -515,6 +516,8 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
         wctx = deps.wctx_factory(profile, new) if deps.wctx_factory else None
         plan = refresher.plan_refresh(conn, profile, new, deps.contacted_path, deps.scout_model,
                                       deps.provider, wctx)
+        if deps.only is not None:
+            plan["ids"] = [i for i in plan["ids"] if i in deps.only]
         res = refresher.apply_refresh(conn, plan["ids"], deps.scout_client or deps.client, profile, new, keywords,
                                       deps.budget, deps.scout_model, deps.cctx, wctx)
         step("mails")      # apply_refresh wrote the unsent mails of those companies again

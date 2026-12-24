@@ -316,6 +316,18 @@ def test_refresh_runs_the_steps_in_order_and_clears_its_pause(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM flags WHERE name = 'pause'").fetchone()[0] == 0
 
 
+def test_a_refresh_for_one_company_leaves_the_others(tmp_path, monkeypatch):
+    from outreach import refresh as refresher
+    conn, deps, priv = refresh_setup(tmp_path, FakeClient({}))
+    deps.keep_strategy, deps.only = True, frozenset({7})
+    monkeypatch.setattr(refresher, "plan_refresh", lambda *a, **k: {"ids": [5, 7, 9]})
+    got = []
+    monkeypatch.setattr(refresher, "apply_refresh",
+                        lambda conn, ids, *a, **k: got.append(ids) or {"replaced": []})
+    state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap")
+    assert state.step == "done" and got == [[7]] and state.summary["companies"] == 1
+
+
 def test_a_failed_step_puts_the_profile_strategy_and_database_back(tmp_path):
     new = {"version": 1, "fields": [field(mail_angle="I built an AI planner for trips.")]}
     conn, deps, priv = refresh_setup(tmp_path, FakeClient(new), fail_at="scout is down")

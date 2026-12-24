@@ -251,7 +251,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             conn.close()
 
     # ------------------------------------------------------------ Run today
-    def _job(kind: str):
+    def _job(kind: str, only: int | None = None):
         """Runs in a thread with its own connection; unlocks out/run.lock at the end."""
         s = get_settings()
         conn = db.connect(s.db_path)
@@ -273,6 +273,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 deps = refresh_deps(s, conn)
                 if kind == "refresh_keep":
                     deps.keep_strategy = True
+                if only is not None:
+                    deps.only = frozenset({only})
                 resume.refresh(conn, deps, state.refresh, paths.snapshot)
         finally:
             conn.close()
@@ -300,7 +302,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             state.run.step, state.run.last_error = "error", f"{type(e).__name__}: {e}"
             state.run.result = "Stopped by an error."
 
-    def start(kind: str) -> str | None:
+    def start(kind: str, only: int | None = None) -> str | None:
         """Why it cannot start, or None. One job at a time, here and in the terminal (lock)."""
         with state.run_lock:
             if state.run.running:
@@ -316,7 +318,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 state.run.notes.clear()
             else:
                 state.refresh.step, state.refresh.error, state.refresh.summary = "strategy", None, {}
-            state.thread = threading.Thread(target=_job, args=(kind,), daemon=True)
+            state.thread = threading.Thread(target=_job, args=(kind, only), daemon=True)
             state.thread.start()
         return None
 
@@ -402,10 +404,14 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             m["red"] = [w for w in m["warning_list"] if w.startswith("RED")]
             m["warning_list"] = m["red"] + [w for w in m["warning_list"] if w not in m["red"]]
             info = proof_of(conn, m)
+        version = version_of()
+        stale = bool(m and version and m["kind"] == "first" and m["status"] in db.UNSENT
+                     and m["profile_version"] != version)
         approved = [approve.load(conn, r["id"]) for r in conn.execute(
             "SELECT id FROM mails WHERE status = 'approved' ORDER BY id")]
         return {"m": m, "n": n, "total": len(items), "facts": facts, "used": used, "note": note,
                 "bad": bad, "editing": edit_id is not None, "approved": approved, "info": info,
+                "stale": stale, "run": state.run, "refresh": state.refresh,
                 "edit_text": approve.edit_text(m) if m and edit_id is not None else ""}
 
     def proof_of(conn, m: dict) -> dict:
@@ -469,6 +475,22 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     async def do_reject(request: Request, mail_id: int):
         return await _act(request, mail_id, lambda c, f: approve.reject(
             c, mail_id, str(f.get("reason", ""))), "Rejected.")
+
+    @app.post("/review/{mail_id}/rewrite")
+    async def do_rewrite(request: Request, mail_id: int):
+        """The same refresh as in Settings, for the company of this one mail only."""
+        conn = conn_of()
+        try:
+            m = approve.load(conn, mail_id)
+        finally:
+            conn.close()
+        if m is None or m["kind"] != "first" or m["status"] not in db.UNSENT \
+                or m["profile_version"] == version_of():
+            return msg(request, "This mail does not need to be written again.", True)
+        if why := start("refresh_keep", m["company_id"]):
+            return msg(request, why, True)
+        return templates.TemplateResponse(request, "_refresh.html", {
+            "refresh": state.refresh, "run": state.run})
 
     @app.get("/review/{mail_id}/edit")
     async def edit_form(request: Request, mail_id: int, n: int = 0):

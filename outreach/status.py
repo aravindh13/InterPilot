@@ -101,7 +101,7 @@ def next_steps(r: dict) -> list[str]:
                     "--resume-link URL")
     if r["stale"]:
         todo.append(f"{r['stale']} mail(s) were written with an older resume or strategy: "
-                    "python -m outreach.refresh")
+                    "press \"Write this mail again\" in Review mails, or python -m outreach.refresh")
     if m.get("passed"):
         todo.append(f"{m['passed']} mail(s) wait for you: python -m outreach.approve")
     if m.get("approved"):
