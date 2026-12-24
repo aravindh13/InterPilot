@@ -303,7 +303,10 @@ class GroqProvider(Provider):
             wait = self._retry_after(resp)
             self.say(f"waiting {wait} seconds (Groq said: too many requests)")
             self.sleep(wait)
-        return self._reply(resp)
+        reply = self._reply(resp)
+        if reply.stop_reason == "invalid_json" and self.limiter:
+            self.limiter.record(est)        # Groq names no usage here: count the estimate
+        return reply
 
     @staticmethod
     def _message(resp) -> str:

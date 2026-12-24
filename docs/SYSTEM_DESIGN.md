@@ -243,7 +243,8 @@ new ─> cleaned ─> read ─> scouted ─> has_contact ─> written ─> done
   (`python -m outreach.contact add`) or a person's release moves it on. `refresh` ignores it.
 - Only a person takes a company out of `held`:
   `python -m outreach.db release ID STAGE "note"`, back to new, cleaned, read or
-  scouted. No pipeline step calls `release` (a test checks this). `dropped` stays final.
+  scouted. It deletes the company's `held` mails (no other mail), so the Writer writes a new one.
+  No pipeline step calls `release` (a test checks this). `dropped` stays final.
 - A step drops or holds a company by raising `Drop(reason)` or `Hold(reason)` in
   `run_step`. One row never stops the others.
 
@@ -584,7 +585,8 @@ and code checks and Checker run again (3.2). It needs a new A before it can be s
 - Each key shows only "set" or "missing". The key value never reaches a template, log or error.
 - `settings_edit.py` holds all saving: run lock, new files checked together by the real loaders,
   backup set in `private/settings.backups/`, replace, Undo. One broken rule = nothing is saved.
-- The mode button allows only dry-run and review, only after setup, only with the typed word.
+- The mode button allows only dry-run and review, only after setup, only with the typed word. Undo
+  never switches from dry-run back to a sending mode.
 - Safety rules are shown and never editable; a request that sends one is refused.
 - "Start my day" (`day.py`) replaces "Run today": inbox, follow-ups, signature, saved searches, then
   `run.run_all`. "Find companies" (`finder.py`) runs `tools/gmaps.exe` once a day and stops at a block.
@@ -702,7 +704,9 @@ code checks every suggestion, and Aravind approves each one. The work lives in
   `profile.yaml`, `strategy.yaml` and `tracker.db` and sets `flags.pause`
   ("refresh running"), so nothing is sent from a half-updated state. Any failed step
   puts all 3 copies back and shows the error. The pause is cleared only after all 4
-  steps succeed.
+  steps succeed. A pause that Aravind or a guard set, before or during it, always stays.
+- While a refresh runs the dashboard refuses approve, reject, edit, release, marks and resume
+  saves, because a failed refresh would undo them. PAUSE always works.
 
 **Resume link used in mails**
 - `profile.yaml` has `resume_link` (the one mails use) and `resume_links` (every

@@ -210,6 +210,13 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     def msg(request, text: str, bad: bool = False) -> HTMLResponse:
         return templates.TemplateResponse(request, "_msg.html", {"text": text, "bad": bad})
 
+    def refreshing() -> str | None:
+        """A refresh that fails puts the old database and profile back, so a change made while it
+        runs would be lost: refused with this text. PAUSE always works (resume.refresh keeps it)."""
+        if state.run.running and state.refresh.step not in ("idle", "done", "failed"):
+            return "A refresh is running: nothing was changed. Try again when it ends."
+        return None
+
     # ------------------------------------------------------------ pause (every screen)
     @app.post("/pause")
     async def pause(request: Request):
@@ -226,7 +233,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         conn = conn_of()
         try:
             s = get_settings()
-            if not s.pause:            # PAUSE=true in .env cannot be cleared from here
+            if not s.pause and not refreshing():   # PAUSE=true in .env cannot be cleared here
                 db.clear_pause(conn)
                 log("unpause", path=s.log_path, by="dashboard")
             return page(request, conn, "_pause.html")
@@ -281,7 +288,11 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             elif kind == "find":
                 _find(s, conn)
             else:
-                deps = refresh_deps(s, conn)
+                try:
+                    deps = refresh_deps(s, conn)
+                except Exception as e:
+                    state.refresh.step, state.refresh.error = "failed", f"{type(e).__name__}: {e}"
+                    return
                 if kind == "refresh_keep":
                     deps.keep_strategy = True
                 if only is not None:
@@ -468,8 +479,11 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 n = int(request.query_params.get("n", 0))
             except ValueError:
                 n = 0
+            form = await request.form()
             try:
-                note = fn(conn, await request.form()) or ok
+                if why := refreshing():
+                    raise approve.Refused(why)
+                note = fn(conn, form) or ok
             except (approve.Refused, ValueError) as e:
                 note, bad = str(e), True
             return review_panel(request, conn, n, note, bad,
@@ -542,7 +556,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                     "SELECT c.*, k.name AS contact_name, k.email AS contact_email FROM companies c "
                     "LEFT JOIN contacts k ON k.id = (SELECT id FROM contacts WHERE company_id = c.id "
                     "ORDER BY rank LIMIT 1) WHERE (? = '' OR c.stage = ?) AND (? = '' OR c.name "
-                    "LIKE ? OR c.domain LIKE ?) ORDER BY c.id DESC LIMIT 200",
+                    "LIKE ? OR c.domain LIKE ?) ORDER BY c.id DESC LIMIT 1000",
                     (stage, stage, q, f"%{q}%", f"%{q}%")):
                 sc = _scout(r)
                 rows.append({**dict(r), "field": sc.get("best_field"),
@@ -555,6 +569,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     @app.post("/companies/read-again")
     async def read_again(request: Request):
+        if why := refreshing():
+            return msg(request, why, True)
         conn = conn_of()
         try:
             ids = read.unread_ids(conn)
@@ -590,7 +606,10 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     @app.post("/companies/{cid}/release")
     async def release(request: Request, cid: int):
-        conn, form = conn_of(), await request.form()
+        form = await request.form()
+        if why := refreshing():
+            return msg(request, why, True)
+        conn = conn_of()
         try:
             try:
                 db.release(conn, cid, str(form.get("to_stage", "")), str(form.get("note", "")))
@@ -603,7 +622,10 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     @app.post("/companies/{cid}/mark")
     async def do_mark(request: Request, cid: int):
-        conn, form = conn_of(), await request.form()
+        form = await request.form()
+        if why := refreshing():
+            return msg(request, why, True)
+        conn = conn_of()
         try:
             try:
                 res = mark.mark(conn, str(form.get("kind", "")), cid, str(form.get("note", "")))
@@ -617,6 +639,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     @app.post("/companies/{cid}/answered")
     async def answered(request: Request, cid: int):
+        if why := refreshing():
+            return msg(request, why, True)
         conn = conn_of()
         try:
             try:
@@ -629,7 +653,10 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     @app.post("/mails/{mail_id}/stuck")
     async def stuck(request: Request, mail_id: int):
-        conn, form = conn_of(), await request.form()
+        form = await request.form()
+        if why := refreshing():
+            return msg(request, why, True)
+        conn = conn_of()
         try:
             try:
                 r = mark.resolve(conn, mail_id, form.get("result") == "was-sent", paths.sent_log)
@@ -724,6 +751,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     @app.post("/resume/save")
     async def resume_save(request: Request):
         form, pend = await request.form(), state.pending
+        if why := refreshing():
+            return msg(request, why, True)
         if pend is None:
             return msg(request, "Nothing to save: upload a resume first.", True)
         ticked = set(form.getlist("take"))
@@ -748,6 +777,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     @app.post("/resume/undo")
     async def resume_undo(request: Request):
+        if why := refreshing():
+            return msg(request, why, True)
         try:
             back = resume.undo(paths.profile, paths.profile_backups)
         except resume.Refused as e:

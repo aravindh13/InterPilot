@@ -1731,3 +1731,24 @@ def test_a_designer_or_writer_need_not_say_built(status, text, ok):
     ap = {"projects": [{"name": "Tidewater", "details": "six wallpaper patterns", "status": status}]}
     why = pitches.pitch_problem("Tidewater", text, pitches.work_items(ap)["tidewater"], ap)
     assert (why is None) is ok, why
+
+
+# ---------------------------------------------------------------- release, and the old reason
+
+def test_release_after_a_held_mail_lets_the_writer_try_again(conn):
+    from outreach.tests.fakes import seed
+    a, b = seed(conn, 2)
+    cids = [conn.execute("SELECT k.company_id FROM mails m JOIN contacts k ON k.id = m.contact_id "
+                         "WHERE m.id = ?", (m,)).fetchone()[0] for m in (a, b)]
+    with conn:
+        conn.execute("UPDATE companies SET stage = 'held', reason = 'opener wrong'")
+        conn.execute("UPDATE mails SET status = 'held' WHERE id = ?", (a,))
+        conn.execute("UPDATE mails SET status = 'approved', approved_hash = 'h' WHERE id = ?", (b,))
+    for cid in cids:
+        db.release(conn, cid, "scouted", "try again")
+    assert [(r["id"], r["status"]) for r in conn.execute("SELECT id, status FROM mails")] \
+        == [(b, "approved")]                                 # only the held mail goes
+    assert "opener wrong" in conn.execute("SELECT reason FROM companies WHERE id = ?",
+                                          (cids[0],)).fetchone()[0]
+    db.run_step(conn, "scouted", "has_contact", lambda row: {})
+    assert [r[0] for r in conn.execute("SELECT reason FROM companies")] == [None, None]

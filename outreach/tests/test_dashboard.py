@@ -631,3 +631,43 @@ def test_how_a_run_ended_is_in_the_log(env):
     env.wait()
     last = json.loads(Path(env.settings.log_path).read_text(encoding="utf-8").splitlines()[-1])
     assert last["action"] == "day" and "token limit" in last["result"]
+
+
+# ---------------------------------------------------------------- while a refresh runs, and after
+
+def test_while_a_refresh_runs_nothing_can_be_changed_that_a_failure_would_undo(env):
+    (mid,) = seed(env.conn)
+    before = [tuple(r) for r in env.conn.execute("SELECT * FROM mails")]
+    env.app.state.run.running, env.app.state.refresh.step = True, "scores"
+    for url in (f"/review/{mid}/approve", f"/review/{mid}/reject", f"/review/{mid}/edit",
+                "/companies/1/release", "/companies/1/mark", "/companies/1/answered",
+                "/companies/read-again", f"/mails/{mid}/stuck", "/resume/save", "/resume/undo"):
+        r = env.post(url, data={"reason": "x", "kind": "no", "text": "Subject: a\n\nb"})
+        assert "refresh is running" in r.text, url
+    assert [tuple(r) for r in env.conn.execute("SELECT * FROM mails")] == before
+    assert env.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
+    env.post("/pause")                                       # PAUSE works at any time
+    env.post("/unpause")                                     # but it is not taken away now
+    assert db.pause_reason(env.conn, env.settings) == "paused from dashboard"
+    env.app.state.run.running, env.app.state.refresh.step = False, "done"
+    assert "refresh is running" not in env.post(f"/review/{mid}/reject", data={"reason": "x"}).text
+    assert status_of(env, mid)["status"] == "rejected"
+
+
+def test_a_refresh_that_cannot_start_says_why(env):
+    def no_key(s, c):
+        raise db.Stop("GROQ_API_KEY is missing")
+    env.app = dash.create_app(lambda: env.settings, env.root, refresh_deps=no_key)
+    env.client = TestClient(env.app, base_url=HOME)
+    env.post("/resume/refresh", data={"yes": "yes"})
+    env.wait()
+    text = env.get("/resume/status").text
+    assert "Refresh failed" in text and "GROQ_API_KEY is missing" in text
+    assert not (env.root / "out" / "run.lock").exists() and not env.app.state.run.running
+
+
+def test_the_companies_page_shows_more_than_200(env):
+    with env.conn:
+        env.conn.executemany("INSERT INTO companies (name, domain, source) VALUES (?, ?, 'test')",
+                             [(f"Firm{i:03}", f"firm{i}.example") for i in range(205)])
+    assert "Firm000" in env.get("/companies").text

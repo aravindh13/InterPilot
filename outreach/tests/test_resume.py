@@ -496,3 +496,17 @@ def test_empty_boxes_are_asked_again_once_and_the_good_items_are_kept():
     assert len(ai.requests) == 2 and [k["name"] for k in kept] == ["sewing"] and len(dropped) == 1
     edu = sug(field="education", name="", attr="status", value="second year", proof="second year")
     assert len(resume.suggest(FakeClient({"items": [edu]}), WRAPPED, {}, llm.Budget(100_000), "m")) == 1
+
+
+@pytest.mark.parametrize("fail", [None, "scout is down"])
+@pytest.mark.parametrize("when", ["before", "during"])
+def test_a_pause_set_by_the_user_survives_a_refresh(tmp_path, fail, when):
+    new = {"version": 1, "fields": [field(mail_angle="I built an AI planner for trips.")]}
+    conn, deps, _ = refresh_setup(tmp_path, FakeClient(new), fail_at=fail)
+    if when == "before":
+        db.set_pause(conn, "paused from dashboard")
+    state = resume.refresh(conn, deps, resume.RefreshState(), tmp_path / "snap", lambda name: (
+        db.set_pause(conn, "paused from dashboard") if when == "during" and name == "scores" else None))
+    assert state.step == ("failed" if fail else "done")
+    assert conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()[0] \
+        == "paused from dashboard"

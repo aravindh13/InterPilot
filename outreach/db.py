@@ -328,7 +328,8 @@ def drop(conn: sqlite3.Connection, company_id: int, reason: str, kind: str = "ru
 
 def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str) -> None:
     """Take a held company back into the pipeline. ONLY for a person's command
-    (python -m outreach.db release ...), never for a pipeline step. Dropped stays final."""
+    (python -m outreach.db release ...), never for a pipeline step. Dropped stays final.
+    Its `held` mails go away, so the Writer writes a new one; no other mail is touched."""
     if to_stage not in RELEASE_TO:
         raise ValueError(f"release can go only to {sorted(RELEASE_TO)}, not {to_stage!r}")
     if not note.strip():
@@ -345,6 +346,8 @@ def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str)
             "WHERE id = ? AND stage = 'held'",
             (to_stage, f"released by hand: {note} (was: {row['reason']})", company_id),
         )
+        conn.execute("DELETE FROM mails WHERE status = 'held' AND contact_id IN "
+                     "(SELECT id FROM contacts WHERE company_id = ?)", (company_id,))
 
 
 def reopen_for_rescore(conn: sqlite3.Connection, company_id: int, note: str) -> list[dict]:
@@ -440,7 +443,7 @@ def step_one(conn: sqlite3.Connection, row: sqlite3.Row, stage: str, next_stage:
         hold(conn, row["id"], f"{stage} error: {e}")
         counts["held"] += 1
         return
-    move(conn, row["id"], next_stage, **fields)
+    move(conn, row["id"], next_stage, **{"reason": None, **fields})   # an old reason is over
     counts["moved"] += 1
 
 

@@ -466,3 +466,10 @@ def test_company_that_fails_alone_is_held_and_five_in_a_row_stop_the_run(conn):
     with pytest.raises(llm.AccountStop, match="5 companies in a row"):
         scout.run(conn, provider, PROFILE, STRATEGY, llm.Budget(10**7), batch=1)
     assert conn.execute("SELECT COUNT(*) FROM companies WHERE stage = 'read'").fetchone()[0] == 2
+
+
+def test_a_bad_json_answer_counts_in_the_daily_use(conn):
+    provider, _ = groq(conn, FakePost(resp(**BAD_JSON)))
+    call(provider)
+    rows = [r[0] for r in conn.execute("SELECT tokens FROM llm_usage")]
+    assert len(rows) == 2 and all(t > 0 for t in rows)       # both tries

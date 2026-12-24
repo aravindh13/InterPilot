@@ -379,6 +379,11 @@ def last_set(root: Path) -> tuple[Path, dict] | None:
     return None
 
 
+def _mode(env: bytes | None) -> str:
+    raw = dotenv_values(stream=io.StringIO((env or b"").decode("utf-8-sig")))
+    return (raw.get("MODE") or "").strip() or "dry-run"
+
+
 def undo(root: Path, lock: Path, now: datetime) -> str:
     """Puts back the files of the newest save. Refused if one of them changed after it."""
     found = last_set(root)
@@ -394,6 +399,9 @@ def undo(root: Path, lock: Path, now: datetime) -> str:
                               f"change. The old copy is in {SETS}/{folder.name}")
         data = {n: (folder / n).read_bytes() if (folder / n).exists() else None
                 for n in info["files"]}
+        if "env" in data and _mode(path_of(root, "env").read_bytes()) == "dry-run" \
+                and _mode(data["env"]) != "dry-run":
+            raise Refused("this would switch real sending back on: use the MODE button in Sending")
         _replace(root, data, {n: path_of(root, n).read_bytes() for n in info["files"]})
         (folder / "undone").write_text("", encoding="utf-8")
         return info["what"]

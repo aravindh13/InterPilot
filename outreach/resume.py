@@ -567,7 +567,10 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
             on_step=lambda name: None) -> RefreshState:
     """strategy -> sentences -> scores -> unsent mails. The old profile, strategy and database
     are copied first and flags.pause says "refresh running" until every step worked. Any failure
-    puts all 3 copies back. The caller holds out/run.lock."""
+    puts all 3 copies back. A pause that is not ours (set before or during it) always stays.
+    The caller holds out/run.lock.
+    ponytail: a mark or approval made in the terminal while this runs is lost if it fails (the
+    dashboard refuses them); restore only the refreshed companies if that ever hurts."""
     from outreach import refresh as refresher
     from outreach.config import load_profile
 
@@ -582,7 +585,11 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
         conn.backup(snap)
     finally:
         snap.close()
-    db.set_pause(conn, "refresh running")
+    def pause_now() -> str | None:
+        r = conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()
+        return None if r is None else (r["why"] or "pause flag set")
+    if pause_now() is None:
+        db.set_pause(conn, "refresh running")
     try:
         def step(name):
             state.step = name
@@ -613,6 +620,7 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
                          "tokens": deps.budget.used}
         state.step = "done"
     except Exception as e:           # any failure (a Stop too): all 3 old copies come back
+        user_pause = pause_now()
         shutil.copyfile(p_copy, deps.profile_path)
         shutil.copyfile(s_copy, deps.strategy_path)
         snap = sqlite3.connect(d_copy)
@@ -620,9 +628,10 @@ def refresh(conn: sqlite3.Connection, deps: RefreshDeps, state: RefreshState, sn
             snap.backup(conn)        # also puts the flags back, so the old pause state returns
         finally:
             snap.close()
+        if user_pause not in (None, "refresh running"):
+            db.set_pause(conn, user_pause)
         state.step, state.error = "failed", f"{type(e).__name__}: {e}"
     else:
-        r = conn.execute("SELECT why FROM flags WHERE name = 'pause'").fetchone()
-        if r and r["why"] == "refresh running":      # only our own pause, only after success
+        if pause_now() == "refresh running":      # only our own pause, only after success
             db.clear_pause(conn)
     return state

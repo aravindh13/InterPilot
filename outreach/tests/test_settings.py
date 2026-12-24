@@ -380,3 +380,17 @@ def test_config_refuses_a_bad_window():
     with pytest.raises(ConfigError):
         load_settings(None, {"SEND_START": "07:00"})
     assert BODY and Settings().follow_ups and Settings().remote and not Settings().auto_send
+
+
+def test_undo_never_switches_real_sending_back_on(web):
+    def mode(to):
+        return web.post("/settings/mode", base=web.base("env"), to=to, typed=to)
+    saved(mode("review"))
+    saved(mode("dry-run"))
+    before = web.files()
+    r = web.post("/settings/undo")
+    assert "MODE button" in r.text and web.files() == before
+    assert load_settings(web.root / ".env", {}).mode == "dry-run"
+    saved(mode("review"))
+    saved(web.post("/settings/undo"))                        # back to dry-run is always fine
+    assert load_settings(web.root / ".env", {}).mode == "dry-run"
