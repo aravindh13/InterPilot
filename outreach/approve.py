@@ -341,6 +341,10 @@ def relink(conn: sqlite3.Connection, strategy, only: set[str] | None = None) -> 
 
 _SIGN_LINE = re.compile(r"\+?[\d\s().-]{8,}|(?:LinkedIn|GitHub): https://\S+")
 
+# The first line is a sentence, not a name: many words, or an end mark ("Asha R." and "Ravi Jr."
+# end with an initial or a title, "P. V. S. N. Raju Kumar" has 6 words).
+_SENTENCE = re.compile(r"^(?:\S+\s+){8}|[!?]$|(?<!\b\w)(?<!\b[JS]r)\.$")
+
 
 def resign(conn: sqlite3.Connection, profile: dict, settings=None) -> dict:
     """Every unsent first mail gets today's signature, by code (no AI call). Only the block after
@@ -357,7 +361,7 @@ def resign(conn: sqlite3.Connection, profile: dict, settings=None) -> dict:
             continue                    # held before anything was written
         head, mark, tail = r["body"].rpartition(write.OPT_OUT)
         lines = tail.strip().splitlines()
-        if not mark or (lines and (len(lines[0].split()) > 5 or lines[0].endswith((".", "!", "?"))
+        if not mark or (lines and (lines[0] != sign.splitlines()[0] and _SENTENCE.search(lines[0])
                                    or not all(_SIGN_LINE.fullmatch(x.strip()) for x in lines[1:]))):
             out["by_hand"].append(r["id"])
             continue
