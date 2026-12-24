@@ -428,3 +428,16 @@ def test_the_day_and_the_finder_cannot_approve_or_send():
     for name in ("day.py", "finder.py", "autosend.py", "settings_edit.py", "setup_check.py"):
         src = (root / name).read_text(encoding="utf-8")
         assert not re.search(r"import[^\n]*\b(send|gmail)\b|approve\.approve|auto_approve", src), name
+
+
+def test_a_search_file_open_in_excel_does_not_stop_the_day(tmp_path, conn, monkeypatch):     # B17
+    folder = tmp_path / "s"
+    folder.mkdir()
+    (folder / "a.jsonl").write_text(MAPS, encoding="utf-8")
+
+    def locked(*a):
+        raise PermissionError("used by another process")
+    monkeypatch.setattr(day.os, "replace", locked)
+    added, notes = day.import_searches(conn, folder, NOW)
+    assert added == 1 and "open in another program" in notes[-1] and (folder / "a.jsonl").exists()
+    assert day.import_searches(conn, folder, NOW)[0] == 0               # the next day: all known

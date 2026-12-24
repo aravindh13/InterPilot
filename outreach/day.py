@@ -42,10 +42,14 @@ def import_searches(conn: sqlite3.Connection, folder: Path, now: datetime) -> tu
             continue
         added += c.added
         done = path.parent / "done"
-        done.mkdir(exist_ok=True)
-        os.replace(path, done / f"{now:%Y%m%d-%H%M%S}-{path.name}")
         notes.append(f"{path.name}: {c.added} new companies, {c.duplicate} known"
                      + (f", {c.bad} lines could not be read" if c.bad else ""))
+        try:
+            done.mkdir(exist_ok=True)
+            os.replace(path, done / f"{now:%Y%m%d-%H%M%S}-{path.name}")
+        except OSError:                 # open in Excel: next time every line of it is known
+            notes.append(f"{path.name} is open in another program (Excel?), so it stays in the "
+                         "folder. Close it there")
     return added, notes
 
 
