@@ -356,6 +356,30 @@ def test_mark_was_sent_and_not_sent(conn, tmp_path):
     assert send.read_log(log)[-1]["result"] == "sent"
 
 
+@pytest.mark.parametrize("sent, after, blocks", [(True, "sent", True), (False, "passed", False)])
+def test_a_crash_before_the_log_line_can_be_settled(conn, tmp_path, sent, after, blocks):   # B4
+    (mid,), log = seed(conn, status="approved"), tmp_path / "sent_log.csv"
+    assert send.claim(conn, approve.load(conn, mid), MONDAY)       # died right after this
+    (tmp_path / "send.lock").write_text(str(send.datetime.now(LOCAL).timestamp()))
+    with pytest.raises(ValueError, match="a send is running"):
+        mark.resolve(conn, mid, sent, log)
+    (tmp_path / "send.lock").unlink()
+    assert mark.resolve(conn, mid, sent, log) == ("sent" if sent else "not-sent")
+    assert status(conn, mid) == after and not (tmp_path / "send.lock").exists()
+    (row,) = send.read_log(log)
+    assert (row["mail_id"], row["result"]) == (str(mid), "sent" if sent else "not-sent")
+    assert row["time"].startswith(MONDAY.date().isoformat())
+    assert bool(send.log_problem([row], approve.load(conn, mid))) == blocks
+
+
+def test_not_sent_is_cancelled_when_the_company_already_wrote_back(conn, tmp_path):        # B35
+    (mid,) = seed(conn, status="approved")
+    go(conn, tmp_path, FakeGmail(fail={1: send.GmailError(500)}))
+    mark.mark(conn, "reply", 1)
+    assert "already wrote back" in mark.resolve(conn, mid, False, tmp_path / "sent_log.csv")
+    assert status(conn, mid) == "cancelled"
+
+
 def test_mode_gate(conn):
     assert approve.mode_problem(conn, "review") is None
     assert "0 of 20" in approve.mode_problem(conn, "semi")

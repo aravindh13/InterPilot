@@ -13,10 +13,11 @@ rate over 5% sets the pause. Nothing here sends.
 """
 
 import sqlite3
-
+from datetime import datetime
 from pathlib import Path
 
-from outreach import db, send
+from outreach import approve, db, send
+from outreach.log import LOCAL
 
 KINDS = ("reply", "no", "bounce")
 
@@ -60,13 +61,31 @@ def answered(conn: sqlite3.Connection, company_id: int) -> None:
 def resolve(conn: sqlite3.Connection, mail_id: int, sent: bool,
             log_path: Path = send.SENT_LOG) -> str:
     """A `stuck` mail after you looked in Gmail. was-sent: it counts as sent. not-sent: it goes
-    back to `passed` with its approval taken away (it needs approval again)."""
-    row = conn.execute("SELECT status FROM mails WHERE id = ?", (mail_id,)).fetchone()
-    if row is None or row["status"] != "stuck":
+    back to `passed` with its approval taken away (it needs approval again), or is cancelled if
+    the company already wrote back. Holds out/send.lock: while no send runs, a mail still marked
+    `sending` is one that a dead run left behind."""
+    lock = Path(conn.execute("PRAGMA database_list").fetchone()[2]).parent / "send.lock"
+    if not db.acquire_lock(lock, datetime.now(LOCAL)):
+        raise ValueError("a send is running (out/send.lock): try again when it ends")
+    try:
+        return _resolve(conn, mail_id, sent, log_path)
+    finally:
+        db.unlock(lock)
+
+
+def _resolve(conn: sqlite3.Connection, mail_id: int, sent: bool, log_path: Path) -> str:
+    send.sweep_stuck(conn)                  # no send runs now: `sending` was left by a dead one
+    m = approve.load(conn, mail_id)
+    if m is None or m["status"] != "stuck":
         raise ValueError(f"mail {mail_id} is "
-                         f"{'not found' if row is None else row['status'] + ', not stuck'}")
+                         f"{'not found' if m is None else m['status'] + ', not stuck'}")
     result = "sent" if sent else "not-sent"
-    send.set_result(log_path, mail_id, result)      # first: if the log fails, nothing changed
+    # the log first: if it fails, nothing changed
+    if any(r["mail_id"] == str(mail_id) for r in send.read_log(log_path)):
+        send.set_result(log_path, mail_id, result)
+    else:                                   # the program died before it wrote the line
+        at = datetime.fromisoformat(m["sent_at"]) if m["sent_at"] else datetime.now(LOCAL)
+        send.log_line(log_path, send.log_row(m, result, at))
     with conn:
         if sent:
             conn.execute("UPDATE mails SET status = 'sent' WHERE id = ? AND status = 'stuck'",
@@ -75,6 +94,10 @@ def resolve(conn: sqlite3.Connection, mail_id: int, sent: bool,
             conn.execute("UPDATE mails SET status = 'passed', approved_hash = NULL, "
                          "approved_at = NULL, sent_at = NULL WHERE id = ? AND status = 'stuck'",
                          (mail_id,))
+    if not sent and conn.execute("SELECT 1 FROM events WHERE company_id = ? AND type IN "
+                                 "('reply','no','bounce')", (m["company_id"],)).fetchone():
+        db.cancel_company(conn, m["company_id"])
+        return "not-sent, cancelled because the company already wrote back"
     return result
 
 
@@ -101,7 +124,7 @@ def main(argv: list[str] | None = None) -> None:
             return
         log("mark", path=settings.log_path, kind=args.kind, mail_id=args.company_id)
         print(f"mail {args.company_id}: {result}"
-              + ("" if result == "sent" else " (needs approval again)"))
+              + (" (needs approval again)" if result == "not-sent" else ""))
         return
     if args.kind == "answered":
         try:
