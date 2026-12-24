@@ -66,7 +66,7 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
                                   "status IN ('drafted','passed','held')").fetchone()[0],
         "stale": 0 if version is None else conn.execute(
             "SELECT COUNT(*) FROM mails WHERE status IN ('passed','approved') AND "
-            "profile_version != ?", (version,)).fetchone()[0],
+            "kind = 'first' AND profile_version != ?", (version,)).fetchone()[0],
         "time_problem": send.window_problem(settings, now),
     }
     rep["next"] = next_steps(rep)

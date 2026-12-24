@@ -308,3 +308,41 @@ def test_answered_needs_a_reply(conn):
     sent_mail(conn)
     with pytest.raises(ValueError):
         mark.answered(conn, 1)
+
+
+# ---- a follow-up goes the real way: made, approved with approve.approve, sent
+
+def test_a_follow_up_can_be_approved_and_sent_even_after_a_profile_change(conn, tmp_path):
+    a = make_due(conn)
+    with conn:
+        conn.execute("UPDATE mails SET profile_version = 'old' WHERE id = ?", (a,))
+    (fid,) = followup.create_due(conn, MON + timedelta(days=7), "old", "Asha Rao")
+    assert "\n> My resume: https://" in approve.load(conn, fid)["body"]      # only quoted
+    assert status.report(conn, Settings(mode="review"), MON, "v1")["stale"] == 0
+    approve.approve(conn, fid, "v1")                                         # v1 = today's profile
+    log_first_mail(tmp_path)
+    gmail = FakeGmail()
+    rep = go(conn, tmp_path, gmail, lambda c: None)
+    assert rep.sent == [fid] and gmail.calls == 1
+
+
+def test_a_first_mail_still_needs_its_resume_link_and_todays_profile(conn):
+    a, b = seed(conn, 2)
+    with conn:
+        conn.execute("UPDATE mails SET profile_version = 'old' WHERE id = ?", (a,))
+        conn.execute("UPDATE mails SET body = replace(body, 'My resume: ', '> My resume: '), "
+                     "profile_version = 'v1' WHERE id = ?", (b,))
+    with pytest.raises(approve.Refused, match="older resume"):
+        approve.approve(conn, a, "v1")
+    with pytest.raises(approve.Refused, match="resume link is missing"):
+        approve.approve(conn, b, "v1")
+    assert status.report(conn, Settings(mode="review"), MON, "v1")["stale"] == 1
+
+
+def test_my_own_draft_in_the_thread_is_not_a_reply(conn):
+    (a,) = sent_mail(conn)
+    draft = msg("d1", ["DRAFT"], "me@gmail.example")
+    assert inbox.run(conn, Reader({f"T{a}": [ours(a), draft]}))["replies"] == []
+    assert events(conn) == []
+    r = Reader({f"T{a}": [ours(a), msg("r1", ["INBOX"]), draft]})     # a real reply still counts
+    assert inbox.run(conn, r)["replies"] == ["Co1"]

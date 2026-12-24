@@ -360,7 +360,7 @@ for each approved mail, best score first, while budget > 0:
       (rowcount must be 1; otherwise skip)
    9. Gmail send (follow-ups use thread_id)
   10. UPDATE status='sent', gmail_id, thread_id, sent_at
-  11. still in time window? sleep random 5-10 min
+  11. still in time window? sleep random 5-10 min (once per sent mail, not for skipped ones)
 ```
 **At most once, never twice.** Status becomes `sending` before Gmail is called. If
 the laptop dies between step 9 and 10, the mail stays `stuck` and is never retried by
@@ -422,7 +422,7 @@ As built in Phase 10A (inbox and follow-ups):
   `private/gmail_read_token.json`): GET calls only, message headers only (`format=metadata`), so no
   mail text is fetched or saved. It reads only the threads of mails we sent (`mails.thread_id`) and
   mailer-daemon / postmaster mail whose failed address is one we sent to. A message in our thread
-  without the SENT label is a reply; one from mailer-daemon is a bounce. Each goes through
+  without the SENT or DRAFT label is a reply; one from mailer-daemon is a bounce. Each goes through
   `mark.mark` (same rules as a hand mark); `events` keeps the type, the message's date and
   `thread <id>`. Safe to run again: one reply and one bounce event per company at most.
 - It also saves the first mail's `Message-ID` header (`mails.message_id`); Gmail needs it
@@ -434,7 +434,8 @@ As built in Phase 10A (inbox and follow-ups):
   rejected.
 - Follow-ups are approved and sent like any mail, but: they go after all new mails, they count in
   the daily limit and `sent_today`, the sent log only blocks a follow-up that is itself in the log,
-  and they need no resume-link line (the quote has it). `send.run` reads the inbox before the first
+  they need no resume-link line (the quote has it), and a newer profile does not make them old (fixed
+  text, a quote of a mail that was already sent). `send.run` reads the inbox before the first
   approved follow-up (`inbox_check`); with no inbox check, or if it fails, no follow-up is sent.
   Bounce, reply and "50 sent, no reply" rates and the mode gate count first mails only.
 - `status` shows replies, bounces, follow-ups due / waiting / sent and "REPLY TODAY" for every reply

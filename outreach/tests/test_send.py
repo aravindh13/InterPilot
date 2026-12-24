@@ -377,3 +377,20 @@ def test_semi_mode_is_refused_by_run_and_auto_approve_until_earned(conn, tmp_pat
     assert "mode semi" in rep.stopped and gmail.calls == 0
     (pid,) = seed(conn, status="passed")
     assert approve.auto_approve(conn, "semi", "v1") == []
+
+
+def test_one_wait_after_a_sent_mail_not_one_more_for_every_skipped_mail(conn, tmp_path):
+    ids, gmail, sleeps = seed(conn, 4, status="approved"), FakeGmail(), []
+    with conn:                                   # 2 and 3 changed after the approval: skipped
+        conn.execute("UPDATE mails SET body = body || 'x' WHERE id IN (?, ?)", ids[1:3])
+    rep = go(conn, tmp_path, gmail, sleeps=sleeps)
+    assert rep.sent == [ids[0], ids[3]] and sorted(rep.skipped) == ids[1:3]
+    assert sleeps == [300]                       # never less than one gap between two sent mails
+
+
+def test_a_long_send_keeps_its_lock_fresh(conn, tmp_path, monkeypatch):
+    seed(conn, 2, status="approved")
+    touched = []
+    monkeypatch.setattr(send.db, "touch_lock", lambda p: touched.append(p.name))
+    go(conn, tmp_path, FakeGmail())
+    assert touched and set(touched) == {"send.lock"}

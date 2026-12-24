@@ -9,7 +9,7 @@ unsent mails are cancelled, a bounce rate over 5% sets the pause).
 
 Which messages are read: the threads of mails we sent (mails.thread_id), and mail from
 mailer-daemon / postmaster whose failed address is one we sent to. A message in our thread that
-has no SENT label and is not from mailer-daemon is a reply; one from mailer-daemon is a bounce.
+has no SENT or DRAFT label (a draft is yours too) and is not from mailer-daemon is a reply; one from mailer-daemon is a bounce.
 """
 
 import argparse
@@ -69,7 +69,7 @@ def run(conn: sqlite3.Connection, reader) -> dict:
                     with conn:
                         conn.execute("UPDATE mails SET message_id = ? WHERE id = ?",
                                      (msg["message_id"], m["id"]))
-        theirs = [x for x in msgs if "SENT" not in x["labels"]]
+        theirs = [x for x in msgs if not {"SENT", "DRAFT"} & set(x["labels"])]
         replies = [x for x in theirs if not _DAEMON.search(x["from"])]
         bounces = [x for x in theirs if _DAEMON.search(x["from"])]
         if replies:

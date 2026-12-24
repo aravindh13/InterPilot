@@ -243,7 +243,7 @@ def mail_problem(conn: sqlite3.Connection, m: dict, rules, version: str | None
         return "the text changed after it was approved", True
     if m["not_ready"] or (m["kind"] == "first" and not approve.LINK_LINE.search(m["body"])):
         return "not ready to send: resume link missing", True
-    if version is not None and m["profile_version"] != version:
+    if m["kind"] == "first" and version is not None and m["profile_version"] != version:
         return "written with an older resume or strategy", True
     ev = conn.execute(
         "SELECT type FROM events WHERE type IN ('reply','no','bounce') AND "
@@ -393,6 +393,8 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
         for mid in approved_ids(conn):
             if sent_one:                                                # 5 to 10 minutes apart
                 sleep(rng(*GAP))
+                sent_one = False        # one wait per sent mail, not one more for each skipped mail
+            db.touch_lock(lock)         # a long run must not look like a dead one (LOCK_STALE)
             now, settings = clock(), get_settings()
             if scheduled and not settings.auto_send:
                 rep.stopped = "Auto-send was switched off"

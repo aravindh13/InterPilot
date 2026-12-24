@@ -107,12 +107,14 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
         raise Refused(m["not_ready"])
     if not m["subject"].strip() or not m["body"].strip():
         raise Refused("the subject or the body is empty")
-    if not LINK_LINE.search(m["body"]):
+    # a follow-up is fixed text and quotes a mail that was already sent: no own link line, and
+    # nothing in it depends on today's profile
+    if m["kind"] == "first" and not LINK_LINE.search(m["body"]):
         raise Refused("not ready to send: the resume link is missing "
                       "(python -m outreach.strategy --resume-link URL)")
     if m["kind"] == "first" and (why := write.link_problem(m["body"], links)):
         raise Refused(f"link rule: {why}")
-    if version is not None and m["profile_version"] != version:
+    if m["kind"] == "first" and version is not None and m["profile_version"] != version:
         raise Refused("written with an older resume or strategy: write it again first (the button "
                       "in Review mails, or python -m outreach.refresh for all)")
     if any(w.startswith("RED") for w in m["warning_list"]) and not red_ok:
