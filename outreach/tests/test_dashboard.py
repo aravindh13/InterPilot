@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from outreach import db, run
+from outreach import approve, db, run
 from outreach.config import Settings
 from outreach.dashboard import app as dash
 from outreach.tests.fakes import BODY, seed
@@ -53,6 +53,10 @@ class Env:
 
     def post(self, url, **kw):
         return self.client.post(url, headers=HX, **kw)
+
+    def seen(self, mid, **form):
+        """The form as the page sends it: with the hash of the text it shows."""
+        return {"seen": approve.load(self.conn, mid)["seen"], **form}
 
     def wait(self):
         t = getattr(self.app.state, "thread", None)
@@ -142,7 +146,7 @@ def test_own_origin_is_accepted_and_get_never_changes_anything(env):
 
 def test_approve_sets_approved_and_sends_nothing(env):
     (mid,) = seed(env.conn)
-    r = env.post(f"/review/{mid}/approve")
+    r = env.post(f"/review/{mid}/approve", data=env.seen(mid))
     assert "Approved. Nothing was sent." in r.text
     row = status_of(env)
     assert row["status"] == "approved" and row["approved_hash"]
@@ -170,7 +174,7 @@ def test_an_old_mail_gets_a_button_that_redoes_only_its_company(env, monkeypatch
     pages = [env.get(f"/review?n={n}").text for n in (0, 1)]
     assert [f"/review/{first}/rewrite" in p for p in pages].count(True) == 1
     assert not any(f"/review/{second}/rewrite" in p for p in pages)
-    assert "write it again first" in env.post(f"/review/{first}/approve").text
+    assert "write it again first" in env.post(f"/review/{first}/approve", data=env.seen(first)).text
     assert "does not need" in env.post(f"/review/{second}/rewrite").text and seen == []
     assert env.post(f"/review/{first}/rewrite").status_code == 200
     env.wait()
@@ -216,9 +220,9 @@ def test_red_warning_needs_a_clear_yes(env):
     (mid,) = seed(env.conn, warnings=["RED: the number 40 is not in a fact"])
     page = env.get("/review").text
     assert 'name="red_ok"' in page and "required" in page
-    assert "not approved" not in env.post(f"/review/{mid}/approve").text
+    assert "explicit yes" in env.post(f"/review/{mid}/approve", data=env.seen(mid)).text
     assert status_of(env)["status"] == "passed"                  # no yes: refused
-    r = env.post(f"/review/{mid}/approve", data={"red_ok": "yes"})
+    r = env.post(f"/review/{mid}/approve", data=env.seen(mid, red_ok="yes"))
     assert status_of(env)["status"] == "approved" and "Approved" in r.text
 
 
@@ -257,7 +261,7 @@ def test_editing_an_approved_mail_removes_the_approval_and_checks_again(env):
     assert status_of(env)["status"] == "approved"
     assert "Subject:" in env.get(f"/review/{mid}/edit").text
     new = "Subject: Paid intern\n\n" + BODY.replace("Hi team", "Hello team")
-    r = env.post(f"/review/{mid}/edit", data={"text": new})
+    r = env.post(f"/review/{mid}/edit", data=env.seen(mid, text=new))
     row = env.conn.execute("SELECT status, approved_hash, body, warnings, fixed_by_hand FROM "
                            "mails WHERE id = ?", (mid,)).fetchone()
     assert row["status"] == "passed" and row["approved_hash"] is None
@@ -266,7 +270,7 @@ def test_editing_an_approved_mail_removes_the_approval_and_checks_again(env):
     # the checks run again: removing the opt-out line gives a RED warning
     bad = "Subject: Paid intern\n\n" + BODY.replace("If this isn't for you, reply no and I won't "
                                                     "write again.", "Bye")
-    env.post(f"/review/{mid}/edit", data={"text": bad})
+    env.post(f"/review/{mid}/edit", data=env.seen(mid, text=bad))
     assert "RED" in env.conn.execute("SELECT warnings FROM mails WHERE id = 1").fetchone()[0]
 
 
@@ -274,6 +278,32 @@ def test_a_bad_edit_is_refused_with_the_reason(env):
     (mid,) = seed(env.conn)
     r = env.post(f"/review/{mid}/edit", data={"text": "no subject line\n\nbody"})
     assert "must start with" in r.text and "<textarea" in r.text
+    assert "no subject line\n\nbody</textarea>" in r.text      # B1: the typed text is still there
+
+
+def test_only_the_text_that_was_shown_can_be_approved_or_edited(env):       # B3
+    (mid,) = seed(env.conn)
+    old = env.seen(mid)
+    assert f'name="seen" value="{old["seen"]}"' in env.get("/review").text
+    with env.conn:                              # another tab, a new signature, a new link
+        env.conn.execute("UPDATE mails SET body = body || ' Best' WHERE id = ?", (mid,))
+    for form in (old, {}):                      # also a page that sends no hash
+        r = env.post(f"/review/{mid}/approve", data=form)
+        assert "changed after you opened it" in r.text and status_of(env)["status"] == "passed"
+    r = env.post(f"/review/{mid}/edit", data={**old, "text": "Subject: Mine\n\nMy own text"})
+    assert "changed after you opened it" in r.text
+    assert "My own text</textarea>" in r.text and "Asha Best</pre>" in r.text    # both are shown
+    assert approve.load(env.conn, mid)["body"].endswith("Asha Best")
+    env.post(f"/review/{mid}/approve", data=env.seen(mid))
+    assert status_of(env)["status"] == "approved"
+
+
+def test_a_refused_reject_keeps_the_reason(env):                            # B1
+    (mid,) = seed(env.conn)
+    env.app.state.run.running, env.app.state.refresh.step = True, "scores"
+    r = env.post(f"/review/{mid}/reject", data={"reason": 'says "agency"'})
+    env.app.state.run.running = False
+    assert "refresh is running" in r.text and 'value="says &#34;agency&#34;"' in r.text
 
 
 # ---------------------------------------------------------------- Run today
@@ -584,7 +614,7 @@ def test_review_moves_on_to_the_next_mail_and_skip_is_a_link(env):
     seed(env.conn, n=3)
     page = env.get("/review?n=1").text
     assert "2 of 3" in page and 'href="/review?n=2"' in page and 'id="btn-skip"' in page
-    r = env.post("/review/2/approve?n=1")
+    r = env.post("/review/2/approve?n=1", data=env.seen(2))
     assert "Approved" in r.text and "2 of 2" in r.text         # mail 3 is now at position 2
     assert "Co3" in r.text
 

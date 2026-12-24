@@ -43,10 +43,17 @@
         {% if editing %}
           <form hx-post="/review/{{ m.id }}/edit?n={{ n }}" hx-target="#review" hx-swap="outerHTML" hx-disabled-elt="find button.good">
             <label class="sr-only" for="edit-text">Mail text: first line is Subject:, then a blank line, then the body</label>
+            <input type="hidden" name="seen" value="{{ m.seen }}">
             <textarea id="edit-text" name="text" rows="12" spellcheck="false">{{ edit_text }}</textarea>
             <div class="row"><button class="good big">Save edit</button> <a id="btn-cancel" class="btn big" href="/review?n={{ n }}"><kbd>Esc</kbd> Cancel</a></div>
             <small>Saving removes the approval and runs the code checks again.</small>
           </form>
+          {% if typed %}
+          <h3>The mail as it is saved now</h3>
+          <pre class="mail">Subject: {{ m.subject }}
+
+{{ m.body }}</pre>
+          {% endif %}
         {% else %}
           <pre class="mail">{{ m.body }}</pre>
           <div class="note-box">
@@ -64,13 +71,14 @@
         </div>
         {% endif %}
         <form id="approve-form" hx-post="/review/{{ m.id }}/approve?n={{ n }}" hx-target="#review" hx-swap="outerHTML" hx-disabled-elt="find button">
+          <input type="hidden" name="seen" value="{{ m.seen }}">
           <button id="btn-approve" class="good big"><kbd>A</kbd> Approve</button>
         </form>
         <button type="button" id="btn-edit" class="big" hx-get="/review/{{ m.id }}/edit?n={{ n }}" hx-target="#review" hx-swap="outerHTML"><kbd>E</kbd> Edit</button>
         {% if total > 1 %}<a id="btn-skip" class="btn big" href="/review?n={{ n + 1 if n + 1 < total else 0 }}"><kbd>S</kbd> Skip</a>{% endif %}
         <form hx-post="/review/{{ m.id }}/reject?n={{ n }}" hx-target="#review" hx-swap="outerHTML" hx-disabled-elt="find button">
           <label class="sr-only" for="reject-reason">Why reject this mail?</label>
-          <input id="reject-reason" name="reason" placeholder="Why reject?" required>
+          <input id="reject-reason" name="reason" placeholder="Why reject?" value="{{ reason }}" required>
           <button id="btn-reject" class="reject big"><kbd>R</kbd> Reject</button>
         </form>
       </div>

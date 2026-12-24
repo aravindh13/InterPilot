@@ -44,7 +44,14 @@ def load(conn: sqlite3.Connection, mail_id: int) -> dict | None:
         return None
     m = dict(r)
     m["warning_list"] = json.loads(m["warnings"]) if m["warnings"] else []
+    m["seen"] = db.text_hash(m["subject"], m["body"], m["email"])    # give it back with the answer
     return m
+
+
+def _same_text(m: dict, seen: str | None) -> None:
+    """seen: the hash of the text the person looked at (load()["seen"]). None = just loaded."""
+    if seen is not None and seen != m["seen"]:
+        raise Refused("the mail changed after you opened it, so nothing was done: look again")
 
 
 def queue(conn: sqlite3.Connection) -> list[dict]:
@@ -93,14 +100,16 @@ def render(conn: sqlite3.Connection, m: dict, pos: int = 1, total: int = 1) -> s
 
 def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
             red_ok: bool = False, now: datetime | None = None,
-            links: set[str] | None = None) -> None:
+            links: set[str] | None = None, seen: str | None = None) -> None:
     """passed -> approved, with the hash of the text. Raises Refused. links: write.code_links().
+    seen: only this text may be approved (see _same_text).
     A preview is not a row here, so it can never get this far."""
     m = load(conn, mail_id)
     if m is None:
         raise Refused(f"no mail {mail_id} in the database (a preview can never be approved)")
     if m["status"] != "passed":
         raise Refused(f"mail {mail_id} is {m['status']}: only a passed mail can be approved")
+    _same_text(m, seen)
     if write.PREVIEW_MARK in m["body"] or "PREVIEW:" in m["body"]:
         raise Refused("this text is a preview, it can never be approved")
     if m["not_ready"]:
@@ -124,7 +133,7 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
         n = conn.execute(
             "UPDATE mails SET status = 'approved', approved_hash = ?, approved_at = ? "
             "WHERE id = ? AND status = 'passed' AND subject = ? AND body = ?",
-            (db.text_hash(m["subject"], m["body"], m["email"]), at, mail_id,
+            (m["seen"], at, mail_id,
              m["subject"], m["body"])).rowcount
     if n != 1:
         raise Refused("the mail changed while you read it: look at it again")
@@ -167,7 +176,7 @@ def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None
         if m["warning_list"] or m["not_ready"]:
             continue
         try:
-            approve(conn, m["id"], version, links=links)
+            approve(conn, m["id"], version, links=links, seen=m["seen"])
             done.append(m["id"])
         except Refused:
             pass
@@ -251,13 +260,14 @@ def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
 
 
 def apply_edit(conn: sqlite3.Connection, mail_id: int, subject: str, body: str,
-               links: set[str] | None = None, never=()) -> dict:
+               links: set[str] | None = None, never=(), seen: str | None = None) -> dict:
     """The user changed the text. No AI: code checks only, counted as fixed by hand. The mail
     is `passed` again, its approval is gone, and its old AI warnings are replaced by the code
     checks (a person has read it). Returns {"changed", "warnings"}."""
     m = load(conn, mail_id)
     if m is None or m["status"] not in ("passed", "approved"):
         raise Refused(f"mail {mail_id} cannot be edited now")
+    _same_text(m, seen)
     subject = subject.strip()
     if (subject, body) == (m["subject"], m["body"]):
         return {"changed": False, "warnings": m["warning_list"]}
@@ -399,7 +409,7 @@ def review(conn: sqlite3.Connection, version: str | None = None, links: set[str]
                     if not red_ok:
                         say("not approved")
                         continue
-                approve(conn, m["id"], version, red_ok, links=links)
+                approve(conn, m["id"], version, red_ok, links=links, seen=m["seen"])
                 counts["approved"] += 1
                 say("approved")
             elif key == "n":
@@ -408,7 +418,7 @@ def review(conn: sqlite3.Connection, version: str | None = None, links: set[str]
                 say("rejected")
             elif key == "e":
                 subject, body = parse_edit(edit(edit_text(m)))
-                res = apply_edit(conn, m["id"], subject, body, links, never)
+                res = apply_edit(conn, m["id"], subject, body, links, never, m["seen"])
                 counts["edited"] += res["changed"]
                 say("changed: counted as fixed by hand, approval needed again" if res["changed"]
                     else "no change")

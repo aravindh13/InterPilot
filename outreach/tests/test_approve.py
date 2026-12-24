@@ -153,3 +153,19 @@ def test_status_screen(conn):
     for want in ("MODE: dry-run", "passed: 1", "approved: 1", "Pause: because",
                  "python -m outreach.approve", "Fixed by hand"):
         assert want in text
+
+
+def test_the_terminal_loop_approves_only_the_text_it_showed(conn):          # B3
+    (mid,) = seed(conn)
+
+    def ask(prompt):
+        if "approve" in prompt and not asked:
+            asked.append(1)
+            with conn:                          # the dashboard changes it while you read
+                conn.execute("UPDATE mails SET body = body || ' x'")
+            return "y"
+        return "q"
+    asked, said = [], []
+    counts = approve.review(conn, "v1", ask=ask, say=said.append)
+    assert counts["approved"] == 0 and any("changed after you opened it" in s for s in said)
+    assert approve.load(conn, mid)["status"] == "passed"

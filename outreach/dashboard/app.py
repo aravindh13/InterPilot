@@ -415,7 +415,9 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
 
     # ------------------------------------------------------------ Review mails
     def review_ctx(conn, n: int = 0, note: str | None = None, bad=False,
-                   edit_id: int | None = None, show_id: int | None = None) -> dict:
+                   edit_id: int | None = None, show_id: int | None = None,
+                   typed: str | None = None, reason: str = "") -> dict:
+        """typed, reason: what the user wrote in a form that was refused: shown again."""
         items = approve.queue(conn)
         n = min(max(n, 0), max(len(items) - 1, 0))
         m = items[n] if items else None
@@ -438,7 +440,9 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         return {"m": m, "n": n, "total": len(items), "facts": facts, "used": used, "note": note,
                 "bad": bad, "editing": edit_id is not None, "approved": approved, "info": info,
                 "stale": stale, "run": state.run, "refresh": state.refresh,
-                "edit_text": approve.edit_text(m) if m and edit_id is not None else ""}
+                "typed": typed is not None, "reason": reason,
+                "edit_text": (typed if typed is not None else approve.edit_text(m))
+                if m and edit_id is not None else ""}
 
     def proof_of(conn, m: dict) -> dict:
         """The field, project and pitch sentence behind a mail (shown in the proof panel)."""
@@ -488,6 +492,8 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
                 note, bad = str(e), True
             return review_panel(request, conn, n, note, bad,
                                 edit_id=mail_id if (bad and edit_back) else None,
+                                typed=str(form.get("text", "")) if (bad and edit_back) else None,
+                                reason=str(form.get("reason", "")) if bad else "",
                                 show_id=mail_id if (stay and not bad) or (bad and not edit_back) else None)
         finally:
             conn.close()
@@ -496,7 +502,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     async def do_approve(request: Request, mail_id: int):
         def go(conn, form):
             approve.approve(conn, mail_id, version_of(), red_ok=form.get("red_ok") == "yes",
-                            links=links_of())
+                            links=links_of(), seen=str(form.get("seen", "")))
             log("approve", path=get_settings().log_path, mail_id=mail_id, by="dashboard")
         return await _act(request, mail_id, go, "Approved. Nothing was sent.")
 
@@ -534,7 +540,7 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
         def go(conn, form):
             subject, body = approve.parse_edit(str(form.get("text", "")))
             res = approve.apply_edit(conn, mail_id, subject, body, links_of(),
-                                     never_of())
+                                     never_of(), str(form.get("seen", "")))
             return ("Changed: approval removed, code checks run again. It needs A again."
                     if res["changed"] else "No change.")
         return await _act(request, mail_id, go, "Changed.", edit_back=True, stay=True)
