@@ -169,3 +169,49 @@ def test_the_terminal_loop_approves_only_the_text_it_showed(conn):          # B3
     counts = approve.review(conn, "v1", ask=ask, say=said.append)
     assert counts["approved"] == 0 and any("changed after you opened it" in s for s in said)
     assert approve.load(conn, mid)["status"] == "passed"
+
+
+# ---------------------------------------------------------------- B11, B15
+
+def test_a_never_mention_phrase_added_later_stops_approve_and_send(conn, tmp_path):       # B11
+    from outreach.clean import make_rules
+    from outreach.tests.fakes import FakeGmail
+    from outreach.tests.test_send import go
+    a, b = seed(conn, 2, body=BODY.replace("word word", "word Secret Shop", 1))
+    with pytest.raises(approve.Refused, match="never-mention"):
+        approve.approve(conn, a, "v1", links={LINK}, red_ok=True, never=["secret shop"])
+    assert review(conn, "y", "q", never=["secret shop"])["approved"] == 0
+    approve.approve(conn, b, "v1")                              # before the phrase was added
+    gmail = FakeGmail()
+    rep = go(conn, tmp_path, gmail, rules=make_rules(["Chennai"], [], [], never=["secret shop"]))
+    assert gmail.calls == 0 and "never-mention" in rep.skipped[b] and row(conn, b)["status"] == "passed"
+
+
+def test_the_rules_for_sending_hold_the_never_mention_list(tmp_path):
+    from outreach.clean import load_rules
+    (tmp_path / "p.yaml").write_text("name: A\nnever_mention: [secret shop]\n", encoding="utf-8")
+    (tmp_path / "c.csv").write_text("company,domain\n", encoding="utf-8")
+    assert load_rules(["Pune"], tmp_path / "p.yaml", tmp_path / "c.csv").never == ("secret shop",)
+
+
+@pytest.mark.parametrize("line, ok", [("Ask me, please.", True), ("See evil.example.com for more.", False),
+                                      ("https://evil.example/x", False)])
+def test_a_link_typed_in_a_follow_up_is_refused(conn, line, ok):
+    from outreach import followup
+    (a,) = seed(conn)
+    first = {**row(conn, a), "sent_at": "2026-12-21T10:00:00+05:30"}
+    with conn:
+        conn.execute("UPDATE mails SET status = 'sent' WHERE id = ?", (a,))
+        f = conn.execute("INSERT INTO mails (contact_id, kind, subject, body, status) VALUES (1, "
+                         "'followup', 'Re: x', ?, 'passed')",
+                         (followup.text_for(first, "Asha"),)).lastrowid
+    m = row(conn, f)
+    res = approve.apply_edit(conn, f, m["subject"], m["body"].replace("Asha\n", f"Asha\n{line}\n", 1))
+    assert any("link rule" in w for w in res["warnings"]) != ok
+    if ok:
+        approve.approve(conn, f)
+    else:
+        with pytest.raises(approve.Refused, match="link rule"):
+            approve.approve(conn, f, red_ok=True)
+
+

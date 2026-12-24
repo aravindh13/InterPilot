@@ -68,6 +68,7 @@ class Rules:
     block_domains: frozenset[str]   # do_not_contact entries that are domains, as site_key()
     contacted_names: frozenset[str]
     contacted_domains: frozenset[str]
+    never: tuple[str, ...] = ()     # never_mention from profile.yaml (send.py checks every text)
 
 
 def norm_city(city: str | None) -> str:
@@ -103,7 +104,7 @@ def _split(entries) -> tuple[set[str], set[str]]:
 
 
 def make_rules(region: list[str], do_not_contact: list[str],
-               contacted_rows: list[dict], remote: bool = True) -> Rules:
+               contacted_rows: list[dict], remote: bool = True, never=()) -> Rules:
     dnc_names, dnc_domains = _split(do_not_contact)
     c_names = {norm_name(r.get("company")) for r in contacted_rows if r.get("company")}
     c_domains = {k for r in contacted_rows if (k := site_key(r.get("domain")))}
@@ -112,13 +113,14 @@ def make_rules(region: list[str], do_not_contact: list[str],
         block_names=frozenset(dnc_names - {""}),
         block_domains=frozenset(dnc_domains),
         contacted_names=frozenset(c_names - {""}),
-        contacted_domains=frozenset(c_domains),
+        contacted_domains=frozenset(c_domains), never=tuple(never),
     )
 
 
 def load_rules(region: list[str], profile_path: Path, contacted_path: Path,
                remote: bool = True) -> Rules:
     """Both files are required: never filter without the do-not-contact list."""
+    from outreach.check import never_list
     from outreach.config import ConfigError, load_profile
 
     if not region:
@@ -129,7 +131,8 @@ def load_rules(region: list[str], profile_path: Path, contacted_path: Path,
     profile = load_profile(profile_path)
     with open(contacted_path, encoding="utf-8-sig", newline="") as f:
         contacted = list(csv.DictReader(f))
-    return make_rules(region, profile.get("do_not_contact") or [], contacted, remote)
+    return make_rules(region, profile.get("do_not_contact") or [], contacted, remote,
+                      never_list(profile))
 
 
 def _has_phrase(text: str, phrases) -> str | None:

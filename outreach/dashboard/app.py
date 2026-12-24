@@ -536,9 +536,9 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
     @app.post("/review/{mail_id}/approve")
     async def do_approve(request: Request, mail_id: int):
         def go(conn, form):
-            version, links, _ = rules_of()
+            version, links, never = rules_of()
             approve.approve(conn, mail_id, version, red_ok=form.get("red_ok") == "yes",
-                            links=links, seen=str(form.get("seen", "")))
+                            links=links, seen=str(form.get("seen", "")), never=never)
             log("approve", path=get_settings().log_path, mail_id=mail_id, by="dashboard")
         return await _act(request, mail_id, go, "Approved. Nothing was sent.")
 

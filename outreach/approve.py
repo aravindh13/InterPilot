@@ -98,9 +98,26 @@ def render(conn: sqlite3.Connection, m: dict, pos: int = 1, total: int = 1) -> s
 
 # ---------------------------------------------------------------- approve / reject
 
+def text_problem(conn: sqlite3.Connection, m: dict, never=()) -> str | None:
+    """Checked again on every approval and just before sending, because the list or the text may
+    have changed since the mail was written: a never-mention phrase, or a link that is not from
+    code. In a follow-up only the quoted first mail may hold links."""
+    if hit := check.never_hit(m["subject"] + "\n" + m["body"], never):
+        return f'the mail has "{hit}", which is on your never-mention list: edit it or write it again'
+    if m["kind"] == "first":
+        return f"link rule: {why}" if (why := write.link_problem(m["body"])) else None
+    first = conn.execute("SELECT body FROM mails WHERE contact_id = ? AND kind = 'first'",
+                         (m["contact_id"],)).fetchone()
+    quoted = {x.strip() for x in first["body"].splitlines()} if first else set()
+    own = "\n".join(x for x in m["body"].splitlines() if x.lstrip("> ").strip() not in quoted)
+    if hit := check._LINK.search(own.replace(m["company"], "")):
+        return f"link rule: a link that code did not add ({hit.group(0)})"
+    return None
+
+
 def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
             red_ok: bool = False, now: datetime | None = None,
-            links: set[str] | None = None, seen: str | None = None) -> None:
+            links: set[str] | None = None, seen: str | None = None, never=()) -> None:
     """passed -> approved, with the hash of the text. Raises Refused. links: write.code_links().
     seen: only this text may be approved (see _same_text).
     A preview is not a row here, so it can never get this far."""
@@ -123,6 +140,8 @@ def approve(conn: sqlite3.Connection, mail_id: int, version: str | None = None,
                       "(python -m outreach.strategy --resume-link URL)")
     if m["kind"] == "first" and (why := write.link_problem(m["body"], links)):
         raise Refused(f"link rule: {why}")
+    if why := text_problem(conn, m, never):
+        raise Refused(why)
     if m["kind"] == "first" and version is not None and m["profile_version"] != version:
         raise Refused("written with an older resume or strategy: write it again first (the button "
                       "in Review mails, or python -m outreach.refresh for all)")
@@ -165,7 +184,7 @@ def mode_problem(conn: sqlite3.Connection, mode: str) -> str | None:
 
 
 def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None,
-                 links: set[str] | None = None) -> list[int]:
+                 links: set[str] | None = None, never=()) -> list[int]:
     """semi and auto mode only, and only once mode_problem says the mode is earned. A mail
     with any warning, or not ready, always waits for a person. review and dry-run mode
     approve nothing by themselves."""
@@ -176,7 +195,7 @@ def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None
         if m["warning_list"] or m["not_ready"]:
             continue
         try:
-            approve(conn, m["id"], version, links=links, seen=m["seen"])
+            approve(conn, m["id"], version, links=links, seen=m["seen"], never=never)
             done.append(m["id"])
         except Refused:
             pass
@@ -223,6 +242,8 @@ def hand_problems(conn: sqlite3.Connection, m: dict, subject: str, body: str,
     if m.get("kind") == "followup":   # fixed text + a quote of our own first mail (it has the link)
         if hit := check._PAY.search(whole):
             red.append(f"RED: the mail mentions pay ({hit.group(0)})")
+        if why := text_problem(conn, {**m, "subject": subject, "body": body}, never):
+            red.append(f"RED: {why}")
         return red
     if not LINK_LINE.search(body):
         red.append("RED: the resume link line is missing")
@@ -413,7 +434,7 @@ def review(conn: sqlite3.Connection, version: str | None = None, links: set[str]
                     if not red_ok:
                         say("not approved")
                         continue
-                approve(conn, m["id"], version, red_ok, links=links, seen=m["seen"])
+                approve(conn, m["id"], version, red_ok, links=links, seen=m["seen"], never=never)
                 counts["approved"] += 1
                 say("approved")
             elif key == "n":

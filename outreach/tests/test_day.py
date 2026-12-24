@@ -310,7 +310,7 @@ def test_start_with_windows_is_one_file(win):
 
 
 def real_send(conn, tmp_path, get_settings, gmail, scheduled=True):
-    return send.run(conn, get_settings, gmail, rules=SimpleNamespace(
+    return send.run(conn, get_settings, gmail, rules=SimpleNamespace(never=(), 
         block_names=set(), contacted_names=set(), block_domains=set(), contacted_domains=set()),
         clock=lambda: NOW, out_dir=tmp_path / "out", version="v1", sleep=lambda s: None,
         rng=lambda a, b: 0, sent_log=tmp_path / "log.csv", real_db=tmp_path / "out" / "t.db",

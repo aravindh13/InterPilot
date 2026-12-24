@@ -245,6 +245,8 @@ def mail_problem(conn: sqlite3.Connection, m: dict, rules, version: str | None
         return "not ready to send: resume link missing", True
     if m["kind"] == "first" and version is not None and m["profile_version"] != version:
         return "written with an older resume or strategy", True
+    if why := approve.text_problem(conn, m, rules.never):
+        return why, True
     ev = conn.execute(
         "SELECT type FROM events WHERE type IN ('reply','no','bounce') AND "
         "(company_id = ? OR mail_id IN (SELECT m2.id FROM mails m2 JOIN contacts k ON "
@@ -535,7 +537,7 @@ def send_test_mail(settings, profile: dict, strategy, gmail) -> str:
 def main(argv: list[str] | None = None) -> None:
     import argparse
 
-    from outreach import clean, gmail, gmail_read, inbox, setup_check
+    from outreach import check, clean, gmail, gmail_read, inbox, setup_check
     from outreach.config import ROOT, ConfigError, load_profile, load_settings
     from outreach.strategy import StrategyError, load_strategy, profile_version
 
@@ -603,7 +605,8 @@ def main(argv: list[str] | None = None) -> None:
         return
     if settings.mode in ("semi", "auto"):
         done = approve.auto_approve(conn, settings.mode, version,
-                                    write.code_links(profile, strategy, settings))
+                                    write.code_links(profile, strategy, settings),
+                                    check.never_list(profile))
         print(f"{len(done)} mails approved by code ({settings.mode} mode; mails with a warning "
               "wait for you)")
     def inbox_check(c):      # read-only login (gmail_read_token.json); never opens a browser here
