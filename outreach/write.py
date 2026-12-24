@@ -376,7 +376,7 @@ class MailResult:
 def _cached(conn, client, agent: str, model: str, prompt_version: str, version: str,
             item: dict, out_model, ask, tokens: dict, side: str):
     key = llm.cache_key(agent, llm.tag(client, model), prompt_version, version, item)
-    hit = llm.cache_get(conn, key)
+    hit = llm.cache_get(conn, key, item["id"])
     if hit is not None:
         return out_model.model_validate_json(hit)
     ans = ask()

@@ -163,7 +163,7 @@ _FIELDS = {"name", "domain", "website", "city", "remote", "category", "team_size
 
 # Added after Phase 1: init_db adds them to an older tracker.db.
 _LATER_COLUMNS = ("import_json", "can_pay_why", "decided_by", "profile_version",
-                  "contact_json")
+                  "contact_json", "released_at")   # released_at: AI answers before it count no more
 # mails columns added in Phase 6
 # Phase 7: approved_hash = hash of the text the user approved; approved_at = when
 _LATER_MAIL_COLUMNS = ("profile_version", "not_ready", "tokens_json", "warnings",
@@ -330,7 +330,8 @@ def drop(conn: sqlite3.Connection, company_id: int, reason: str, kind: str = "ru
 def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str) -> None:
     """Take a held company back into the pipeline. ONLY for a person's command
     (python -m outreach.db release ...), never for a pipeline step. Dropped stays final.
-    Its `held` mails go away, so the Writer writes a new one; no other mail is touched."""
+    Its `held` mails go away, so the Writer writes a new one; no other mail is touched. The saved
+    AI answers of this company count no more, or the same held mail would come back."""
     if to_stage not in RELEASE_TO:
         raise ValueError(f"release can go only to {sorted(RELEASE_TO)}, not {to_stage!r}")
     if not note.strip():
@@ -343,8 +344,8 @@ def release(conn: sqlite3.Connection, company_id: int, to_stage: str, note: str)
         raise ValueError(f"company {company_id} is {row['stage']}, only held can be released")
     with conn:
         conn.execute(
-            "UPDATE companies SET stage = ?, reason = ?, updated_at = datetime('now') "
-            "WHERE id = ? AND stage = 'held'",
+            "UPDATE companies SET stage = ?, reason = ?, updated_at = datetime('now'), "
+            "released_at = datetime('now') WHERE id = ? AND stage = 'held'",
             (to_stage, f"released by hand: {note} (was: {row['reason']})", company_id),
         )
         conn.execute("DELETE FROM mails WHERE status = 'held' AND contact_id IN "

@@ -276,7 +276,7 @@ def score_batch(conn: sqlite3.Connection, client, rows: list, side: Side, strate
     results: dict[int, ScoutOutput | None] = {}
     todo = []
     for cid, key in keys.items():
-        hit = llm.cache_get(conn, key)
+        hit = llm.cache_get(conn, key, cid)
         if hit is not None:
             results[cid] = ScoutOutput.model_validate_json(hit)
         else:
@@ -368,7 +368,7 @@ def estimate(conn: sqlite3.Connection, profile: dict, strategy: Strategy,
     items = [company_item(conn, r) for r in rows]
     todo = [it for it in items if llm.cache_get(
         conn, llm.cache_key(AGENT, f"{provider}:{model}", PROMPT_VERSION, version,
-                            it.model_dump())) is None]
+                            it.model_dump()), it.id) is None]
     batch = max(1, min(BATCH, batch))
     tokens = 0
     for i in range(0, len(todo), batch):

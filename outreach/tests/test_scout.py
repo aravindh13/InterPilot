@@ -398,3 +398,16 @@ def test_call_over_the_minute_limit_is_split_not_stopped(conn, delta, calls):
     client.limiter = SimpleNamespace(tpm=both + delta)  # -1: two together do not fit, one does
     assert go(conn, client)["moved"] == 2
     assert len(client.requests) == calls
+
+
+def test_a_released_company_is_scored_anew(conn):                                     # B12
+    a, b = add(conn, "Agentloop AI"), add(conn, "Bolt Labs")
+    go(conn, FakeClient(answer_all()))
+    with conn:
+        conn.execute("UPDATE llm_calls SET at = datetime('now', '-1 day')")
+        conn.execute("UPDATE companies SET stage = 'held' WHERE id = ?", (a,))
+    db.release(conn, a, "read", "try again")
+    db.reopen_for_rescore(conn, b, "test")
+    client = FakeClient(answer_all())
+    go(conn, client)
+    assert [x["id"] for r in client.requests for x in companies_in(r)] == [a]     # B came from the cache

@@ -1752,3 +1752,17 @@ def test_release_after_a_held_mail_lets_the_writer_try_again(conn):
                                           (cids[0],)).fetchone()[0]
     db.run_step(conn, "scouted", "has_contact", lambda row: {})
     assert [r[0] for r in conn.execute("SELECT reason FROM companies")] == [None, None]
+
+
+def test_a_released_company_gets_new_answers_not_the_saved_ones(conn):                # B12
+    cid = add(conn)
+    go(conn, Router([mail()], [verdict(result="fix")]))
+    assert company(conn, cid)["stage"] == "held"
+    with conn:      # those answers are from yesterday
+        conn.execute("UPDATE llm_calls SET at = datetime('now', '-1 day')")
+    db.release(conn, cid, "scouted", "try again")
+    with conn:
+        conn.execute("UPDATE companies SET stage = 'has_contact' WHERE id = ?", (cid,))
+    client = Router([mail()], [verdict()])
+    go(conn, client)
+    assert client.kinds[0] == "writer" and company(conn, cid)["stage"] == "written"

@@ -613,8 +613,11 @@ def tag(client, model: str) -> str:
     return f"{provider_name(client)}:{model}"
 
 
-def cache_get(conn: sqlite3.Connection, key: str) -> str | None:
-    row = conn.execute("SELECT output_json FROM llm_calls WHERE key = ?", (key,)).fetchone()
+def cache_get(conn: sqlite3.Connection, key: str, company_id: int | None = None) -> str | None:
+    """The saved answer, but never one from before the user released this company."""
+    row = conn.execute("SELECT output_json FROM llm_calls WHERE key = ? AND at > COALESCE("
+                       "(SELECT released_at FROM companies WHERE id = ?), '')",
+                       (key, company_id)).fetchone()
     return row["output_json"] if row else None
 
 
