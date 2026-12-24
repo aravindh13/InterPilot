@@ -215,3 +215,24 @@ def test_a_link_typed_in_a_follow_up_is_refused(conn, line, ok):
             approve.approve(conn, f, red_ok=True)
 
 
+@pytest.mark.parametrize("what", ["reject", "edit", "relink"])
+def test_a_mail_that_send_takes_at_the_same_moment_is_left_alone(conn, monkeypatch, what):  # B15
+    (a,) = seed(conn, status="approved")
+    real, cut = approve.load, approve.with_link
+
+    def take():
+        with conn:
+            conn.execute("UPDATE mails SET status = 'sending' WHERE id = ?", (a,))
+    monkeypatch.setattr(approve, "load", lambda c, i: (real(c, i), take())[0])
+    monkeypatch.setattr(approve, "with_link", lambda b, link: (cut(b, link), take())[0])
+    if what == "relink":
+        f = SimpleNamespace(id="ai_agents", resume_link="https://example.com/new.pdf")
+        assert approve.relink(conn, SimpleNamespace(fields=[f])) == {"updated": 0, "approval_removed": 0}
+    else:
+        with pytest.raises(approve.Refused, match="being sent"):
+            if what == "reject":
+                approve.reject(conn, a, "no")
+            else:
+                approve.apply_edit(conn, a, "New", BODY)
+    m = real(conn, a)
+    assert m["status"] == "sending" and m["body"] == BODY and m["subject"] == "Paid intern"

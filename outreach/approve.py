@@ -202,6 +202,9 @@ def auto_approve(conn: sqlite3.Connection, mode: str, version: str | None = None
     return done
 
 
+TAKEN = "nothing was done: the mail is being sent or was changed just now, look again"
+
+
 def reject(conn: sqlite3.Connection, mail_id: int, reason: str) -> None:
     if not reason.strip():
         raise Refused("a reason is needed to reject a mail")
@@ -211,9 +214,11 @@ def reject(conn: sqlite3.Connection, mail_id: int, reason: str) -> None:
     info = json.loads(m["check_json"] or "{}")
     info["rejected"] = reason.strip()
     with conn:
-        conn.execute("UPDATE mails SET status = 'rejected', check_json = ?, approved_hash = NULL, "
-                     "approved_at = NULL WHERE id = ? AND status IN ('passed','approved')",
-                     (json.dumps(info, ensure_ascii=False), mail_id))
+        n = conn.execute("UPDATE mails SET status = 'rejected', check_json = ?, approved_hash = NULL, "
+                         "approved_at = NULL WHERE id = ? AND status IN ('passed','approved')",
+                         (json.dumps(info, ensure_ascii=False), mail_id)).rowcount
+    if n != 1:
+        raise Refused(TAKEN)
 
 
 # ---------------------------------------------------------------- edit
@@ -298,13 +303,16 @@ def apply_edit(conn: sqlite3.Connection, mail_id: int, subject: str, body: str,
     info = json.loads(m["check_json"] or "{}")
     info["edited_by_hand"] = True
     with conn:
-        conn.execute(
+        n = conn.execute(
             "UPDATE mails SET subject = ?, body = ?, status = 'passed', fixed_by_hand = 1, "
             "approved_hash = NULL, approved_at = NULL, not_ready = ?, warnings = ?, "
-            "check_json = ? WHERE id = ? AND status IN ('passed','approved')",
+            "check_json = ? WHERE id = ? AND status IN ('passed','approved') AND subject = ? "
+            "AND body = ?",
             (subject, body, not_ready,
              json.dumps(warnings, ensure_ascii=False) if warnings else None,
-             json.dumps(info, ensure_ascii=False), mail_id))
+             json.dumps(info, ensure_ascii=False), mail_id, m["subject"], m["body"])).rowcount
+    if n != 1:
+        raise Refused(TAKEN)
     return {"changed": True, "warnings": warnings}
 
 
@@ -349,14 +357,14 @@ def relink(conn: sqlite3.Connection, strategy, only: set[str] | None = None) -> 
             flag = write.NOT_READY_NAME if r["not_ready"] == write.NOT_READY_NAME else None
             lost = r["status"] == "approved" and new != r["body"]
             with conn:
-                conn.execute(
-                    "UPDATE mails SET body = ?, not_ready = ?, status = ?, "
-                    "approved_hash = ?, approved_at = ? WHERE id = ?",
+                n = conn.execute(          # not if send.py took it, or an edit changed it
+                    "UPDATE mails SET body = ?, not_ready = ?, status = ?, approved_hash = ?, "
+                    "approved_at = ? WHERE id = ? AND status = ? AND body = ?",
                     (new, flag, "passed" if lost else r["status"],
                      None if lost else r["approved_hash"], None if lost else r["approved_at"],
-                     r["id"]))
-            updated += 1
-            removed += lost
+                     r["id"], r["status"], r["body"])).rowcount
+            updated += n
+            removed += n and lost
     return {"updated": updated, "approval_removed": removed}
 
 
