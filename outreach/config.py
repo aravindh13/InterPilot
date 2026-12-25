@@ -64,6 +64,7 @@ class Settings(BaseModel):
     sign_phone: bool = True
     sign_linkedin: bool = True
     sign_github: bool = True
+    sign_portfolio: bool = True
     skrapp_max_per_run: int = Field(default=5, ge=0, le=50)  # paid lookups, one run
 
     # Groq free plan limits (openai/gpt-oss-120b). Change them if your plan differs.

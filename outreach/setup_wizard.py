@@ -22,6 +22,7 @@ code_only:            # never given to any AI
   phone: TODO
 github: TODO
 linkedin: TODO
+portfolio: TODO
 target_roles: []
 goal: paid internship, 15-minute call
 experience: []

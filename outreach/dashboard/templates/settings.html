@@ -138,8 +138,8 @@
       <label class="field">Until<input type="time" name="SEND_END" value="{{ s.send_end.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
     </div>
     {{ tick('FOLLOW_UPS', 'One follow-up after 4 working days without a reply', s.follow_ups) }}
-    <h3>Signature</h3><p><small>Your name is always there. A change needs your approval of unsent mails again.</small></p>
-    {{ tick('SIGN_PHONE', 'Phone', s.sign_phone) }}{{ tick('SIGN_LINKEDIN', 'LinkedIn', s.sign_linkedin) }}{{ tick('SIGN_GITHUB', 'GitHub', s.sign_github) }}
+    <h3>Signature</h3><p><small>Your name is always there. A mail has at most 3 links: your resume and 2 of these. With all three on, the portfolio is left out. A change needs your approval of unsent mails again.</small></p>
+    {{ tick('SIGN_PHONE', 'Phone', s.sign_phone) }}{{ tick('SIGN_LINKEDIN', 'LinkedIn', s.sign_linkedin) }}{{ tick('SIGN_GITHUB', 'GitHub', s.sign_github) }}{{ tick('SIGN_PORTFOLIO', 'Portfolio', s.sign_portfolio) }}
     {{ save_row() }}
   </form></div>
 <div class="card"><h2>Mode: {{ s.mode }}</h2>

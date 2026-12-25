@@ -276,31 +276,37 @@ def main_text(prep: Prepared, out: WriterOutput, hard_part: str) -> str:
                                     prep.input.about_me, prep.question] if x)
 
 
-SIGN_LINKS = (("LinkedIn", "linkedin"), ("GitHub", "github"))
-MAX_LINKS = 3       # resume, LinkedIn, GitHub: all written by code
+SIGN_LINKS = (("LinkedIn", "linkedin"), ("GitHub", "github"), ("Portfolio", "portfolio"))
+MAX_LINKS = 3       # the resume and 2 of SIGN_LINKS: all written by code
 _URL = re.compile(r"https?://\S+", re.I)
-_CODE_LINK = re.compile(r"^(?:My resume|LinkedIn|GitHub): (https://\S+)[ \t]*$", re.M)
+_CODE_LINK = re.compile(r"^(?:My resume|LinkedIn|GitHub|Portfolio): (https://\S+)[ \t]*$", re.M)
 _HTTPS = re.compile(r"https://[^\s/]+\.[^\s/]+\S*")
 
 
 def signature(profile: dict, settings=None) -> str:
-    """Name, phone, LinkedIn, GitHub: from the profile only. A switched-off, missing, TODO or
-    not-https value is left out."""
+    """Name, phone and at most 2 links (LinkedIn, GitHub, portfolio, in this order): from the
+    profile only. A switched-off, missing, TODO or not-https value is left out."""
     lines = [str(profile.get("name") or "").strip()]
     phone = (profile.get("code_only") or {}).get("phone")
     if getattr(settings, "sign_phone", True) and phone and not _todo(phone):
         lines.append(str(phone).strip())
-    for label, key in SIGN_LINKS:
-        v = profile.get(key)
-        if getattr(settings, f"sign_{key}", True) and isinstance(v, str) \
-                and _HTTPS.fullmatch(v.strip()):
-            lines.append(f"{label}: {v.strip()}")
-    return "\n".join(lines)
+    links = _sign_links(profile, settings)[:MAX_LINKS - 1]
+    return "\n".join(lines + [f"{label}: {url}" for label, url in links])
+
+
+def _sign_links(profile: dict, settings) -> list[tuple[str, str]]:
+    """The links that are switched on and can be used."""
+    return [(label, v.strip()) for label, key in SIGN_LINKS
+            if getattr(settings, f"sign_{key}", True) and isinstance(v := profile.get(key), str)
+            and _HTTPS.fullmatch(v.strip())]
 
 
 def signature_problems(profile: dict, settings=None) -> list[str]:
-    """Links that are switched on but cannot be used."""
-    return [f"{label}: the link in the profile must start with https:// (left out of mails)"
+    """Links that are switched on but cannot be used, or are one too many."""
+    extra = [label for label, _ in _sign_links(profile, settings)[MAX_LINKS - 1:]]
+    return [f"{label} is left out: a mail has at most {MAX_LINKS} links, your resume and 2 more. To "
+            "show it, switch LinkedIn or GitHub off in Settings, Sending" for label in extra] + [
+            f"{label}: the link in the profile must start with https:// (left out of mails)"
             for label, key in SIGN_LINKS
             if getattr(settings, f"sign_{key}", True) and not _todo(profile.get(key))
             and not _HTTPS.fullmatch(str(profile[key]).strip())]

@@ -38,6 +38,7 @@ class Refused(Exception):
 
 BASICS = [("name", "Name", "text"), ("location", "Where you live", "text"),
           ("linkedin", "LinkedIn link (https)", "text"), ("github", "GitHub link (https)", "text"),
+          ("portfolio", "Portfolio link (https)", "text"),
           ("demo_video", "Demo video link (https)", "text"),
           ("target_roles", "Roles you want", "list"), ("goal", "Your goal", "text"),
           ("hours_per_week", "Hours a week", "text"), ("skills", "Skills", "list"),
@@ -69,8 +70,8 @@ ITEMS = {"projects": (PROJECT, "name"), "experience": (JOB, "company")}
 
 PROVIDERS = ("anthropic", "groq", "lmstudio")
 SENDING = {"DAILY_NEW_LIMIT", "SEND_START", "SEND_END", "FOLLOW_UPS", "SIGN_PHONE",
-           "SIGN_LINKEDIN", "SIGN_GITHUB"}
-SWITCHES = {"FOLLOW_UPS", "SIGN_PHONE", "SIGN_LINKEDIN", "SIGN_GITHUB", "REMOTE"}
+           "SIGN_LINKEDIN", "SIGN_GITHUB", "SIGN_PORTFOLIO"}
+SWITCHES = {"FOLLOW_UPS", "SIGN_PHONE", "SIGN_LINKEDIN", "SIGN_GITHUB", "SIGN_PORTFOLIO", "REMOTE"}
 KEYS = {"ANTHROPIC_API_KEY": "anthropic_api_key", "GROQ_API_KEY": "groq_api_key"}
 AI = {"LLM_PROVIDER", "SCOUT_PROVIDER", "WRITER_PROVIDER", "CHECKER_PROVIDER", "STRATEGY_MODEL",
       "SCOUT_MODEL", "WRITER_MODEL", "CHECKER_MODEL", "LMSTUDIO_MODEL", *KEYS}
@@ -244,7 +245,7 @@ def _https(label: str, v) -> None:
 def check_profile(p) -> None:
     if not isinstance(p, dict) or strategy._todo(p.get("name")):
         raise Refused("the profile needs a name")
-    for key in ("linkedin", "github", "demo_video"):
+    for key in ("linkedin", "github", "portfolio", "demo_video"):
         _https(key, p.get(key))
     private = p.get("code_only") or {}
     if not strategy._todo(m := private.get("email")) and not re.fullmatch(

@@ -368,7 +368,7 @@ def relink(conn: sqlite3.Connection, strategy, only: set[str] | None = None) -> 
     return {"updated": updated, "approval_removed": removed}
 
 
-_SIGN_LINE = re.compile(r"\+?[\d\s().-]{8,}|(?:LinkedIn|GitHub): https://\S+")
+_SIGN_LINE = re.compile(r"\+?[\d\s().-]{8,}|(?:LinkedIn|GitHub|Portfolio): https://\S+")
 
 # The first line is a sentence, not a name: many words, or an end mark ("Asha R." and "Ravi Jr."
 # end with an initial or a title, "P. V. S. N. Raju Kumar" has 6 words).

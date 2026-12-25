@@ -27,7 +27,7 @@ from outreach import db, llm, personal, read, strategy
 MAX_BYTES = 5 * 1024 * 1024
 MIN_TEXT = 200
 FIELDS = ("projects", "experience", "skills", "education", "awards", "links", "research")
-LINK_NAMES = ("github", "linkedin", "demo_video")           # resume_link is never one of them
+LINK_NAMES = ("github", "linkedin", "portfolio", "demo_video")           # resume_link is never one of them
 ATTRS = {"projects": {"details", "tools", "status", "result", "link"},
          "education": {"degree", "college", "status", "cgpa"},
          "experience": {"role"}, "awards": {"place", "project"}, "research": {"venue", "role"}}
@@ -134,7 +134,7 @@ Return only items that are new in the resume (action add) or different from the 
 Go through the whole resume and return every project, every job, every skill (one item per resume
 line, value = the new skills with commas between them), every education part, award, research paper and link that is not in the profile. Each item has:
 - field: projects, experience (jobs and internships), skills, education, awards, links or research
-- name: the project, the company of a job, skill, award, research title or link name (github, linkedin, demo_video)
+- name: the project, the company of a job, skill, award, research title or link name (github, linkedin, portfolio, demo_video)
 - attr: for a change, the part that changes (education is always a change; projects: details, tools, status, result, link;
   experience: role; education: degree, college, status, cgpa; awards: place; research: venue, role)
 - a new job: one item with attr role and the role as value, and one item for each thing they did
@@ -231,7 +231,7 @@ def check_one(s: Suggestion, lines: list[str]) -> str | None:
         return "empty name or value"
     if s.field == "links":
         if s.name.lower() not in LINK_NAMES or not s.value.startswith("https://"):
-            return "only an https github / linkedin / demo_video link is allowed"
+            return "only an https github / linkedin / portfolio / demo_video link is allowed"
     elif s.field == "skills":
         if s.action == "change" or s.attr:
             return "a skill is only added"

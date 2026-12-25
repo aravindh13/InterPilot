@@ -196,3 +196,33 @@ def test_doing_words_of_other_trades(status, verb):
     assert pitches.pitch_problem("Rover Arm", text, pitches.work_items(ap)["rover arm"], ap) is None
 
 
+# ---------------------------------------------------------------- G8: portfolio, at most 3 links
+
+LI, GH, PF = ("https://www.linkedin.com/in/anu", "https://github.com/anu", "https://anu.example.com/work")
+
+
+@pytest.mark.parametrize("links, off, shown", [
+    ({"linkedin": LI, "portfolio": PF}, {}, [LI, PF]),                          # a designer
+    ({"linkedin": LI, "github": GH, "portfolio": PF}, {}, [LI, GH]),            # never a 4th link
+    ({"linkedin": LI, "github": GH, "portfolio": PF}, {"sign_github": False}, [LI, PF]),
+    ({"linkedin": LI, "github": GH, "portfolio": PF}, {"sign_linkedin": False}, [GH, PF]),
+    ({"portfolio": "http://anu.example.com"}, {}, []), ({"portfolio": "TODO"}, {}, [])])
+def test_a_portfolio_link_and_never_more_than_three(links, off, shown):
+    p, s = {"name": "Anu", **links}, Settings(**off)
+    sign = write.signature(p, s)
+    assert write._URL.findall(sign) == shown
+    body = f"Hi\n\nMy resume: https://x.example/cv.pdf\n\n{write.OPT_OUT}\n\n{sign}"
+    assert write.link_problem(body, {"https://x.example/cv.pdf", *shown}) is None
+    if len(links) == 3 and not off:
+        assert any("Portfolio is left out" in x for x in write.signature_problems(p, s))
+
+
+def test_a_new_portfolio_reaches_the_waiting_mails(tmp_path):
+    conn = db.connect(tmp_path / "t.db")
+    db.init_db(conn)
+    seed(conn, body=BODY.removesuffix("Asha") + "Anu")
+    for link in (PF, "https://anu.example.com/new"):
+        assert approve.resign(conn, {"name": "Anu", "portfolio": link}, Settings())["updated"] == 1
+        assert approve.load(conn, 1)["body"].endswith(f"Anu\nPortfolio: {link}")
+
+

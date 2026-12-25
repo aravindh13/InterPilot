@@ -47,7 +47,8 @@ def real_values(root: Path) -> dict[str, str]:
     p = _yaml(root / "private" / "profile.yaml")
     code_only = p.get("code_only") or {}
     out |= {"your email": code_only.get("email"), "your phone": code_only.get("phone"),
-            "your LinkedIn link": p.get("linkedin"), "your GitHub link": p.get("github")}
+            "your LinkedIn link": p.get("linkedin"), "your GitHub link": p.get("github"),
+            "your portfolio link": p.get("portfolio")}
     for i, f in enumerate(_yaml(root / "private" / "strategy.yaml").get("fields") or []):
         out[f"your resume link {i + 1}"] = f.get("resume_link")
     clean = {k: str(v).strip() for k, v in out.items() if v and not _TODO.fullmatch(str(v))}
