@@ -50,3 +50,9 @@ def test_the_clock_is_the_one_of_this_computer(monkeypatch):
     again = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(again)
     assert again.LOCAL.key == "Europe/Berlin"
+
+
+def test_secrets_inside_lists_are_masked(tmp_path):                                 # B29
+    log("x", path=tmp_path / "l.jsonl", tries=[{"api_key": "S3CRET"}, {"n": [{"token": "S3CRET"}]}])
+    text = (tmp_path / "l.jsonl").read_text(encoding="utf-8")
+    assert "S3CRET" not in text and text.count("***") == 2

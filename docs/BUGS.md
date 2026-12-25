@@ -47,7 +47,7 @@ No way was found to send a mail twice, to send without an approval, or to pass 2
 | B25 | Dates | A reply between 00:00 and 05:30 shows the day before (UTC, not Indian time). | run | Show local time. | fixed | `37608f3` |
 | B26 | Status | "Real sending is Phase 9" is old text. Follow-ups count as due when they are switched off. A task disabled in Windows is not shown as disabled. | run (follow-ups), read | Correct the three texts. | fixed | `3f11859` |
 | B27 | Import | A CSV in an old Windows encoding ends the terminal command with a long error. | run | Say what is wrong in one line. | fixed | `ff9ccb2` |
-| B28 | Mail text | "Dr. Asha Rao" gives "Hi Dr.,". | run | Leave titles out of the first name. | open | |
+| B28 | Mail text | "Dr. Asha Rao" gives "Hi Dr.,". | run | Leave titles out of the first name. | fixed | `2a6b83e` |
 | B29 | Privacy | The scan does not look inside UTF-16 files. The log does not hide secrets inside lists. No real leak found. | run | Read UTF-16, and hide values in lists. | open | |
 | B30 | Windows | The "Start with Windows" file can fail if the folder path has letters outside English. | read | Write the file so that such paths work. | open | |
 | B31 | start.bat | After an update that needs new packages, they are not installed. | read | Install again when `pyproject.toml` changed. | open | |

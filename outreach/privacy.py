@@ -69,7 +69,9 @@ def problems(files: Iterable[tuple[str, bytes]], values: dict[str, str],
         if PRIVATE_PATH.search(path.replace("\\", "/")):
             out.append(f"{path}: a private kind of file")
             continue
-        text = raw.decode("utf-8", errors="ignore")
+        # ponytail: without its zero bytes a UTF-16 file reads as plain English text; values in
+        # other alphabets are not found in such a file
+        text = raw.replace(b"\0", b"").decode("utf-8", errors="ignore")
         low, digits = text.lower(), None
         if KEYS.search(text):
             out.append(f"{path}: something that looks like a key")

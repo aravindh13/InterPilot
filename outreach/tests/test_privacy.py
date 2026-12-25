@@ -126,3 +126,9 @@ def test_no_name_is_fixed_in_the_code():
              if re.match(r"outreach/|samples/|scripts/|README|start\.bat", n)]
     assert files and privacy.problems(files, {}, words) == []
     assert Path(ROOT / "start.bat").exists()
+
+
+@pytest.mark.parametrize("how", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_a_utf_16_file_is_read_too(how):                                            # B29
+    text = "mail me: asha.real@mail.example".encode(how)
+    assert privacy.problems([("notes.txt", text)], {"your email": "asha.real@mail.example"})

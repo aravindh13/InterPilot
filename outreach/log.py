@@ -33,6 +33,8 @@ def _mask(name: str, value):
         return "***"
     if isinstance(value, dict):
         return {k: _mask(str(k), v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_mask(name, v) for v in value]
     return value
 
 
