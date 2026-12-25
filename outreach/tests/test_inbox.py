@@ -386,3 +386,19 @@ def test_dry_run_names_what_would_stop_a_follow_up(conn, tmp_path, settings, mes
     assert word in rep.skipped[fid]
 
 
+def test_a_newer_reply_is_shown_again_after_i_answered(conn):                       # B24
+    (a,) = sent_mail(conn)
+    hour, first = 3_600_000, 1_766_100_000_000
+    later = int(datetime.now().timestamp() * 1000) + hour
+    waiting = lambda: status.report(conn, Settings(mode="review"), MON)["reply_today"]  # noqa: E731
+    one = [ours(a), msg("r1", ms=first)]
+    inbox.run(conn, Reader({f"T{a}": one}))
+    mark.answered(conn, 1)
+    assert inbox.run(conn, Reader({f"T{a}": one}))["replies"] == [] and waiting() == []
+    inbox.run(conn, Reader({f"T{a}": one + [msg("r2", ms=first + hour)]}))       # before you answered
+    assert waiting() == []
+    out = inbox.run(conn, Reader({f"T{a}": one + [msg("r3", ms=later)]}))
+    assert out["replies"] == ["Co1"] and len(waiting()) == 1
+    assert send.rates(conn)["replies"] == 1                                     # still one company
+
+

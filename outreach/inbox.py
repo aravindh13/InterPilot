@@ -27,9 +27,9 @@ def _at(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _has(conn: sqlite3.Connection, company_id: int, kind: str) -> bool:
-    return conn.execute("SELECT 1 FROM events WHERE company_id = ? AND type = ?",
-                        (company_id, kind)).fetchone() is not None
+def _last(conn: sqlite3.Connection, company_id: int, kind: str) -> str | None:
+    return conn.execute("SELECT MAX(at) FROM events WHERE company_id = ? AND type = ?",
+                        (company_id, kind)).fetchone()[0]
 
 
 def run(conn: sqlite3.Connection, reader) -> dict:
@@ -38,9 +38,14 @@ def run(conn: sqlite3.Connection, reader) -> dict:
     out = {"threads": 0, "replies": [], "bounces": [], "paused": None}
 
     def record(kind: str, company_id: int, company: str, thread: str | None, ms: int) -> None:
-        if _has(conn, company_id, kind):
+        last = _last(conn, company_id, kind)
+        if last and (kind != "reply" or _at(ms) <= last):       # a newer reply counts as news
             return
         res = mark.mark(conn, kind, company_id, f"thread {thread}" if thread else "", _at(ms))
+        if last:                # shown again, unless you said "I answered" after it came
+            with conn:
+                conn.execute("DELETE FROM flags WHERE name = ? AND COALESCE(why, '') < ?",
+                             (f"answered:{company_id}", f"answered {_at(ms)}"))
         out["replies" if kind == "reply" else "bounces"].append(company)
         out["paused"] = res["paused"] or out["paused"]
 
@@ -74,7 +79,7 @@ def run(conn: sqlite3.Connection, reader) -> dict:
         replies = [x for x in theirs if not _DAEMON.search(x["from"])]
         bounces = [x for x in theirs if _DAEMON.search(x["from"])]
         if replies:
-            record("reply", c["company_id"], c["company"], tid, replies[0]["ms"])
+            record("reply", c["company_id"], c["company"], tid, max(x["ms"] for x in replies))
         if bounces:
             record("bounce", c["company_id"], c["company"], tid, bounces[0]["ms"])
     # bounces that did not land in our thread: matched only by the address we sent to

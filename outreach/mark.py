@@ -54,7 +54,8 @@ def answered(conn: sqlite3.Connection, company_id: int) -> None:
                     (company_id,)).fetchone() is None:
         raise ValueError(f"company {company_id} has no reply")
     with conn:
-        conn.execute("INSERT OR REPLACE INTO flags (name, value, why) VALUES (?, '1', 'answered')",
+        conn.execute("INSERT OR REPLACE INTO flags (name, value, why) VALUES (?, '1', "
+                     "'answered ' || datetime('now'))",         # when: see inbox.run
                      (f"answered:{company_id}",))
 
 

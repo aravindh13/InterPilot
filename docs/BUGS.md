@@ -42,7 +42,7 @@ No way was found to send a mail twice, to send without an approval, or to pass 2
 
 | Id | Area | What goes wrong | Proof | Suggested fix | Status | Commit |
 |---|---|---|---|---|---|---|
-| B23 | Dry-run | Skipped mails use up the daily limit in the outbox files. Reasons that would stop a follow-up are not named. | run (limit), read (reasons) | Count like a real run, and name the reasons. | open | |
+| B23 | Dry-run | Skipped mails use up the daily limit in the outbox files. Reasons that would stop a follow-up are not named. | run (limit), read (reasons) | Count like a real run, and name the reasons. | fixed | `8aa3681` |
 | B24 | Inbox | After "I answered", a second reply from the same company is never shown. | run | Show it again when a newer reply arrives. | open | |
 | B25 | Dates | A reply between 00:00 and 05:30 shows the day before (UTC, not Indian time). | run | Show local time. | open | |
 | B26 | Status | "Real sending is Phase 9" is old text. Follow-ups count as due when they are switched off. A task disabled in Windows is not shown as disabled. | run (follow-ups), read | Correct the three texts. | open | |

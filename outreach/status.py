@@ -47,7 +47,7 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
     pause = send.pause_reason(conn, settings)
     # replies nobody answered yet ("reply today"): `mark answered ID` takes one off the list
     reply_today = [dict(r) for r in conn.execute(
-        "SELECT e.company_id, c.name AS company, MIN(e.at) AS at FROM events e JOIN companies c "
+        "SELECT e.company_id, c.name AS company, MAX(e.at) AS at FROM events e JOIN companies c "
         "ON c.id = e.company_id WHERE e.type = 'reply' AND NOT EXISTS (SELECT 1 FROM flags f "
         "WHERE f.name = 'answered:' || e.company_id) GROUP BY e.company_id ORDER BY at")]
     fu = _count(conn, "SELECT status, COUNT(*) FROM mails WHERE kind = 'followup' GROUP BY status")
