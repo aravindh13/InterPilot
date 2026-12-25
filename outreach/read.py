@@ -476,7 +476,10 @@ _ATTRIBUTION = re.compile(r"[—–]\s*[A-Z][\w.]+")
 # A bare "is a" is not enough ("Every day is a new chance" says nothing), but
 # "is India's full-stack AI platform" is.
 _DOES = re.compile(r"\b(we('ve| have)? (build|built|help|make|provide|offer|enable|develop|"
-                   r"create|power|automate|design)|helps|builds|provides|offers|enables|"
+                   r"create|power|automate|design|manufactur|suppl(y|ied)|craft|research|"
+                   r"analy[sz]e|test|train|repair|install|print|publish|deliver)(e?d|e)?|"
+                   r"manufactures|supplies|crafts|researches|analy[sz]es|trains|installs|"
+                   r"publishes|delivers|helps|builds|provides|offers|enables|"
                    r"develops|automates|powers|platform (for|that)|solutions? for|"
                    r"(is|are) [^.:]{0,60}?\b(platform|company|startup|tool|software|"
                    r"product|provider|solution|api|marketplace|engine|service)s?)\b",
@@ -568,10 +571,13 @@ def careers_hiring(text: str) -> bool:
     return bool(_HIRING.search(text)) and not _NOT_HIRING.search(text)
 
 
+_CLIENTS = r"(our )?(major |key )?(clients|customers)\s*:\s*\w"        # "Clients: Harbor Mills, ..."
 _PAY = re.compile(r"\b(raised|raises|raising|funding|funded|series [a-d]|seed round|"
                   r"pre-seed|backed by|investors?|our customers|customers include|"
-                  r"clients include|paying customers|trusted by \d[\d,+]*)\b", re.I)
-_SELF = re.compile(r"\b(we|our|us)\b", re.I)
+                  r"clients include|paying customers|trusted by \d[\d,+]*|"
+                  r"(supplied|supply|supplying|served|serve|serving) (to )?((over|more than|about) )?\d[\d,+]*|"
+                  r"\d[\d,]*\+? (clients|customers|oems))\b|^" + _CLIENTS, re.I)
+_SELF = re.compile(r"\b(we|our|(?-i:us|Us))\b|^" + _CLIENTS, re.I)     # "US" is the country
 
 
 def pay_signal(name: str, pages: list[Page]) -> str | None:
@@ -587,7 +593,7 @@ def pay_signal(name: str, pages: list[Page]) -> str | None:
                 s = s.strip()
                 if not 20 <= len(s) <= 300 or not _PAY.search(s) or _INJECTION.search(s):
                     continue
-                if s[:1] in "\"“‘'" or _ATTRIBUTION.search(s):
+                if s[:1] in "‘'" or re.search('["“]', s) or _ATTRIBUTION.search(s):
                     continue  # a customer quote is not the company speaking
                 about_us = _SELF.search(s) or (word and re.search(rf"\b{re.escape(word)}\b",
                                                                    s.lower()))

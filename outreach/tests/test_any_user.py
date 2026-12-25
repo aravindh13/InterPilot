@@ -114,3 +114,28 @@ def test_the_prompts_have_no_field_or_project_a_small_model_could_copy():
     assert len(mails) >= 3 and sum("Computer Science" in m for m in mails) <= 1
 
 
+# ---------------------------------------------------------------- G14, G15: what a website says
+
+@pytest.mark.parametrize("text", [
+    "We manufacture hydraulic cylinders for tractors in Coimbatore.",
+    "We analyse footfall for 120 shops across the city.",
+    "Kite Studio crafts brand identities for small bakeries.",
+    "We have supplied brake parts to garages since 1998."])
+def test_a_sentence_of_any_trade_is_picked(text):
+    page = read.Page("https://x.example/", "home", True, text)
+    (s,) = read.pick_sentences([page], read.keyword_pattern([]))
+    assert s.does and s.score > 0
+
+
+@pytest.mark.parametrize("text, pays", [
+    ("We have supplied 40 OEMs since 1998 from one plant.", True),
+    ("Clients: Harbor Mills, Tiny Oven and North Garage.", True),
+    ("We serve more than 300 clients in three states.", True),
+    ("We supply good parts to people who care about parts.", False),
+    ("Our clients say \"we served 40 cakes\" and smile.", False),
+    ("We work with US investors every day of the week here.", True)])
+def test_customers_of_any_trade_count_as_can_pay(text, pays):
+    page = read.Page("https://x.example/", "home", True, text)
+    assert read.pay_signal("Harbor Forge", [page]) == (text if pays else None)
+
+
