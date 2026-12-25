@@ -49,6 +49,9 @@ Severity: **high** = a user is stopped, a private detail leaks, or good mails ar
 | G25 | setup_check.py:46 | Setup is complete without the login that reads replies. Then no follow-up is ever made. | read | Show it as a separate line: "optional, but no follow-ups without it". |
 | G26 | privacy.py:24, .gitignore:3 | Two folder names from the author's own computer are fixed there. Harmless. | read | Keep in .gitignore, note why. |
 | G27 | README.md:26 | It says that it "has mostly been tried with tech companies". True today. | read | Change it after Phase 4, to what was really tested. |
+| G28 | contact.py `_name_like` | Found with the test users. A role of two capital words ("Creative Director", "Data Analyst", "Managing Partner") was read as a second person's name, so the page looked unclear and the contact was lost. | run | A line that starts or ends with a role word is not a name. |
+| G29 | contact.py `_local_matches` | Found with the test users. "Dr. Anil Joshi" with anil@ did not match because of the title, "S. Asha Rao" with asha@ because of the initial. | run | Leave the title out, and compare every full name. |
+| G30 | contact.py `role_fits` | Found with the test users. A user who wants "proprietor" got no owner and no managing partner. | run | Every word for the owner means the owner. |
 
 ## Decisions
 
@@ -105,3 +108,4 @@ These open bugs also hit other users and are fixed there: B9 (log in again), B12
 | G10 | fixed | `081a64a` |
 | G23 | fixed | `678616d` |
 | G26 | fixed | `0961a80` |
+| G27 | fixed | `8658a60` |

@@ -23,7 +23,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote_plus, unquote, urlsplit
 
-from outreach import db, read
+from outreach import check, db, read
 from outreach.clean import Rules, make_rules
 from outreach.db import Hold, Stop
 from outreach.find import norm_name, site_key
@@ -150,11 +150,12 @@ def _good_email(e: str) -> bool:
 
 def _name_like(line: str) -> bool:
     """2 to 5 words like "Asha Rao", "S. Ramesh", "A. P. Kumar", "Zoë Müller", "O'Brien Lee":
-    capital first letters, at least one full name, the rest may be initials."""
+    capital first letters, at least one full name, the rest may be initials. "Creative Director"
+    and "Director Operations" are roles."""
     words = re.sub(r"\.(?=\S)", ". ", line).split()
     full = [w for w in words if len(w.strip(".")) > 1]
     return 2 <= len(words) <= 5 and len(line) <= 40 and bool(full) \
-        and (len(full) > 1 or not _ROLE_WORDS.search(line)) \
+        and not any(_ROLE_WORDS.fullmatch(w) for w in (words[0], words[-1])) \
         and all(p[:1].isupper() and p.isalpha() and (len(p) == 1 or p[1:].islower())
                 for w in words for p in re.split(r"['’-]", w.rstrip(".")))
 
@@ -165,13 +166,13 @@ def _role_line(line: str) -> bool:
 
 def _local_matches(email: str, name: str) -> bool:
     local = re.sub(r"[^a-z]", "", email.split("@")[0].lower())
-    plain = unicodedata.normalize("NFKD", name)             # Zoë -> Zoe
+    plain = unicodedata.normalize("NFKD", check.without_title(name))    # Zoë -> Zoe
     parts = [re.sub(r"[^a-z]", "", p.lower()) for p in plain.split()]
     parts = [p for p in parts if p]
     if not parts:
         return False
     first, last = parts[0], parts[-1]
-    return (len(first) >= 3 and first in local) or (len(last) >= 3 and last in local) \
+    return any(len(p) >= 3 and p in local for p in parts) \
         or (len(parts) > 1 and local == first[0] + last)
 
 
@@ -257,6 +258,8 @@ def role_fits(role: str | None, contact_roles: list[str], team_size: int | None)
     best = None
     for k, wanted in enumerate(contact_roles):
         need = _tokens(wanted) - {"of", "the", "head"}
+        if need & {"ceo", "owner", "proprietor"} or {"managing", "partner"} <= need:
+            need = {"founder"}          # every word for the owner means the owner
         if need and need <= have:
             best = k if best is None else min(best, k)
     if best is None and not (recruiter and team_size is not None and team_size > 200):

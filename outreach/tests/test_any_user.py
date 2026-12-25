@@ -349,3 +349,32 @@ def test_setup_and_readme_say_windows_and_english_only():
     for name in ("README.md", "outreach/dashboard/templates/setup.html"):
         text = (ROOT / name).read_text(encoding="utf-8").replace("*", "").lower()
         assert "windows" in text and "english only" in text, name
+
+
+# ---- found with the 8 invented users (test_users.py)
+
+@pytest.mark.parametrize("name, role, email", [
+    ("Nisha Iyer", "Creative Director", "nisha@kite.example"),
+    ("Farah Khan", "Data Analyst", "farah@kite.example"),
+    ("K. Selvam", "Managing Partner", "selvam@kite.example"),
+    ("Dr. Anil Joshi", "Founder", "anil@kite.example"),
+    ("S. Asha Rao", "Founder", "asha@kite.example"),
+    ("Mrs. Tara Shah", "Director Operations", "tara@kite.example")])
+def test_a_title_or_a_role_of_two_words_does_not_hide_the_person(name, role, email):        # G28, G29
+    sc = contact.scan_html(f"<div><h3>{name}</h3><p>{role}</p><a href='mailto:{email}'>{email}</a></div>",
+                           "https://kite.example/team")
+    assert [(f.name, f.role) for f in sc.found] == [(name, role)]
+
+
+def test_a_role_line_is_never_a_person():                                                    # G28
+    sc = contact.scan_html("<p>Creative Director</p><p>Head of Sales</p><p>Asha Rao</p><p>Lead Analyst</p>",
+                           "https://kite.example/team")
+    assert [(p.name, p.role) for p in sc.people] == [("Asha Rao", "Lead Analyst")]
+    assert not contact._local_matches("mrsmith@kite.example", "Mrs. Tara Shah")
+
+
+@pytest.mark.parametrize("wanted", ["proprietor", "owner", "CEO", "founder", "managing partner"])
+@pytest.mark.parametrize("role", ["Owner", "Proprietor", "Managing Partner", "Co-founder", "CEO"])
+def test_every_word_for_the_owner_means_the_owner(wanted, role):                             # G30
+    assert contact.role_fits(role, [wanted], 20) == 0
+    assert contact.role_fits("Sales partner", [wanted], 20) is None

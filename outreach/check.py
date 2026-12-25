@@ -259,13 +259,18 @@ _TITLE = re.compile(r"(?:(?:dr|mr|mrs|ms|miss|prof|professor|shri|smt)(?:\.\s*|\
                     r"(?:er|ar|ca|adv|sri|col|capt|engr)\.\s*)", re.I)
 
 
+def without_title(name: str) -> str:
+    """"Dr. Anil Joshi" -> "Anil Joshi"."""
+    rest = re.sub(r"[(),]", " ", name).strip()
+    while m := _TITLE.match(rest):
+        rest = rest[m.end():].strip()
+    return rest
+
+
 def first_name(name: str | None) -> str | None:
     """The name for "Hi ...,": no title and no initial ("Dr. S. Asha Rao" -> "Asha"). None when
     only those are left: then the greeting is for the team."""
-    rest = re.sub(r"[(),]", " ", name or "").strip()
-    while m := _TITLE.match(rest):
-        rest = rest[m.end():].strip()
-    return next((w for w in rest.split() if any(len(p) > 1 for p in w.split("."))), None)
+    return next((w for w in without_title(name or "").split() if any(len(p) > 1 for p in w.split("."))), None)
 
 
 def like_a_name(word: str, text: str) -> bool:
