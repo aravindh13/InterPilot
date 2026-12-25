@@ -441,3 +441,20 @@ def test_a_search_file_open_in_excel_does_not_stop_the_day(tmp_path, conn, monke
     added, notes = day.import_searches(conn, folder, NOW)
     assert added == 1 and "open in another program" in notes[-1] and (folder / "a.jsonl").exists()
     assert day.import_searches(conn, folder, NOW)[0] == 0               # the next day: all known
+
+
+def test_a_task_switched_off_in_windows_is_named():                                 # B26
+    from fastapi.templating import Jinja2Templates
+    page = Jinja2Templates(directory=str(Path(send.__file__).parent / "dashboard/templates"))
+    html = page.get_template("_windows.html").render(
+        s=Settings(auto_send=True, mode="review"), last=None, note=None, startup=False, missing={},
+        at=NOW, task={"found": True, "ours": True, "disabled": True, "next": None, "last": None,
+                      "result": "finished"})
+    assert "switched off in Windows" in html and "are sent by themselves" not in html
+
+
+def test_a_disabled_task_is_read_as_disabled(tmp_path):
+    answer = {"args": autosend.ARGS, "state": "Disabled", "next": "", "last": "", "result": 0}
+    assert autosend.Windows(tmp_path, lambda a: (0, json.dumps(answer))).status()["disabled"]
+
+

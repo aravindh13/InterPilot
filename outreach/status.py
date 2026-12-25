@@ -56,7 +56,7 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
     fu = _count(conn, "SELECT status, COUNT(*) FROM mails WHERE kind = 'followup' GROUP BY status")
     rep = {
         "reply_today": reply_today,
-        "followups": {"due": len(followup.due(conn, now, need_id=False)),
+        "followups": {"due": len(followup.due(conn, now, need_id=False)) if settings.follow_ups else 0,
                       "waiting": fu.get("passed", 0) + fu.get("approved", 0),
                       "sent": fu.get("sent", 0)},
         "mode": settings.mode, "mode_problem": approve.mode_problem(conn, settings.mode),
@@ -111,7 +111,7 @@ def next_steps(r: dict) -> list[str]:
         if r["mode"] == "dry-run":
             todo.append(f"{m['approved']} approved mail(s) wait. MODE is dry-run, so python -m "
                         "outreach.send only writes them to out/outbox/. Change MODE yourself "
-                        "when you are ready (real sending is Phase 9).")
+                        "when you are ready.")
         else:
             todo.append(f"{m['approved']} approved mail(s) wait for the next send window "
                         "(Mon-Fri, inside your sending window).")

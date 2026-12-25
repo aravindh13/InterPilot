@@ -91,19 +91,21 @@ class Windows:
 
     # -------------------------------------------------------- the task
     def status(self) -> dict:
-        """{"found", "ours", "next", "last", "result"}. ours = made by this switch."""
+        """{"found", "ours", "disabled", "next", "last", "result"}. ours = made by this switch,
+        disabled = switched off in Windows itself."""
         code, text = self.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                                _QUERY.format(name=TASK)])
         if code != 0:
             raise TaskError("Windows Task Scheduler did not answer")
         if text == "none":
-            return {"found": False, "ours": False, "next": None, "last": None, "result": None}
+            return {"found": False, "ours": False, "disabled": False, "next": None, "last": None, "result": None}
         try:
             d = json.loads(text)
         except ValueError:
             raise TaskError("Windows Task Scheduler gave an answer I cannot read") from None
         n = d.get("result")
         return {"found": True, "ours": "--scheduled" in (d.get("args") or ""),
+                "disabled": d.get("state") == "Disabled",
                 "next": d.get("next") or None, "last": d.get("last") or None,
                 "result": RESULTS.get(n, f"Windows code {n}")}
 

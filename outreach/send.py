@@ -401,7 +401,7 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             rep.stopped = f"the sent log cannot be read ({e}): nothing sent"
             return rep
         if gmail is None:
-            rep.stopped = "no Gmail client: real sending is built in Phase 9"
+            rep.stopped = "no Gmail client: nothing sent"
             return rep
         rep.stuck = sweep_stuck(conn)
         blocked = None          # why follow-ups cannot go (a reply must be seen before one is sent)

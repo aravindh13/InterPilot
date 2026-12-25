@@ -409,3 +409,8 @@ def test_the_day_of_a_reply_is_the_day_on_this_computer(conn):                  
     assert rep["reply_today"][0]["at"][:10] == "2026-12-22" and "2026-12-22" in status.render(rep)
 
 
+def test_no_follow_up_is_due_when_they_are_switched_off(conn):                      # B26
+    make_due(conn)
+    at = MON + timedelta(days=7)
+    due = lambda **kw: status.report(conn, Settings(**kw), at)["followups"]["due"]  # noqa: E731
+    assert due() == 1 and due(follow_ups=False) == 0

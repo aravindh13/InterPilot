@@ -1,5 +1,6 @@
 {% set on = s.auto_send and task and task.ours %}
-<p>{% if on %}<span class="chip ok">on</span> Approved mails are sent by themselves on weekdays{% if s.mode == 'dry-run' %}, but MODE is dry-run now, so they are only written to files{% endif %}.
+<p>{% if on and task.disabled %}<span class="chip held">off in Windows</span> The task is switched off in Windows Task Scheduler, so nothing is sent by itself. To use it again, press "Switch off" and then "Switch on".
+{% elif on %}<span class="chip ok">on</span> Approved mails are sent by themselves on weekdays{% if s.mode == 'dry-run' %}, but MODE is dry-run now, so they are only written to files{% endif %}.
 {% else %}<span class="chip held">off</span> Nothing is sent by itself.{% endif %}</p>
 {% if task %}
   {% if on %}<p>Next run: <b>{{ task.next or 'not planned' }}</b>. Last run: {{ task.last or 'none yet' }}, {{ task.result }}.</p>
