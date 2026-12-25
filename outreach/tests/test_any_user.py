@@ -345,3 +345,7 @@ def test_a_tamil_name_does_not_stop_a_command(monkeypatch):
     assert out.buffer.getvalue().startswith(b"????")
 
 
+def test_setup_and_readme_say_windows_and_english_only():
+    for name in ("README.md", "outreach/dashboard/templates/setup.html"):
+        text = (ROOT / name).read_text(encoding="utf-8").replace("*", "").lower()
+        assert "windows" in text and "english only" in text, name

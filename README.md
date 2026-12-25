@@ -4,7 +4,8 @@ InternPilot helps a student ask companies for a **paid internship**. It finds co
 cities, reads their websites, and writes a short mail to each one that fits you. You read every
 mail and press Approve. Only then can it go out, from your own Gmail.
 
-It runs on your own Windows computer and opens in your browser.
+It runs on your own **Windows** computer and opens in your browser. It works in **English only**: it
+reads English websites and writes English mails.
 
 ![Home: one button starts the day](images/home.png)
 

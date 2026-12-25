@@ -5,6 +5,7 @@
 <h1>Setup</h1>
 <p class="lead">{% if gone %}{{ gone | length }} of {{ steps | length }} steps left. No real mail can be sent until all are done.{% else %}Everything is ready. InternPilot starts in dry-run: mails are only written to files. When you are happy with them, switch to review in <a href="/settings/sending">Settings, Sending</a>.{% endif %}</p>
 {% if flash %}<div class="msgline" role="status">{% for l in flash.lines %}<p>{{ l }}</p>{% endfor %}</div>{% endif %}
+<p><small>InternPilot works on Windows, and in English only: it reads English websites and writes English mails.</small></p>
 {% if not files %}
 <div class="card"><h2>Start here</h2>
   <p>This makes your private files (profile, pitches, settings) on this computer. Nothing that exists is overwritten.</p>
