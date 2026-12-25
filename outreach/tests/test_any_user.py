@@ -139,3 +139,28 @@ def test_customers_of_any_trade_count_as_can_pay(text, pays):
     assert read.pay_signal("Harbor Forge", [page]) == (text if pays else None)
 
 
+# ---------------------------------------------------------------- G16, G17: people
+
+@pytest.mark.parametrize("role, wanted", [
+    ("Creative Director", "design lead"), ("Principal Designer", "Design Lead"),
+    ("Proprietor", "founder"), ("Managing Partner", "founder"), ("Data Analyst", "data analyst"),
+    ("Workshop Supervisor", "workshop supervisor"), ("Senior Designer", "senior designer")])
+def test_roles_of_other_trades_are_seen(role, wanted):
+    assert contact._role_line(role) and contact.role_fits(role, [wanted], 20) is not None
+
+
+@pytest.mark.parametrize("name, email", [
+    ("S Ramesh", "ramesh@x.example"), ("K. Ramesh", "kramesh@x.example"),
+    ("A. P. Kumar", "kumar@x.example"), ("Zoë Müller", "zoe.muller@x.example"),
+    ("O'Brien Lee", "obrien@x.example"), ("Ramesh K", "ramesh@x.example"),
+    ("Asha Rao", "asha@x.example")])
+def test_names_with_initials_and_accents(name, email):
+    assert contact._name_like(name) and contact._local_matches(email, name)
+
+
+@pytest.mark.parametrize("line", ["Our team", "A B", "S. K.", "Contact", "MEET THE TEAM", "Plan B 2",
+                                  "We make chairs", "iPhone App"])
+def test_other_lines_are_not_names(line):
+    assert not contact._name_like(line)
+
+

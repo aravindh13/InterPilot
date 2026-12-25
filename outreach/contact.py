@@ -16,6 +16,7 @@ import csv
 import json
 import re
 import sqlite3
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -49,10 +50,10 @@ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _BAD_TLD = {"png", "jpg", "jpeg", "gif", "svg", "webp", "css", "js", "ico"}
 _HIDDEN = [re.compile(r"[\w.+-]+\s*[\[({<]\s*at\s*[\])}>]\s*[\w-]+", re.I),
            re.compile(r"\b[\w.+-]+\s+at\s+[\w-]+\s+dot\s+[a-z]{2,}\b", re.I)]
-_NAME = re.compile(r"^[A-Z][a-z]+(?:[ .'-]+[A-Z][a-z.]+){1,3}$")
 _ROLE_WORDS = re.compile(r"\b(co-?founder|founder|ceo|cto|coo|chief|head|lead|director|vp|"
                          r"president|manager|recruiter|recruitment|hr|talent|engineer|"
-                         r"scientist|owner|partner)\b", re.I)
+                         r"scientist|owner|partner|proprietor|principal|designer|analyst|supervisor|"
+                         r"architect|developer|coordinator)\b", re.I)
 _SKIP_TAGS = {"script", "style", "template", "noscript", "svg"}
 _BLOCK_TAGS = {"p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "td", "th",
                "section", "article", "footer", "header", "address", "ul", "ol", "table",
@@ -148,7 +149,14 @@ def _good_email(e: str) -> bool:
 
 
 def _name_like(line: str) -> bool:
-    return bool(_NAME.match(line)) and not any(c.isdigit() for c in line) and len(line) <= 40
+    """2 to 5 words like "Asha Rao", "S. Ramesh", "A. P. Kumar", "Zoë Müller", "O'Brien Lee":
+    capital first letters, at least one full name, the rest may be initials."""
+    words = re.sub(r"\.(?=\S)", ". ", line).split()
+    full = [w for w in words if len(w.strip(".")) > 1]
+    return 2 <= len(words) <= 5 and len(line) <= 40 and bool(full) \
+        and (len(full) > 1 or not _ROLE_WORDS.search(line)) \
+        and all(p[:1].isupper() and p.isalpha() and (len(p) == 1 or p[1:].islower())
+                for w in words for p in re.split(r"['’-]", w.rstrip(".")))
 
 
 def _role_line(line: str) -> bool:
@@ -157,7 +165,8 @@ def _role_line(line: str) -> bool:
 
 def _local_matches(email: str, name: str) -> bool:
     local = re.sub(r"[^a-z]", "", email.split("@")[0].lower())
-    parts = [re.sub(r"[^a-z]", "", p.lower()) for p in name.split()]
+    plain = unicodedata.normalize("NFKD", name)             # Zoë -> Zoe
+    parts = [re.sub(r"[^a-z]", "", p.lower()) for p in plain.split()]
     parts = [p for p in parts if p]
     if not parts:
         return False
@@ -229,8 +238,12 @@ def _tokens(text: str) -> set[str]:
     toks = set(re.findall(r"[a-z]+", t))
     if toks & {"head", "director", "vp", "principal", "chief", "manager"}:
         toks.add("lead")
-    if toks & {"ceo", "owner"}:
+    if toks & {"ceo", "owner", "proprietor"} or {"managing", "partner"} <= toks:
         toks.add("founder")
+    if toks & {"designer", "creative"}:
+        toks.add("design")
+    if "engineer" in toks:
+        toks.add("engineering")
     return toks
 
 
