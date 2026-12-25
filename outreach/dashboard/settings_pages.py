@@ -65,13 +65,14 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
         finally:
             conn.close()
 
-    async def save(request: Request, tab: str, build, what: str):
+    async def save(request: Request, tab: str, build, what: str, look=lambda: []):
+        """look: more notes, asked for after the save (it worked, but something is not ready)."""
         form = {k: str(v) for k, v in (await request.form()).items()}
 
         def work():
             before = snapshot()
             new = build(form)
-            notes = edit.commit(root, paths.lock, new, clock(), what)
+            notes = [*edit.commit(root, paths.lock, new, clock(), what), *look()]
             try:
                 after(before, f"Saved: {what}.", notes)
             except (sqlite3.Error, OSError) as e:       # the files are saved already
@@ -290,8 +291,18 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
 
     @app.post("/settings/ai")
     async def save_ai(request: Request):
+        def look():
+            s = get_settings()
+            used = {s.llm_provider, s.scout_provider, s.writer_provider, s.checker_provider}
+            if "lmstudio" not in used:
+                return []
+            try:
+                llm.LMStudioProvider(s.lmstudio_model).check()
+            except db.Stop as e:
+                return [str(e)]
+            return []
         return await save(request, "ai", lambda f: edit.edit_env(root, f, edit.AI),
-                          "the AI settings")
+                          "the AI settings", look)
 
     @app.post("/settings/mode")
     async def save_mode(request: Request):

@@ -257,3 +257,27 @@ def test_a_field_still_needs_real_work(support, profile):
         strategy.parse_strategy(job_field(**support), profile)
 
 
+# ---------------------------------------------------------------- G11, G21: Setup says what is missing
+
+def missing(tmp_path, profile, pt="", **kw):
+    (tmp_path / "private").mkdir(exist_ok=True)
+    for name, text in (("profile.yaml", yaml.safe_dump(profile)), ("pitches.yaml", pt), ("contacted.csv", "company\n")):
+        (tmp_path / "private" / name).write_text(text, encoding="utf-8")
+    return setup_check.missing(Settings(**kw), tmp_path)
+
+
+def test_setup_accepts_a_job_and_names_why_a_pitch_is_not_usable(tmp_path):
+    pt = "about_me: I want a paid internship.\nquestions: [\"Could we talk?\"]\npitches:\n"
+    gone = missing(tmp_path, JOB, pt + "  Harbor Garage: I built 12 pumps at Harbor Garage.\n")
+    assert "profile" not in gone
+    assert "Harbor Garage" in gone["pitches"] and "I worked on" in gone["pitches"]
+    assert "pitches" not in missing(tmp_path, JOB, pt + "  Harbor Garage: I worked on 12 pumps at Harbor Garage.\n")
+    two = {**JOB, "projects": [{"name": "Rover Arm", "details": "an arm"}]}
+    gone = missing(tmp_path, two, pt + "  Rover Arm: I built Rover Arm.\n")
+    assert "Rover Arm: project status missing" in gone["pitches"] and "Harbor Garage: pitch is TODO" in gone["pitches"]
+
+
+def test_lm_studio_without_a_model_is_not_done(tmp_path):
+    lm = {"llm_provider": "lmstudio"}
+    assert "LM Studio" in missing(tmp_path, JOB, **lm)["ai"]
+    assert "ai" not in missing(tmp_path, JOB, **lm, lmstudio_model="some/model")

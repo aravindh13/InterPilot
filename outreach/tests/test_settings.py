@@ -413,3 +413,14 @@ def test_a_save_says_so_when_only_the_mails_could_not_follow(web, monkeypatch): 
     page = web.get("/settings/profile").text
     assert "Saved" in page and "were not updated" in page and "database is locked" in page
     assert web.yaml("profile")["name"] == "Asha R. Rao"
+
+
+def test_an_ai_save_says_when_lm_studio_does_not_answer(web, monkeypatch):              # G11
+    from outreach import llm
+
+    def check(self):
+        raise llm.AccountStop("LM Studio is not running")
+    monkeypatch.setattr(llm.LMStudioProvider, "check", check)
+    saved(web.post("/settings/ai", base=web.base("env"), LLM_PROVIDER="groq", SCOUT_PROVIDER="lmstudio",
+                   LMSTUDIO_MODEL="some/model"))
+    assert "LM Studio is not running" in web.get("/settings/ai").text

@@ -42,6 +42,8 @@ def missing(settings, root: Path = ROOT) -> dict[str, str]:
             settings.checker_provider}
     if gone := sorted(p for p in used if p in _KEYS and getattr(settings, _KEYS[p]) is None):
         out["ai"] = "no key for: " + ", ".join(gone)
+    elif "lmstudio" in used and not settings.lmstudio_model.strip():
+        out["ai"] = "LM Studio: write the id of its model in Settings, AI"
     if not Path(settings.gmail_credentials_file).exists():
         out["gmail"] = "the Google credentials file is missing"
     elif not Path(settings.gmail_token_file).exists():
@@ -62,9 +64,10 @@ def missing(settings, root: Path = ROOT) -> dict[str, str]:
         ap, never = check.norm_deep(allowed_profile(profile)), check.never_list(profile)
         if bad := pitches.fixed_problems(pt, ap, never):
             out["pitches"] = "; ".join(bad)
-        elif all(pitches.pitch_problem(i["name"], pitches.find_pitch(pt, i["name"]), i, ap, never)
-                 for i in pitches.work_items(ap).values()):
-            out["pitches"] = "no project has a pitch that can be used"
+        elif all(why := [pitches.pitch_problem(i["name"], pitches.find_pitch(pt, i["name"]), i, ap,
+                                               never) for i in pitches.work_items(ap).values()]):
+            out["pitches"] = "no project or job has a pitch that can be used. " + (
+                "; ".join(why) or "Add a project or a job first")
     except (pitches.PitchError, OSError, yaml.YAMLError) as e:
         out["pitches"] = str(e).splitlines()[0]
     if not settings.region:
