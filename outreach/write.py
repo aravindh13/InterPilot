@@ -90,7 +90,8 @@ your parts around it:
   Hi <name>,  /  opener  /  hard_part  /  my_pitch  /  about_me  /  question
 
 You write ONLY:
-- topic: 2 to 6 words about THEIR product, for example "multilingual voice agents". Code
+- topic: 2 to 6 words about THEIR product, for example "late-load alerts" or
+  "bakery brand identities". Code
   writes the subject "Paid intern for <topic>", so never write "paid" or "intern". It must be
   true: something their facts say they do. Never the name of the student's project.
 - opener: ONE sentence of at most 20 words about ONE specific fact. Start with "Your site

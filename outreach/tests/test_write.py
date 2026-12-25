@@ -1391,7 +1391,7 @@ def test_code_builds_the_subject_from_the_topic():
     for topic in ("multilingual voice AI", "scaling voice AI platform", "AI orchestration"):
         assert check.subject_of(topic) == f"Paid intern for {topic}"   # topics from the last run
     assert write.SYSTEM.count("topic") >= 3 and "note_line" not in write.SYSTEM
-    assert "multilingual voice agents" in write.SYSTEM and "never write \"paid\"" in write.SYSTEM
+    assert "late-load alerts" in write.SYSTEM and "never write \"paid\"" in write.SYSTEM
 
 
 def test_the_last_run_subjects_that_scored_0_are_now_topics_only_the_checker_judges_as_true():

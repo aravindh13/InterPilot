@@ -1,10 +1,13 @@
 """Rules that must work for any field, city and name (docs/GENERALIZE.md). Invented data only."""
 
 import pytest
+import yaml
 
-from outreach import approve, check, db, pitches, write
+from outreach import (approve, check, contact, db, pitches, read, scout, setup_check, strategy,
+                      write)
 from outreach.clean import address_city, make_rules, norm_city
-from outreach.config import Settings
+from outreach.config import ROOT, Settings
+from outreach.tests import test_strategy
 from outreach.tests.fakes import BODY, seed
 
 OTHERS = ["Design Tree Studio", "Precision Motion Pvt Ltd", "Website Kart", "Insight Labs",
@@ -100,3 +103,14 @@ def test_a_city_is_found_under_its_other_names(chosen, address):
     region = make_rules([chosen], [], []).region
     assert norm_city(chosen) in region and address_city(address, region)
     assert address_city("Mumbai Road, Nagpur 440001", region) is None
+
+
+# ---------------------------------------------------------------- G12, G13: examples from more than one trade
+
+def test_the_prompts_have_no_field_or_project_a_small_model_could_copy():
+    assert "ai_agents" not in scout.SYSTEM and "use only ids" in scout.SYSTEM
+    assert "voice agents" not in write.SYSTEM
+    mails = [p.read_text(encoding="utf-8") for p in sorted((ROOT / "samples").glob("*.txt"))]
+    assert len(mails) >= 3 and sum("Computer Science" in m for m in mails) <= 1
+
+
