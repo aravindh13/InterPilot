@@ -45,7 +45,7 @@ No way was found to send a mail twice, to send without an approval, or to pass 2
 | B23 | Dry-run | Skipped mails use up the daily limit in the outbox files. Reasons that would stop a follow-up are not named. | run (limit), read (reasons) | Count like a real run, and name the reasons. | fixed | `8aa3681` |
 | B24 | Inbox | After "I answered", a second reply from the same company is never shown. | run | Show it again when a newer reply arrives. | fixed | `2fca2d1` |
 | B25 | Dates | A reply between 00:00 and 05:30 shows the day before (UTC, not Indian time). | run | Show local time. | fixed | `37608f3` |
-| B26 | Status | "Real sending is Phase 9" is old text. Follow-ups count as due when they are switched off. A task disabled in Windows is not shown as disabled. | run (follow-ups), read | Correct the three texts. | open | |
+| B26 | Status | "Real sending is Phase 9" is old text. Follow-ups count as due when they are switched off. A task disabled in Windows is not shown as disabled. | run (follow-ups), read | Correct the three texts. | fixed | `3f11859` |
 | B27 | Import | A CSV in an old Windows encoding ends the terminal command with a long error. | run | Say what is wrong in one line. | open | |
 | B28 | Mail text | "Dr. Asha Rao" gives "Hi Dr.,". | run | Leave titles out of the first name. | open | |
 | B29 | Privacy | The scan does not look inside UTF-16 files. The log does not hide secrets inside lists. No real leak found. | run | Read UTF-16, and hide values in lists. | open | |

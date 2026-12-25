@@ -124,3 +124,17 @@ def test_norm_name_whole_words():
     assert norm_name("TAVIN Systems Pvt. Ltd.") == "tavin systems"
     assert norm_name("Tavina Systems") != norm_name("TAVIN Systems")
     assert norm_name("R&D Labs LLP") == "r and d labs"
+
+
+@pytest.mark.parametrize("name, data, word", [
+    ("old.csv", "name,website\nCaf\u00e9 Soft,cafe.example\n".encode("cp1252"), "UTF-8"),
+    ("bad.json", b"{not json", "could not be read"), ("gone.csv", None, "could not be read")])
+def test_a_file_that_cannot_be_read_ends_with_one_line(tmp_path, monkeypatch, capsys, name, data, word):  # B27
+    from outreach import config, find
+    monkeypatch.setattr(config, "load_settings", lambda *a: config.Settings(
+        db_path=tmp_path / "t.db", log_path=tmp_path / "log.jsonl"))
+    if data is not None:
+        (tmp_path / name).write_bytes(data)
+    find.main(["--source", "manual", str(tmp_path / name)])
+    out = capsys.readouterr().out
+    assert out.startswith("stopped: ") and word in out and len(out.splitlines()) == 1

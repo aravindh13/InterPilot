@@ -258,7 +258,7 @@ def import_file(conn: sqlite3.Connection, source: str, path: Path | str) -> Coun
 
 @db.alone
 def main(argv: list[str] | None = None) -> None:
-    from outreach.config import load_settings
+    from outreach.config import NOT_UTF8, load_settings
     from outreach.log import log
 
     p = argparse.ArgumentParser(prog="python -m outreach.find")
@@ -269,7 +269,14 @@ def main(argv: list[str] | None = None) -> None:
     settings = load_settings()
     conn = db.connect(settings.db_path)
     db.init_db(conn)
-    counts = import_file(conn, args.source, args.file)
+    try:
+        counts = import_file(conn, args.source, args.file)
+    except UnicodeDecodeError:
+        print(f"stopped: {NOT_UTF8.format(args.file.name)}")
+        return
+    except (ValueError, OSError, csv.Error) as e:
+        print(f"stopped: {args.file.name} could not be read: {e}")
+        return
     print(counts)
     for problem in counts.problems:
         print(f"  bad {problem}")
