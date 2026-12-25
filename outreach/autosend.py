@@ -141,7 +141,8 @@ class Windows:
             if on:
                 self._file.parent.mkdir(parents=True, exist_ok=True)
                 bat = str(Path(self.root) / "start.bat").replace("%", "%%")
-                self._file.write_text(f'@echo off\r\nstart "InternPilot" /min "{bat}"\r\n',
+                # 65001 = UTF-8: a folder name with letters outside English works too
+                self._file.write_text(f'@echo off\r\nchcp 65001 >nul\r\nstart "InternPilot" /min "{bat}"\r\n',
                                       encoding="utf-8", newline="")
             else:
                 self._file.unlink(missing_ok=True)

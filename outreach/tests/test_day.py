@@ -458,3 +458,11 @@ def test_a_disabled_task_is_read_as_disabled(tmp_path):
     assert autosend.Windows(tmp_path, lambda a: (0, json.dumps(answer))).status()["disabled"]
 
 
+def test_start_with_windows_works_in_a_folder_with_other_letters(tmp_path):         # B30
+    root = tmp_path / "\u0b85\u0bb0\u0bb5\u0bbf\u0ba8\u0bcd"
+    w = autosend.Windows(root, FakeTasks(), tmp_path / "startup")
+    w.set_startup(True)
+    lines = next(w.startup.iterdir()).read_bytes().decode("utf-8").split("\r\n")
+    assert lines.index("chcp 65001 >nul") < next(i for i, x in enumerate(lines) if root.name in x)
+
+
