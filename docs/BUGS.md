@@ -1,7 +1,8 @@
 # Bugs found on 24 Dec 2026
 
 A full bug hunt over `outreach/` and `outreach/dashboard/`. 35 entries: 0 critical, 7 high, 14 medium,
-13 low, and 1 that works already (B2, it only gets a test).
+13 low, and 1 that works already (B2, it only gets a test). B36 (medium) and B37 (low) were found on 25 Dec 2026,
+in the last check with 5 real companies. Fixed: 33 and the test for B2. Open for a decision: B10, B20 and B33.
 
 No way was found to send a mail twice, to send without an approval, or to pass 25 a day.
 
@@ -56,7 +57,7 @@ No way was found to send a mail twice, to send without an approval, or to pass 2
 | B33 | Follow-ups | **Needs decision.** Public holidays count as working days, for sending and for follow-ups. | run | See "Your decisions". | needs decision | |
 | B34 | Code | pyflakes gives 6 warnings: 2 imports kept on purpose, 4 leftovers in tests. | run | Clean them up. | fixed | `3adafc4` |
 | B35 | Marks | "It was not sent" puts a mail back in Review even if the company already replied. Send still refuses it. | run | Cancel it instead. | fixed | `7c99a79` |
-| B37 | Status | Found in the last check. A follow-up that you approved is still counted as "waits for you". | run | Count only the ones not approved yet. | open | |
+| B37 | Status | Found in the last check. A follow-up that you approved is still counted as "waits for you". | run | Count only the ones not approved yet. | fixed | `6889cea` |
 
 ### Not a bug
 
