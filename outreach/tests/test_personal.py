@@ -6,8 +6,11 @@ import pytest
 
 from outreach import personal, pitches, resume, scout, write
 from outreach.strategy import allowed_profile, parse_strategy
-from outreach.tests.test_settings import THREE, refused, web  # noqa: F401 (fixture)
+from outreach.tests import test_settings
+from outreach.tests.test_settings import THREE, refused
 from outreach.tests.test_strategy import PROFILE, field, strategy
+
+web = test_settings.web          # the fixture
 
 SECRETS = ["+91 98765 43210", "98765-43210", "9876543210", "(044) 2345 67890", "+65 9123 4567",
            "Phone: 2345 6789", "asha@example.com", "asha (at) gmail (dot) com",
@@ -60,7 +63,7 @@ def test_a_pitch_or_about_me_with_it_is_refused(secret):
     assert sum("only the signature" in x for x in pitches.fixed_problems(p, ap)) == 2
 
 
-def test_settings_refuses_it_and_says_where(web):  # noqa: F811
+def test_settings_refuses_it_and_says_where(web):
     before = web.files()
     r = web.post("/settings/item/projects", base=web.base(*THREE), item="Agent Planner",
                  name="Agent Planner", details="Plans steps. Call me on 98765 43210")

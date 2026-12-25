@@ -329,7 +329,8 @@ def test_unreadable_or_unwritable_log_stops_before_gmail(conn, tmp_path):
 
 
 def test_gmail_failure_updates_log_result(conn, tmp_path):
-    (a,), log = seed(conn, status="approved"), tmp_path / "sent_log.csv"
+    log = tmp_path / "sent_log.csv"
+    seed(conn, status="approved")
     go(conn, tmp_path, FakeGmail(fail={1: send.GmailError(500)}))
     assert send.read_log(log)[0]["result"] == "stuck"
     send.clear_pause(conn)
@@ -396,7 +397,8 @@ def test_mode_gate(conn):
 
 
 def test_semi_mode_is_refused_by_run_and_auto_approve_until_earned(conn, tmp_path):
-    (mid,), gmail = seed(conn, status="approved"), FakeGmail()
+    gmail = FakeGmail()
+    seed(conn, status="approved")
     rep = go(conn, tmp_path, gmail, mode="semi")
     assert "mode semi" in rep.stopped and gmail.calls == 0
     (pid,) = seed(conn, status="passed")

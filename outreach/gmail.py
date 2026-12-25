@@ -8,9 +8,11 @@ The mail is plain text, sent from the logged-in Gmail account (no From header).
 import base64
 from email.message import EmailMessage
 
-from outreach.google_login import NoLogin, credentials  # noqa: F401  (NoLogin: send.py uses it)
+from outreach import google_login
+from outreach.google_login import credentials
 from outreach.send import GmailError
 
+NoLogin = google_login.NoLogin          # send.py catches gmail.NoLogin
 SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
 URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
 LOGIN_HINT = "log in on the Setup page, or: python -m outreach.send --login"

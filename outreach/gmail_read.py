@@ -6,8 +6,10 @@ so none can be saved. The token is never printed or logged.
 
 from datetime import date
 
-from outreach.google_login import NoLogin, Offline, credentials  # noqa: F401
+from outreach import google_login
+from outreach.google_login import credentials
 
+NoLogin, Offline = google_login.NoLogin, google_login.Offline     # inbox.py catches these
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 LOGIN_HINT = "log in on the Setup page, or: python -m outreach.inbox --login"

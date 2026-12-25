@@ -80,7 +80,7 @@ def test_a_never_mention_phrase_in_a_hand_edit_is_red(conn):
 
 
 def test_auto_approve_skips_warnings_and_review_mode(conn):
-    old = seed(conn, 50)                # the review period that earns auto mode
+    seed(conn, 50)                # the review period that earns auto mode
     with conn:
         conn.execute("UPDATE mails SET status = 'sent'")
     a, _ = seed(conn)[0], seed(conn, warnings=["yellow: long"])

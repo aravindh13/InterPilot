@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from outreach import approve, db, run
+from outreach import approve, db
 from outreach.config import ConfigError, Settings
 from outreach.dashboard import app as dash
 from outreach.log import LOCAL
