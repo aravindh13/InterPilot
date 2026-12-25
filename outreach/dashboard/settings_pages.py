@@ -219,7 +219,8 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
 
     @app.post("/setup/strategy")
     async def first_fields(request: Request):
-        def build(form):
+        """Shows what the AI suggests. Only "Save these fields" saves it."""
+        def ask():
             s, conn = get_settings(), conn_of()
             try:
                 return edit.suggest_fields(root, ai_factory(s, conn),
@@ -228,6 +229,19 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
                 raise edit.Refused(f"the AI cannot start: {e}") from None
             finally:
                 conn.close()
+        try:
+            state.fields = await run_in_threadpool(ask)
+        except edit.Refused as e:
+            return msg(request, f"Not saved. {e}", True)
+        return templates.TemplateResponse(request, "_fields.html", {
+            "fields": yaml.safe_load(state.fields["strategy"])["fields"]})
+
+    @app.post("/setup/strategy/save")
+    async def save_first_fields(request: Request):
+        def build(form):
+            if edit.text_of(root, "strategy").strip() or not getattr(state, "fields", None):
+                raise edit.Refused("there is no suggestion to save: press Suggest my fields again")
+            return state.fields
         return await save(request, "setup", build, "your first target fields")
 
     @app.post("/setup/link")

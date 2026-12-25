@@ -72,7 +72,10 @@ def test_a_new_person_goes_from_nothing_to_ready(tmp_path):
          email="ravi@example.com", skills="Python")
     post("/settings/item/projects", base=base("/settings/projects"), name="Bus Times",
          details="Shows when the next bus comes.", status="finished")
-    post("/setup/strategy")
+    shown = post("/setup/strategy").text                            # G20: shown first, not saved
+    assert "Web apps" in shown and "web company" in shown and not (p / "strategy.yaml").exists()
+    post("/setup/strategy/save")
+    assert (p / "strategy.yaml").exists()
     assert "Ravi" not in ai.all_text() and "ravi@" not in ai.all_text()     # allowed profile only
     post("/setup/link", resume_link=LINK)
     post("/settings/pitch", base=base("/settings/pitches"), item="Bus Times",

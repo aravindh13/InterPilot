@@ -98,3 +98,5 @@ These open bugs also hit other users and are fixed there: B9 (log in again), B12
 | G22 | fixed | `362a8c1` |
 | G8 | fixed | `3d63c76` |
 | G9 | fixed | `0577a11` |
+| G11 | fixed | `d9d6dda` |
+| G21 | fixed | `d9d6dda` |

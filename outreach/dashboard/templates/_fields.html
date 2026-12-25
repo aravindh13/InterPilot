@@ -1,0 +1,9 @@
+<p><b>The AI suggests {{ fields | length }} field{{ 's' if fields | length > 1 }}. Nothing is saved yet.</b> You can change every word later in Settings, Targets.</p>
+{% for f in fields %}<div class="msgline"><h3>{{ f.name }}</h3>
+  <ul><li>Kinds of company: {{ f.company_types | join(', ') }}</li>
+    <li>Search words: {{ f.search_words | join(', ') }}</li>
+    <li>Who to write to: {{ f.contact_roles | join(', ') }}</li>
+    <li>It rests on: {{ (f.supported_by.projects + f.supported_by.experience + f.supported_by.skills) | join(', ') }}</li>
+    <li>What you can say: {{ f.mail_angle }}</li></ul></div>{% endfor %}
+<div class="row"><button type="button" class="good" hx-post="/setup/strategy/save" hx-target="closest .result" hx-swap="innerHTML">Save these fields</button>
+  <small>Not right? Press "Suggest my fields" again, or write your own in Targets.</small></div>

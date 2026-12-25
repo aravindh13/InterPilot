@@ -2,6 +2,7 @@
   <p>Google client file: <span class="{{ 'yes' if g.client else 'no' }}">{{ 'there' if g.client else 'missing' }}</span>.
      Sending login: <span class="{{ 'yes' if g.sends else 'no' }}">{{ 'done' if g.sends else 'not yet' }}</span>.
      Reading login: <span class="{{ 'yes' if g.reads else 'no' }}">{{ 'done' if g.reads else 'not yet' }}</span>.</p>
+  {% if g.sends and not g.reads %}<p class="msgline"><b>Optional, not done yet:</b> the login for reading replies. Mails can go out without it, but no follow-up is ever made and replies are not shown here.</p>{% endif %}
   {% if g.busy %}<p class="msgline">Google opened in your browser. Choose your account and allow access there. This page updates by itself.</p>{% endif %}
   {% if g.client and not g.busy %}<div class="row">
     <button {% if not g.sends %}class="good" {% endif %}hx-post="/setup/login/send" hx-target="#gmail" hx-swap="outerHTML">Log in {{ 'again ' if g.sends }}for sending</button>
