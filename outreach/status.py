@@ -11,6 +11,7 @@ import sqlite3
 from datetime import datetime
 
 from outreach import approve, db, followup, send
+from outreach.log import local_text
 
 FIRST_N = 20     # "move on only if 2 or fewer of the first 20 mails needed fixing"
 
@@ -50,6 +51,8 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
         "SELECT e.company_id, c.name AS company, MAX(e.at) AS at FROM events e JOIN companies c "
         "ON c.id = e.company_id WHERE e.type = 'reply' AND NOT EXISTS (SELECT 1 FROM flags f "
         "WHERE f.name = 'answered:' || e.company_id) GROUP BY e.company_id ORDER BY at")]
+    for r in reply_today:
+        r["at"] = local_text(r["at"])
     fu = _count(conn, "SELECT status, COUNT(*) FROM mails WHERE kind = 'followup' GROUP BY status")
     rep = {
         "reply_today": reply_today,

@@ -402,3 +402,10 @@ def test_a_newer_reply_is_shown_again_after_i_answered(conn):                   
     assert send.rates(conn)["replies"] == 1                                     # still one company
 
 
+def test_the_day_of_a_reply_is_the_day_on_this_computer(conn):                      # B25
+    sent_mail(conn)
+    mark.mark(conn, "reply", 1, at="2026-12-21 20:00:00")                        # UTC: 01:30 in India
+    rep = status.report(conn, Settings(mode="review"), MON)
+    assert rep["reply_today"][0]["at"][:10] == "2026-12-22" and "2026-12-22" in status.render(rep)
+
+

@@ -1,7 +1,7 @@
 """One JSON line per action in out/log.jsonl. Secret-looking fields are masked."""
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tzlocal import get_localzone
@@ -10,6 +10,15 @@ from outreach.config import ROOT
 
 LOG_PATH = ROOT / "out" / "log.jsonl"
 LOCAL = get_localzone()         # the time zone of this computer: windows, limits and logs use it
+
+
+def local_text(utc: str) -> str:
+    """SQLite's datetime('now') is UTC: the same moment on the clock of this computer."""
+    t = datetime.fromisoformat(utc)
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(LOCAL).strftime(
+        "%Y-%m-%d %H:%M:%S")
+
+
 # A field is secret if one of its "_" words is one of these: api_key, apify_token and
 # auth_token are masked; input_tokens, output_tokens and keywords are not.
 _SECRET_WORDS = {"key", "token", "secret", "password", "apikey"}

@@ -29,7 +29,7 @@ from outreach import (approve, autosend, check, day, db, finder, llm, mark, read
 from outreach.config import KEY_FIELDS, ROOT, ConfigError, load_profile, load_settings
 from outreach import settings_edit, setup_check
 from outreach.dashboard import settings_pages
-from outreach.log import LOCAL, log
+from outreach.log import LOCAL, local_text, log
 from outreach.strategy import StrategyError, _todo, check_link, load_strategy, profile_version
 
 HOST, PORT = "127.0.0.1", 8765          # fixed in code on purpose: never read from settings
@@ -750,10 +750,10 @@ def create_app(get_settings: Callable = load_settings, root: Path = ROOT,
             tokens = conn.execute(
                 "SELECT agent, COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS i, "
                 "COALESCE(SUM(output_tokens), 0) AS o FROM llm_calls GROUP BY agent").fetchall()
-            replies = conn.execute(
+            replies = [{**r, "at": local_text(r["at"])} for r in conn.execute(
                 "SELECT e.company_id, c.name AS company, e.type, e.at, e.note FROM events e JOIN "
                 "companies c ON c.id = e.company_id WHERE e.type IN ('reply', 'no') "
-                "ORDER BY e.at DESC, e.id DESC LIMIT 50").fetchall()
+                "ORDER BY e.at DESC, e.id DESC LIMIT 50")]
             waiting = {r["company_id"] for r in rep["reply_today"]}
             return page(request, conn, "results.html", "results", title="Results", rep=rep,
                         tokens=tokens, replies=replies, waiting=waiting)
