@@ -1,0 +1,31 @@
+# invented test data: this person, these companies and links do not exist
+version: 1
+fields:
+- id: product_design
+  name: Product design
+  company_types:
+  - design studios
+  search_words:
+  - product design company
+  website_keywords:
+  - user research
+  - app screens
+  - brand
+  strong_match: Their main work is product design.
+  contact_roles:
+  - design lead
+  - creative director
+  best_projects:
+  - Canteen Queue
+  - Monsoon Posters
+  supported_by:
+    skills:
+    - Figma
+    - User interviews
+    projects:
+    - Canteen Queue
+    - Monsoon Posters
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Canteen Queue
+  resume_link: https://files.example/6-resume

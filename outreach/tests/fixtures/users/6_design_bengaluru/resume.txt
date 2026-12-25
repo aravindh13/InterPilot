@@ -1,0 +1,10 @@
+invented test data: this person, these companies and links do not exist
+Ira Menon
+ira@mail.example | +91 90000 00006
+EDUCATION
+B.Des Interaction Design, Invented College Six, fourth year
+SKILLS
+Figma, Typography, User interviews
+PROJECTS
+Canteen Queue: Screens for ordering lunch before the queue starts, drawn after 12 user interviews.
+Monsoon Posters: Six posters about safe roads in the rain, printed for the campus.

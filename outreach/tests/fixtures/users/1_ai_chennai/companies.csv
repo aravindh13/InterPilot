@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Marigold Voice,https://marigoldvoice.example/,Chennai,no,20,yes,yes,We build voice agents that answer calls for small clinics across Chennai.,voice agents,Asha Rao,Founder,asha@marigoldvoice.example,invented test data
+Tidepool Vision,https://tidepoolvision.example/,Chennai,no,20,yes,yes,We build camera checks that sort fish by size for harbour markets.,camera checks,S. Ramesh,CTO,ramesh@tidepoolvision.example,invented test data
+Copperleaf Talk,https://copperleaftalk.example/,Chennai,no,20,yes,yes,We develop voice agents that remind patients about their next visit to a clinic.,voice agents,,,info@copperleaftalk.example,invented test data
+Farhill Bots,https://farhillbots.example/,Pune,no,20,yes,yes,We build voice agents that take orders for restaurants in the evening.,voice agents,,,info@farhillbots.example,invented test data

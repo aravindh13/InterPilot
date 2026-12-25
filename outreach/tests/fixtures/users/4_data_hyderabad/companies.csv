@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Charminar Counts,https://charminarcounts.example/,Hyderabad,no,20,yes,yes,We analyse footfall for 120 shops and tell owners when to open a second till.,footfall for 120 shops,Farah Khan,Data Analyst,farah@charminarcounts.example,invented test data
+Faraway Figures,https://farawayfigures.example/,Oslo,yes,20,yes,yes,We research sales data for bakeries that want to waste less bread.,sales data for bakeries,Ingrid Moe,Founder,ingrid@farawayfigures.example,invented test data
+Deccan Tables,https://deccantables.example/,Hyderabad,no,20,yes,yes,We analyse delivery times for flower shops that promise a morning delivery.,delivery times,,,info@deccantables.example,invented test data
+Elsewhere Stats,https://elsewherestats.example/,Jaipur,no,20,yes,yes,We analyse ticket sales for travelling theatre groups in winter.,ticket sales,,,info@elsewherestats.example,invented test data

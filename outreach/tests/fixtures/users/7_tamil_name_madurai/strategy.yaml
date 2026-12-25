@@ -1,0 +1,51 @@
+# invented test data: this person, these companies and links do not exist
+version: 1
+fields:
+- id: transport
+  name: Transport software
+  company_types:
+  - small companies
+  search_words:
+  - transport software company
+  website_keywords:
+  - bus
+  - tickets
+  - transport
+  strong_match: Their main work is transport software.
+  contact_roles:
+  - founder
+  best_projects:
+  - Temple Bus Times
+  supported_by:
+    skills:
+    - Python
+    - Django
+    projects:
+    - Temple Bus Times
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Temple Bus Times
+  resume_link: https://files.example/7-resume
+- id: shops
+  name: Shop software
+  company_types:
+  - small companies
+  search_words:
+  - shop software company
+  website_keywords:
+  - billing
+  - print shops
+  strong_match: Their main work is shop software.
+  contact_roles:
+  - owner
+  best_projects:
+  - Meenakshi Prints
+  supported_by:
+    skills:
+    - Django
+    projects: []
+    experience:
+    - Meenakshi Prints
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Meenakshi Prints
+  resume_link: https://files.example/7-resume

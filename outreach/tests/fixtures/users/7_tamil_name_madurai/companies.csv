@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Vaigai Tickets,https://vaigaitickets.example/,Madurai,no,20,yes,yes,We provide bus tickets on the phone for villages near Madurai.,bus tickets,Arul Raj,Founder,arul@vaigaitickets.example,invented test data
+Lotus Billing,https://lotusbilling.example/,Madurai,no,20,yes,yes,We develop billing software for print shops that still use paper books.,billing software,Mala Devi,Owner,mala@lotusbilling.example,invented test data
+Hill Road Transport,https://hillroadtransport.example/,Madurai,no,20,yes,yes,We provide transport plans for school buses that must reach narrow streets.,transport plans,,,info@hillroadtransport.example,invented test data
+Desert Line Buses,https://desertlinebuses.example/,Jodhpur,no,20,yes,yes,We provide bus tickets for people who travel at night in the desert.,bus tickets,,,info@desertlinebuses.example,invented test data

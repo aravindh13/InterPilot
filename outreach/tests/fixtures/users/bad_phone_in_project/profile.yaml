@@ -1,0 +1,26 @@
+# invented test data: this person, these companies and links do not exist
+name: Rohan Kale
+location: Pune
+code_only:
+  email: rohan@mail.example
+  phone: +91 90000 00002
+github: https://github.com/rohan-invented
+linkedin: https://www.linkedin.com/in/rohan-invented
+skills:
+- JavaScript
+- Next.js
+- ASP.NET
+- PostgreSQL
+education:
+  degree: B.Sc Computer Science
+  college: Invented College Two
+  status: second year
+projects:
+- name: Tiffin Orders
+  details: A website with Next.js and Socket.io where families order lunch boxes. Call me on +91 90000
+    00002.
+  status: finished
+  result: 4 families used it for a month.
+- name: Society Notices
+  details: A notice page for a housing society, made with ASP.NET.
+  status: finished

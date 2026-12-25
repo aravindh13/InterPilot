@@ -1,0 +1,11 @@
+# invented test data: this person, these companies and links do not exist
+pitches:
+  Footfall Report: I analysed 50k rows of door data in Footfall Report, which counts visitors per hour
+    for one shop.
+  Late Bus Study: I analysed planned and real bus times on 3 routes in Late Bus Study.
+about_me: I'm a first-year Statistics master's student looking for a paid internship, and I like questions
+  that a clear table can answer.
+questions:
+- Could I show you my work in a 15-minute call?
+- Would a 15-minute call this week work?
+- Are you open to a short call about this?

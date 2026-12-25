@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Kite and Clay Studio,https://kiteandclaystudio.example/,Bangalore,no,20,yes,yes,We design app screens for hospitals where nurses are always in a hurry.,app screens for hospitals,Nisha Iyer,Creative Director,nisha@kiteandclaystudio.example,invented test data
+Jacaranda Brands,https://jacarandabrands.example/,Bengaluru,no,20,yes,yes,We craft brand identities for small bakeries and tea shops.,brand identities,A. P. Kumar,Principal Designer,kumar@jacarandabrands.example,invented test data
+Paper Lamp Design,https://paperlampdesign.example/,Bengaluru,no,20,yes,yes,We design app screens for farmers who read very little text.,app screens for farmers,,,info@paperlampdesign.example,invented test data
+Snowline Studio,https://snowlinestudio.example/,Manali,no,20,yes,yes,We craft brand identities for hotels that open only in winter.,brand identities,,,info@snowlinestudio.example,invented test data

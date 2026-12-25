@@ -1,0 +1,23 @@
+# invented test data: this person, these companies and links do not exist
+name: Karthik V.
+location: Coimbatore
+code_only:
+  email: karthik@mail.example
+  phone: +91 90000 00003
+github: TODO
+linkedin: https://www.linkedin.com/in/karthik-invented
+skills:
+- SolidWorks
+- Welding
+- Arduino
+education:
+  degree: B.E Mechanical Engineering
+  college: Invented College Three
+  status: 5th semester, 3rd year
+projects:
+- name: Pump Stand
+  details: A folding stand for a farm pump, drawn in SolidWorks and welded in the college workshop.
+  status: finished
+- name: Soil Sensor Node
+  details: An Arduino node that sends soil moisture every hour.
+  status: in development

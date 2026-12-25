@@ -1,0 +1,31 @@
+# invented test data: this person, these companies and links do not exist
+version: 1
+fields:
+- id: retail_data
+  name: Retail analytics
+  company_types:
+  - small companies
+  search_words:
+  - retail analytics company
+  website_keywords:
+  - footfall
+  - sales data
+  - retail
+  strong_match: Their main work is retail analytics.
+  contact_roles:
+  - founder
+  - data analyst
+  best_projects:
+  - Footfall Report
+  - Late Bus Study
+  supported_by:
+    skills:
+    - SQL
+    - Power BI
+    projects:
+    - Footfall Report
+    - Late Bus Study
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Footfall Report
+  resume_link: https://files.example/4-resume

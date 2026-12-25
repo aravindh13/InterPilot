@@ -1,0 +1,95 @@
+# invented test data: this person, these companies and links do not exist
+version: 1
+fields:
+- id: maps
+  name: City maps
+  company_types:
+  - small companies
+  search_words:
+  - city maps company
+  website_keywords:
+  - maps
+  - react
+  strong_match: Their main work is city maps.
+  contact_roles:
+  - founder
+  best_projects:
+  - Lunch Map
+  supported_by:
+    skills:
+    - React
+    projects:
+    - Lunch Map
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Lunch Map
+  resume_link: https://files.example/8-resume
+- id: numbers
+  name: Market numbers
+  company_types:
+  - small companies
+  search_words:
+  - market numbers company
+  website_keywords:
+  - market research
+  - prices
+  strong_match: Their main work is market numbers.
+  contact_roles:
+  - founder
+  best_projects:
+  - Rent Table
+  supported_by:
+    skills:
+    - SQL
+    projects:
+    - Rent Table
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Rent Table
+  resume_link: https://files.example/8-resume
+- id: screens
+  name: Screen design
+  company_types:
+  - small companies
+  search_words:
+  - screen design company
+  website_keywords:
+  - screens
+  - kiosk
+  strong_match: Their main work is screen design.
+  contact_roles:
+  - design lead
+  best_projects:
+  - Ticket Screen
+  supported_by:
+    skills:
+    - Figma
+    projects:
+    - Ticket Screen
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Ticket Screen
+  resume_link: https://files.example/8-resume
+- id: words
+  name: Content writing
+  company_types:
+  - small companies
+  search_words:
+  - content writing company
+  website_keywords:
+  - stories
+  - content
+  strong_match: Their main work is content writing.
+  contact_roles:
+  - founder
+  best_projects:
+  - Tea Stall Story
+  supported_by:
+    skills:
+    - Copywriting
+    projects:
+    - Tea Stall Story
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Tea Stall Story
+  resume_link: https://files.example/8-resume

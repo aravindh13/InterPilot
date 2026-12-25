@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Peacock Pages,https://peacockpages.example/,Pune,no,20,yes,yes,We build booking pages for salons and small clinics in Pune.,booking pages,Zoë Miranda,Founder,zoe@peacockpages.example,invented test data
+Banyan Webworks,https://banyanwebworks.example/,Pimpri-Chinchwad,no,20,yes,yes,We design websites for family shops that sell sweets and spices.,websites for family shops,Dr. Anil Joshi,Proprietor,anil@banyanwebworks.example,invented test data
+Slate Street Web,https://slatestreetweb.example/,Pune,no,20,yes,yes,We create websites for schools that want parents to find dates quickly.,websites for schools,,,info@slatestreetweb.example,invented test data
+Harbour Web House,https://harbourwebhouse.example/,Kochi,no,20,yes,yes,We build websites for boat owners who rent out boats by the day.,websites for boat owners,,,info@harbourwebhouse.example,invented test data

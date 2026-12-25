@@ -1,0 +1,24 @@
+# invented test data: this person, these companies and links do not exist
+name: Meera Sundar
+location: Chennai
+code_only:
+  email: meera@mail.example
+  phone: +91 90000 00001
+github: https://github.com/meera-invented
+linkedin: https://www.linkedin.com/in/meera-invented
+skills:
+- Python
+- AI Agents
+- OpenCV
+education:
+  degree: B.Tech AI and Data Science
+  college: Invented College One
+  status: 3rd year
+projects:
+- name: Clinic Caller
+  details: A voice agent that books clinic visits and asks again when a caller is unclear.
+  status: in development, not live
+- name: Leaf Spotter
+  details: Finds sick leaves in phone photos with OpenCV.
+  status: finished
+  result: Right on 41 of 50 test photos.

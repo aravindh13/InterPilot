@@ -1,0 +1,13 @@
+# invented test data: this person, these companies and links do not exist
+pitches:
+  Lunch Map: I built Lunch Map, a React map of cheap lunch places near one station.
+  Rent Table: I made Rent Table, a table that compares 60 rent adverts.
+  Ticket Screen: I designed Ticket Screen, a new screen for a train ticket machine.
+  Tea Stall Story: I'm writing Tea Stall Story, a short text series about 5 tea stalls. It's still in
+    development.
+about_me: I'm a second-year BBA student looking for a paid internship, and I like work where words, numbers
+  and screens meet.
+questions:
+- Could I show you my work in a 15-minute call?
+- Would a 15-minute call this week work?
+- Are you open to a short call about this?

@@ -1,0 +1,53 @@
+# invented test data: this person, these companies and links do not exist
+version: 1
+fields:
+- id: machine_design
+  name: Machine design
+  company_types:
+  - pump makers
+  - machine shops
+  search_words:
+  - machine design company
+  website_keywords:
+  - pumps
+  - machine parts
+  - fixtures
+  strong_match: Their main work is machine design.
+  contact_roles:
+  - proprietor
+  - design lead
+  best_projects:
+  - Pump Stand
+  supported_by:
+    skills:
+    - SolidWorks
+    - Welding
+    projects:
+    - Pump Stand
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Pump Stand
+  resume_link: https://files.example/3-resume
+- id: farm_iot
+  name: Farm sensors
+  company_types:
+  - small companies
+  search_words:
+  - farm sensors company
+  website_keywords:
+  - sensors
+  - farm
+  strong_match: Their main work is farm sensors.
+  contact_roles:
+  - founder
+  best_projects:
+  - Soil Sensor Node
+  supported_by:
+    skills:
+    - Arduino
+    projects:
+    - Soil Sensor Node
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Soil Sensor Node
+  resume_link: https://files.example/3-resume

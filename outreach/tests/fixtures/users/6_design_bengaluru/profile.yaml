@@ -1,0 +1,23 @@
+# invented test data: this person, these companies and links do not exist
+name: Ira Menon
+location: Bengaluru
+code_only:
+  email: ira@mail.example
+  phone: +91 90000 00006
+linkedin: https://www.linkedin.com/in/ira-invented
+portfolio: https://ira-invented.example/work
+skills:
+- Figma
+- Typography
+- User interviews
+education:
+  degree: B.Des Interaction Design
+  college: Invented College Six
+  status: fourth year
+projects:
+- name: Canteen Queue
+  details: Screens for ordering lunch before the queue starts, drawn after 12 user interviews.
+  status: design only
+- name: Monsoon Posters
+  details: Six posters about safe roads in the rain, printed for the campus.
+  status: finished

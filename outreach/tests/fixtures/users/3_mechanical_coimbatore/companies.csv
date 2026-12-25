@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Kovai Pumpworks,https://kovaipumpworks.example/,Coimbatore,no,20,yes,yes,We manufacture small water pumps for farms and have supplied 40 dealers since 1998.,small water pumps,K. Selvam,Managing Partner,selvam@kovaipumpworks.example,invented test data
+Redsoil Sensors,https://redsoilsensors.example/,Coimbatore,no,20,yes,yes,We supply soil sensors to farms that grow bananas and coconuts.,soil sensors,Priya Nair,Founder,priya@redsoilsensors.example,invented test data
+Anvil Lane Tools,https://anvillanetools.example/,Coimbatore,no,20,yes,yes,We manufacture welding fixtures for shops that repair tractors.,welding fixtures,,,info@anvillanetools.example,invented test data
+Northgate Castings,https://northgatecastings.example/,Rajkot,no,20,yes,yes,We manufacture cast iron parts for flour mills in small towns.,cast iron parts,,,info@northgatecastings.example,invented test data

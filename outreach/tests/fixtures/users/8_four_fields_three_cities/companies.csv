@@ -1,0 +1,5 @@
+name,website,city,remote,team_size,hiring,can_pay,description,product,person,role,email,note
+Gateway Maps,https://gatewaymaps.example/,Bombay,no,20,yes,yes,We print walking maps for visitors who want quiet streets.,walking maps,Tara Shah,Founder,tara@gatewaymaps.example,invented test data
+Qutub Prices,https://qutubprices.example/,Delhi,no,20,yes,yes,We research prices for vegetable sellers who buy before sunrise.,prices for vegetable sellers,Imran Ali,Founder,imran@qutubprices.example,invented test data
+Kiosk Garden,https://kioskgarden.example/,Gurgaon,no,20,yes,yes,We design kiosk screens for hospitals with very long queues.,kiosk screens,Rhea Paul,Head of Design,rhea@kioskgarden.example,invented test data
+Blocked Brands,https://blockedbrands.example/,Mumbai,no,20,yes,yes,We publish stories about brands that began in one small room.,stories about brands,Omar Sait,Founder,omar@blockedbrands.example,invented test data

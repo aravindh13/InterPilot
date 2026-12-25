@@ -109,3 +109,6 @@ These open bugs also hit other users and are fixed there: B9 (log in again), B12
 | G23 | fixed | `678616d` |
 | G26 | fixed | `0961a80` |
 | G27 | fixed | `8658a60` |
+| G28 | fixed | `daca941` |
+| G29 | fixed | `daca941` |
+| G30 | fixed | `daca941` |

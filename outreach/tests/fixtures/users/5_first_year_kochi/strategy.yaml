@@ -1,0 +1,27 @@
+# invented test data: this person, these companies and links do not exist
+version: 1
+fields:
+- id: learning_tools
+  name: Learning tools
+  company_types:
+  - small companies
+  search_words:
+  - learning tools company
+  website_keywords:
+  - quiz
+  - learning
+  - students
+  strong_match: Their main work is learning tools.
+  contact_roles:
+  - founder
+  best_projects:
+  - Quiz Buddy
+  supported_by:
+    skills:
+    - Python
+    projects:
+    - Quiz Buddy
+    experience: []
+  mail_angle: Shows real work of this kind.
+  demo_offer: a 15-minute call to walk through Quiz Buddy
+  resume_link: https://files.example/5-resume

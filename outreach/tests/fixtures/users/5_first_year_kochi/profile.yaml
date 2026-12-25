@@ -1,0 +1,18 @@
+# invented test data: this person, these companies and links do not exist
+name: Dev Nair
+location: Kochi
+code_only:
+  email: dev@mail.example
+  phone: TODO
+github: https://github.com/dev-invented
+linkedin: TODO
+skills:
+- Python
+education:
+  degree: B.Tech Computer Science
+  college: Invented College Five
+  status: first year
+projects:
+- name: Quiz Buddy
+  details: A small quiz game that repeats the questions a student got wrong.
+  status: in development, not live
