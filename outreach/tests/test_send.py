@@ -418,3 +418,12 @@ def test_a_long_send_keeps_its_lock_fresh(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(send.db, "touch_lock", lambda p: touched.append(p.name))
     go(conn, tmp_path, FakeGmail())
     assert touched and set(touched) == {"send.lock"}
+
+
+def test_dry_run_counts_the_limit_like_a_real_run(conn, tmp_path):                  # B23
+    bad, good = seed(conn, 2, status="approved")
+    with conn:                                      # changed after the approval: skipped
+        conn.execute("UPDATE mails SET body = body || ' x' WHERE id = ?", (bad,))
+    rep = go(conn, tmp_path, settings=Settings(mode="dry-run", daily_new_limit=1))
+    texts = [p.read_text(encoding="utf-8") for p in rep.outbox]
+    assert list(rep.skipped) == [bad] and not any("over today's limit" in t for t in texts)

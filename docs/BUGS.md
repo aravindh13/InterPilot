@@ -36,7 +36,7 @@ No way was found to send a mail twice, to send without an approval, or to pass 2
 | B19 | Settings | If the mails cannot be updated after a save, you see error 500 although the setting was saved. | Lock the database during a Sending save. | run | Say "Saved, but the mails were not updated". The next Start my day updates the signature. | fixed | `d82bf8c` |
 | B20 | Pitches | **Needs decision.** After you change a pitch or the about-me line, waiting and approved mails keep the old words, with no notice. | Change a question with an approved mail waiting. | run | See "Your decisions". | needs decision | |
 | B21 | Settings | The words No, Yes, On and Off in a list are read back as true or false. | Save "No" as a skill. | run | Put quotes around these words when saving. | fixed | `d167038` |
-| B22 | Reading sites | If two companies share a page address, the second one takes the saved page away from the first. | Two companies, one page URL. | read | Do not take over a page of another company. | open | |
+| B22 | Reading sites | If two companies share a page address, the second one takes the saved page away from the first. | Two companies, one page URL. | read | Do not take over a page of another company. | fixed | `5f3b457` |
 
 ### Low
 

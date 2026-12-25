@@ -301,13 +301,30 @@ def take_back_approval(conn: sqlite3.Connection, mail_id: int) -> None:
 
 # ---------------------------------------------------------------- the run
 
+def followup_problem(settings, reply_to: str | None, blocked: str | None = None) -> str | None:
+    """What stops a follow-up only: the same words in a real run and in a dry-run."""
+    if not settings.follow_ups:
+        return "follow-up not sent: follow-ups are switched off"
+    if blocked:
+        return f"follow-up not sent: {blocked}"
+    if not reply_to:
+        return ("follow-up not sent: the first mail's Message-ID is unknown "
+                "(run python -m outreach.inbox)")
+    return None
+
+
+def first_message_id(conn: sqlite3.Connection, m: dict) -> str | None:
+    return conn.execute("SELECT message_id FROM mails WHERE contact_id = ? AND kind = 'first'",
+                        (m["contact_id"],)).fetchone()[0]
+
+
 def dry_run(conn: sqlite3.Connection, settings, now: datetime, rules, version: str | None,
             out_dir: Path, sent_log: Path | None = None) -> Report:
     """Writes every approved mail to out/outbox/ and says which guards would have stopped it
     in real use. Touches no mail, no flag and no Gmail."""
     rep = Report(mode="dry-run")
     rep.would_stop = guard_failures(conn, settings, now)
-    left = budget(conn, settings, now)
+    left, used = budget(conn, settings, now), 0
     try:
         logged = read_log(sent_log) if sent_log else []
     except (OSError, ValueError):
@@ -315,17 +332,22 @@ def dry_run(conn: sqlite3.Connection, settings, now: datetime, rules, version: s
         rep.would_stop.append(("sent_log", "the sent log cannot be read"))
     outbox = Path(out_dir) / "outbox"
     outbox.mkdir(parents=True, exist_ok=True)
-    for i, mid in enumerate(approved_ids(conn)):
+    for mid in approved_ids(conn):
         m = approve.load(conn, mid)
         problem = mail_problem(conn, m, rules, version)
+        if problem is None and m["kind"] == "followup" and (
+                why := followup_problem(settings, first_message_id(conn, m))):
+            problem = (why, False)
         if problem is None and (why := log_problem(logged, m)):
             problem = (why, False)
         notes = [f"{n}: {w}" for n, w in rep.would_stop]
         if problem:
             notes.append(f"this mail would be skipped: {problem[0]}")
             rep.skipped[mid] = problem[0]
-        if i >= left:
+        elif used >= left:
             notes.append(f"over today's limit ({left} left): it would wait for another day")
+        else:
+            used += 1                   # like a real run: a skipped mail uses nothing
         text = [f"# DRY RUN: this {'follow-up' if m['kind'] == 'followup' else 'mail'} was NOT sent "
                 f"(mail {mid}, {m['company']}, "
                 f"score {m['score']}/10)", "",
@@ -411,15 +433,9 @@ def run(conn: sqlite3.Connection, get_settings: Callable, gmail=None, *, rules,
             problem = mail_problem(conn, m, rules, version)
             reply_to = None
             if problem is None and m["kind"] == "followup":
-                reply_to = conn.execute("SELECT message_id FROM mails WHERE contact_id = ? AND "
-                                        "kind = 'first'", (m["contact_id"],)).fetchone()[0]
-                if not settings.follow_ups:
-                    problem = ("follow-up not sent: follow-ups are switched off", False)
-                elif blocked:
-                    problem = (f"follow-up not sent: {blocked}", False)
-                elif not reply_to:
-                    problem = ("follow-up not sent: the first mail's Message-ID is unknown "
-                               "(run python -m outreach.inbox)", False)
+                reply_to = first_message_id(conn, m)
+                if why := followup_problem(settings, reply_to, blocked):
+                    problem = (why, False)
             if problem is None and (why := log_problem(logged, m)):
                 problem = (why, False)
             if problem:

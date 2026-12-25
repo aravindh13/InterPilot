@@ -369,3 +369,20 @@ def test_a_follow_up_due_during_a_pause_goes_out_once_after_it(conn, tmp_path): 
     assert followup.create_due(conn, later + timedelta(days=30), "v1", "Asha Rao") == []
     go(conn, tmp_path, gmail, lambda c: None, at=later + timedelta(days=1))
     assert gmail.calls == 1
+
+
+@pytest.mark.parametrize("settings, message_id, word", [
+    (Settings(mode="dry-run", follow_ups=False), "<a@b>", "switched off"),
+    (Settings(mode="dry-run"), None, "Message-ID")])
+def test_dry_run_names_what_would_stop_a_follow_up(conn, tmp_path, settings, message_id, word):   # B23
+    a = make_due(conn)
+    with conn:
+        conn.execute("UPDATE mails SET message_id = '<a@b>' WHERE id = ?", (a,))
+    (fid,) = followup.create_due(conn, MON + timedelta(days=7), "v1", "Asha Rao")
+    approve.approve(conn, fid, "v1")
+    with conn:
+        conn.execute("UPDATE mails SET message_id = ? WHERE id = ?", (message_id, a))
+    rep = send.dry_run(conn, settings, MON + timedelta(days=7), RULES, "v1", tmp_path)
+    assert word in rep.skipped[fid]
+
+
