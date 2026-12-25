@@ -611,8 +611,10 @@ def edit_field(root: Path, form: dict, check_link=strategy.check_link) -> dict[s
     if f.get("supported_by") is None:
         f["supported_by"] = {}
     fill(f["supported_by"], [x for x in FIELD if x[0] in _SUPPORT], form)
-    if empty := [lab for n, lab, k in FIELD if k == "list" and n != "experience"
-                 and not (f["supported_by"] if n in _SUPPORT else f).get(n)]:
+    sup = f["supported_by"]
+    if empty := [lab for n, lab, k in FIELD if k == "list" and n not in ("projects", "experience")
+                 and not (sup if n in _SUPPORT else f).get(n)] + (
+            [] if sup.get("projects") or sup.get("experience") else ["Your projects or jobs behind it"]):
         raise Refused("write at least one line in: " + ", ".join(empty))
     if "resume_link" in changed and not strategy._todo(f["resume_link"]):
         try:

@@ -226,3 +226,34 @@ def test_a_new_portfolio_reaches_the_waiting_mails(tmp_path):
         assert approve.load(conn, 1)["body"].endswith(f"Anu\nPortfolio: {link}")
 
 
+# ---------------------------------------------------------------- G9: a job stands for a project
+
+JOB = {"name": "Anu", "code_only": {"email": "anu@mail.example"}, "skills": ["Welding"],
+       "experience": [{"company": "Harbor Garage", "role": "Intern", "status": "past role",
+                       "facts": ["Repaired 12 pumps"]}]}
+
+
+def job_field(**support):
+    return {"version": 1, "fields": [{**test_strategy.field(), "supported_by": {
+        "skills": ["Welding"], **support}, "best_projects": ["Harbor Garage"]}]}
+
+
+def test_a_job_can_stand_in_for_a_project():
+    s = strategy.parse_strategy(job_field(experience=["Harbor Garage"]), JOB)
+    pt = pitches.Pitches(pitches={"Harbor Garage": "I worked on 12 pumps at Harbor Garage."},
+                         about_me="I want a paid internship.", questions=["Could we talk?"])
+    ap = strategy.allowed_profile(JOB)
+    assert pitches.choose(None, s.fields[0], ap, pt)[2] == "I worked on"
+    bad = pt.model_copy(update={"pitches": {"Harbor Garage": "I built 12 pumps at Harbor Garage."}})
+    assert "I worked on" in pitches.choose(None, s.fields[0], ap, bad)          # the same verb check
+    assert scout.build_side(JOB, s).project_names() == {"Harbor Garage"}
+
+
+@pytest.mark.parametrize("support, profile", [
+    ({}, JOB), ({"experience": ["Harbor Garage"]},
+                {**JOB, "experience": [{"company": "Harbor Garage", "facts": ["TODO"]}]})])
+def test_a_field_still_needs_real_work(support, profile):
+    with pytest.raises(strategy.StrategyError):
+        strategy.parse_strategy(job_field(**support), profile)
+
+

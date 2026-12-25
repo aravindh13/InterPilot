@@ -33,7 +33,7 @@ class _Model(BaseModel):
 
 class Support(_Model):
     skills: list[str] = Field(min_length=1)
-    projects: list[str] = Field(min_length=1)
+    projects: list[str] = Field(default_factory=list)      # at least one project or one job
     experience: list[str] = Field(default_factory=list)
 
 
@@ -75,12 +75,14 @@ def _todo(v) -> bool:
 
 
 def check_support(strategy: Strategy, profile: dict) -> None:
-    """Every field must stand on real skills and real, described projects."""
+    """Every field must stand on real skills and on a real, described project or job."""
     skills = {str(s).lower() for s in profile.get("skills") or [] if not _todo(s)}
     projects = {str(p.get("name")).lower() for p in profile.get("projects") or []
                 if isinstance(p, dict) and not _todo(p.get("details"))}
     companies = {str(e.get("company")).lower() for e in profile.get("experience") or []
                  if isinstance(e, dict)}
+    jobs = {str(e["company"]).lower() for e in profile.get("experience") or []
+            if isinstance(e, dict) and e.get("company") and _keep(e.get("facts"))}
     ids = [f.id for f in strategy.fields]
     if len(ids) != len(set(ids)):
         raise StrategyError("two fields have the same id")
@@ -96,6 +98,8 @@ def check_support(strategy: Strategy, profile: dict) -> None:
         for e in sup.experience:
             if e.lower() not in companies:
                 raise StrategyError(f"field {f.id}: experience {e!r} is not in profile.yaml")
+        if not sup.projects and not {e.lower() for e in sup.experience} & jobs:
+            raise StrategyError(f"field {f.id}: it needs one of your projects, or a job with facts")
         allowed_best = {p.lower() for p in sup.projects} | {e.lower() for e in sup.experience}
         if not {p.lower() for p in f.best_projects} <= allowed_best:
             raise StrategyError(f"field {f.id}: best_projects must be supporting projects "
@@ -226,8 +230,8 @@ Return 1 to 4 target fields. Each field:
 - strong_match: one sentence describing a company that fits this field very well
 - contact_roles: who to write to
 - supported_by: skills copied exactly from their skills list, projects copied exactly from
-  their projects list (at least one, each with details), optional experience companies
-  copied exactly from their experience list
+  their projects list (each with details), experience companies copied exactly from their
+  experience list. At least one project, or one job with facts if no project fits
 - best_projects: names taken only from that field's supported_by projects or experience
 - mail_angle: one or two sentences using ONLY words and facts from their profile. Never add
   numbers, users or results that are not in the profile. Keep every status as written
@@ -235,7 +239,7 @@ Return 1 to 4 target fields. Each field:
 - demo_offer: "a 15-minute call to walk through <one best project>"
 - resume_link: "TODO"
 
-A field with no supporting project must not be returned. Never include limits, sending
+A field with no supporting project or job must not be returned. Never include limits, sending
 times, approval, pause or contact rules: those are set in code."""
 
 

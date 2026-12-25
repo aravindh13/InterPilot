@@ -7,7 +7,7 @@ import yaml
 
 from outreach import check, pitches
 from outreach.config import ROOT, ConfigError, load_profile
-from outreach.strategy import StrategyError, _todo, allowed_profile, load_strategy
+from outreach.strategy import StrategyError, _keep, _todo, allowed_profile, load_strategy
 
 STEPS = (("profile", "Your profile"), ("ai", "AI keys"), ("gmail", "Gmail"),
          ("strategy", "Target fields"), ("resume_link", "Resume link"), ("pitches", "Pitches"),
@@ -29,9 +29,10 @@ def missing(settings, root: Path = ROOT) -> dict[str, str]:
         need = {"name": profile.get("name"),
                 "email": (profile.get("code_only") or {}).get("email"),
                 "skills": profile.get("skills") or None,
-                "a project with details": next(
-                    (p["details"] for p in profile.get("projects") or []
-                     if isinstance(p, dict) and not _todo(p.get("details"))), None)}
+                "a project with details, or a job with what you did": next(
+                    (x for key, what in (("projects", "details"), ("experience", "facts"))
+                     for p in profile.get(key) or [] if isinstance(p, dict)
+                     and (x := _keep(p.get(what)))), None)}
         if gone := [k for k, v in need.items() if _todo(v)]:
             out["profile"] = "missing: " + ", ".join(gone)
         elif not (private / "contacted.csv").exists():
