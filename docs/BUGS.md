@@ -37,7 +37,7 @@ No way was found to send a mail twice, to send without an approval, or to pass 2
 | B20 | Pitches | **Needs decision.** After you change a pitch or the about-me line, waiting and approved mails keep the old words, with no notice. | Change a question with an approved mail waiting. | run | See "Your decisions". | needs decision | |
 | B21 | Settings | The words No, Yes, On and Off in a list are read back as true or false. | Save "No" as a skill. | run | Put quotes around these words when saving. | fixed | `d167038` |
 | B22 | Reading sites | If two companies share a page address, the second one takes the saved page away from the first. | Two companies, one page URL. | read | Do not take over a page of another company. | fixed | `5f3b457` |
-| B36 | Checker | Found in the last check. The Checker AI may add a line "hard_part: supported", which its answer form allows. Code called the answer broken, and a good mail was held. It happened to 1 of 5 real companies, never before. | A Checker answer with that extra line, twice. | run | Drop the line: the options already say it. "Not supported" there is still a contradiction. | open | |
+| B36 | Checker | Found in the last check. The Checker AI may add a line "hard_part: supported", which its answer form allows. Code called the answer broken, and a good mail was held. It happened to 1 of 5 real companies, never before. | A Checker answer with that extra line, twice. | run | Drop the line: the options already say it. "Not supported" there is still a contradiction. | fixed | `4b1225a` |
 
 ### Low
 

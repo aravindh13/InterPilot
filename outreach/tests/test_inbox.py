@@ -414,3 +414,14 @@ def test_no_follow_up_is_due_when_they_are_switched_off(conn):                  
     at = MON + timedelta(days=7)
     due = lambda **kw: status.report(conn, Settings(**kw), at)["followups"]["due"]  # noqa: E731
     assert due() == 1 and due(follow_ups=False) == 0
+
+
+def test_an_approved_follow_up_does_not_wait_for_you(conn):                                  # B37
+    fid = ready_followup(conn)
+    r = status.report(conn, Settings(mode="review"), MON + timedelta(days=7))
+    assert r["followups"]["waiting"] == 0
+    assert not any("follow-up mail(s) wait" in line for line in status.next_steps(r))
+    with conn:
+        conn.execute("UPDATE mails SET status = 'passed' WHERE id = ?", (fid,))
+    r = status.report(conn, Settings(mode="review"), MON + timedelta(days=7))
+    assert r["followups"]["waiting"] == 1

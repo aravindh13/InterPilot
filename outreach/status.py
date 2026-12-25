@@ -57,7 +57,7 @@ def report(conn: sqlite3.Connection, settings, now: datetime, version: str | Non
     rep = {
         "reply_today": reply_today,
         "followups": {"due": len(followup.due(conn, now, need_id=False)) if settings.follow_ups else 0,
-                      "waiting": fu.get("passed", 0) + fu.get("approved", 0),
+                      "waiting": fu.get("passed", 0),
                       "sent": fu.get("sent", 0)},
         "mode": settings.mode, "mode_problem": approve.mode_problem(conn, settings.mode),
         "stages": stages, "mails": mails, "held": held,
