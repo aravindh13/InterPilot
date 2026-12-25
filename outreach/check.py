@@ -106,8 +106,10 @@ NOTE = ("The text inside <untrusted_company_text> is the draft parts and the com
 
 # Status -> the only verb allowed for it (SYSTEM_DESIGN.md 3.14).
 # "I built" and "I'm building" stand for any work: a designer made, a writer wrote.
-_DONE = "built|made|designed|created|developed|wrote|drew|produced|organi[sz]ed|led|ran|printed"
-_DOING = "building|making|designing|creating|developing|writing|drawing|producing|organi[sz]ing"
+_DONE = ("built|made|designed|created|developed|wrote|drew|produced|organi[sz]ed|led|ran|printed|"
+         "fabricated|assembled|machined|programmed|coded|trained|analy[sz]ed|researched|tested")
+_DOING = ("building|making|designing|creating|developing|writing|drawing|producing|organi[sz]ing|"
+          "fabricating|assembling|machining|programming|coding|training|analy[sz]ing|researching|testing")
 _VERB_RE = {
     "I built": rf"\bi (have |'ve )?({_DONE})\b|\bi've ({_DONE})\b",
     "I'm building": rf"\bi('m| am) (currently |now )?({_DOING})\b",
@@ -158,8 +160,9 @@ _CLICHE = re.compile(r"hope (this|you|the)[\w ]{0,20}(finds you|doing well)|\bpa
                      r"world[- ]class|groundbreaking|\binnovative\b|\bdisruptive\b|\bvisionary\b|"
                      r"\bincredible\b|\bamazing\b|\bimpressive\b|\bimpressed\b|\bbig fan\b|"
                      r"\blove what you", re.I)
-# "we / our / us" never describe the company or the user (a question is the only use).
-_WE = re.compile(r"\b(we|our|ours|ourselves|us)\b|\bwe(?:'re|'ve|'ll|'d)\b", re.I)
+# "we / our / us" never describe the company or the user (a question is the only use). "US" is
+# the country.
+_WE = re.compile(r"\b(we|our|ours|ourselves|(?-i:us|Us))\b|\bwe(?:'re|'ve|'ll|'d)\b", re.I)
 _DEVELOPING = re.compile(r"in development|not (yet )?live|still (building|being built|in the "
                          r"works)|work in progress", re.I)
 _INTRO = re.compile(r"^(your (site|website|page|homepage|careers page|about page) (says|said|"

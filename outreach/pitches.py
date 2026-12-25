@@ -54,7 +54,8 @@ _GENERIC = {"powered", "ai-powered", "intelligent", "large-scale", "large", "sca
             "branding", "brand", "poster", "campaign", "portfolio", "game", "clone", "mini",
             "part", "parts", "printed", "powered", "low-cost", "cost", "low", "new", "my"}
 _ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "1st": 1, "2nd": 2,
-            "3rd": 3, "4th": 4, "5th": 5}
+            "3rd": 3, "4th": 4, "5th": 5, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5,
+            "i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5}
 
 
 def _todo(v) -> bool:
@@ -127,10 +128,17 @@ def find_pitch(pitches: Pitches, name: str) -> str | None:
     return None
 
 
-def _ordinal(text: str) -> int | None:
-    for w in check.words(text.replace("-", " ")):
-        if w in _ORDINAL:
-            return _ORDINAL[w]
+def _year(text: str) -> int | None:
+    """The year of study: the number next to "year" ("third-year", "3rd year", "Year 3", "III
+    year"), or worked out from the semester ("5th semester" is year 3). None = not said."""
+    ws = re.findall(r"\w+", text.lower())
+    for unit in ("year", "semester", "sem"):
+        for i, w in enumerate(ws):
+            if w == unit:
+                n = next((_ORDINAL[x] for x in (*ws[max(0, i - 1):i], *ws[i + 1:i + 2]) if x in _ORDINAL), None)
+                n = n or (int(ws[i - 1][0]) if i and re.fullmatch(r"[6-9]th", ws[i - 1]) else None)
+                if n:
+                    return n if unit == "year" else (n + 1) // 2
     return None
 
 
@@ -191,7 +199,7 @@ def fixed_problems(p: Pitches, ap: dict, never=()) -> list[str]:
     out = []
     if not re.search(r"\bpaid\b", p.about_me, re.I):
         out.append('about_me must say "paid"')
-    mine, real = _ordinal(p.about_me), _ordinal(str((ap.get("education") or {}).get("status")))
+    mine, real = _year(p.about_me), _year(str((ap.get("education") or {}).get("status")))
     if mine is not None and mine != real:
         out.append("about_me's year does not match education.status in profile.yaml")
     if extra := check.numbers(p.about_me) - check.numbers(" ".join(check.flatten(ap))):

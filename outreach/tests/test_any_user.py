@@ -164,3 +164,35 @@ def test_other_lines_are_not_names(line):
     assert not contact._name_like(line)
 
 
+# ---------------------------------------------------------------- G18, G19, G22: the user's own words
+
+def test_us_the_country_is_not_we():
+    assert check.we_problem("I built it for two US clients.", "x") is None
+    assert check.we_problem("Come and join us for a call.", "x")
+    assert check.we_problem("Our tool is fast.", "x")
+
+
+@pytest.mark.parametrize("status, about, ok", [
+    ("5th semester, 3rd year", "I'm a third-year student looking for a paid internship.", True),
+    ("Year 3", "I'm a third-year student looking for a paid internship.", True),
+    ("III year", "I'm a 3rd year student looking for a paid internship.", True),
+    ("5th semester", "I'm a third-year student looking for a paid internship.", True),
+    ("second year", "I'm a third-year student looking for a paid internship.", False),
+    ("second year", "I won first prize and want a paid internship.", True),
+    ("final year", "I'm a second-year student looking for a paid internship.", False)])
+def test_the_year_is_read_next_to_the_word_year(status, about, ok):
+    p = pitches.Pitches(pitches={}, about_me=about, questions=["Could we talk?"])
+    bad = pitches.fixed_problems(p, {"education": {"status": status}, "awards": "3 3rd 1"})
+    assert not any("year" in b for b in bad) == ok, bad
+
+
+@pytest.mark.parametrize("status, verb", [
+    ("finished", "fabricated"), ("finished", "programmed"), ("finished", "coded"),
+    ("finished", "trained"), ("finished", "analysed"), ("finished", "analyzed"),
+    ("in development", "'m programming"), ("in development", "'m fabricating")])
+def test_doing_words_of_other_trades(status, verb):
+    ap = {"projects": [{"name": "Rover Arm", "status": status, "details": "an arm"}]}
+    text = f"I{'' if verb[0] == chr(39) else ' '}{verb} Rover Arm, an arm. It is still in development."
+    assert pitches.pitch_problem("Rover Arm", text, pitches.work_items(ap)["rover arm"], ap) is None
+
+
