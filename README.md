@@ -20,7 +20,8 @@ reads English websites and writes English mails.
   [Anthropic](https://console.anthropic.com) key (paid), or [LM Studio](https://lmstudio.ai) on
   your own computer (no key).
 - Companies with a website in English, in any city or country. The kinds of company come from your
-  own target fields; so far it has mostly been tried with tech companies.
+  own target fields. It is tested with 8 invented users (AI, web, mechanical, data, design and
+  more), but real mails have so far gone to tech companies only.
 - Your resume as a PDF, and a link to it that opens without a login.
 
 ## Set it up
