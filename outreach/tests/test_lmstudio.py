@@ -5,6 +5,7 @@ import re
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
@@ -260,3 +261,14 @@ def test_a_slow_local_model_gets_enough_time(monkeypatch):
     llm.LMStudioProvider(MODEL).post("u", {}, {})
     # 8000 answer tokens (the target fields) at 12 tokens a second
     assert seen[0] >= 8000 / 12
+
+
+def test_a_busy_lm_studio_is_not_called_groq():                                     # B32
+    said = []
+    busy = SimpleNamespace(status_code=429, headers={"retry-after": "1"},
+                           json=lambda: {"error": {"message": "too many requests"}})
+    p = llm.LMStudioProvider("m", post=lambda *a: busy, say=said.append)
+    p.context_length, p.sleep = 16384, lambda s: None
+    with pytest.raises(llm.AccountStop, match="LM Studio"):
+        call(p)
+    assert said and "LM Studio" in said[0] and "Groq" not in " ".join(said)

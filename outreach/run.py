@@ -133,6 +133,10 @@ def run_today(conn: sqlite3.Connection, ctx: RunCtx, state: RunState, out_dir: P
 
     state.running, state.last_error, state.result = True, None, None
     db.set_row_guard(guard)
+    wctx = getattr(ctx, "wctx", None)
+    for client in (getattr(ctx, "client", None), getattr(wctx, "writer_client", None),
+                   getattr(wctx, "checker_client", None)):
+        llm.stoppable(client, state.stop)
     try:
         if keep_backups:
             backup(conn, out_dir.parent / "private" / "backups", now)

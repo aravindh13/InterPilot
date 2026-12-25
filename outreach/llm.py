@@ -249,7 +249,7 @@ def real_post(url: str, headers: dict, body: dict, timeout: float = 120):
 
 class GroqProvider(Provider):
     """Groq's OpenAI-compatible chat API: strict json_schema, low reasoning effort, no tools."""
-    name = "groq"
+    name, label = "groq", "Groq"
     url = GROQ_URL
     key_hint = "the API key was not accepted (401): check GROQ_API_KEY"
 
@@ -295,13 +295,13 @@ class GroqProvider(Provider):
             if resp.status_code != 429:
                 break
             if _DAY_WORDS.search(self._message(resp)):
-                raise DailyLimit("Groq daily limit reached: nothing was changed, "
+                raise DailyLimit(f"{self.label} daily limit reached: nothing was changed, "
                                  "continue tomorrow")
             if attempt == 4:
-                raise AccountStop("Groq minute limit still reached after 3 waits: "
+                raise AccountStop(f"{self.label} minute limit still reached after 3 waits: "
                                   "try again later")
             wait = self._retry_after(resp)
-            self.say(f"waiting {wait} seconds (Groq said: too many requests)")
+            self.say(f"waiting {wait} seconds ({self.label} said: too many requests)")
             self.sleep(wait)
         reply = self._reply(resp)
         if reply.stop_reason == "invalid_json" and self.limiter:
@@ -374,7 +374,7 @@ class LMStudioProvider(GroqProvider):
     """LM Studio's local OpenAI-compatible server: the same request as Groq (strict
     json_schema), no key, no limits, 20 minutes per call (a laptop writes about 12 tokens a
     second, and target fields may take 8000). check() must pass first."""
-    name = "lmstudio"
+    name, label = "lmstudio", "LM Studio"
     free = True
     key_hint = ("LM Studio asks for an API token (401): turn off 'Require authentication' "
                 "in its server settings")
@@ -459,6 +459,16 @@ def provider_name(client) -> str:
 def as_provider(client) -> Provider:
     """A Provider, or a plain Anthropic client (what the tests pass in)."""
     return client if isinstance(client, Provider) else AnthropicProvider(client)
+
+
+def stoppable(client, stop) -> None:
+    """Stop also works while this provider waits for a free minute. stop: a threading.Event."""
+    def wait(seconds: float) -> None:
+        if stop.wait(seconds):
+            raise Stop("stopped from the dashboard")
+    for x in (client, getattr(client, "limiter", None)):
+        if hasattr(x, "sleep"):
+            x.sleep = wait
 
 
 def make_client(settings) -> "anthropic.Anthropic":

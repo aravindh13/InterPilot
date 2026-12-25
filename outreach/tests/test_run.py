@@ -177,3 +177,17 @@ def test_a_local_scout_is_not_counted_against_groq(conn, monkeypatch):
     ctx = SimpleNamespace(profile={}, strategy=None, scout_model="m", provider="lmstudio", wctx=None)
     e = run.estimate(conn, ctx, used_today=100_000, tpd=200_000)
     assert not e["over"] and "fits today" in run.render_estimate(e)
+
+
+def test_stop_ends_a_wait_for_the_free_plan_at_once(conn, tmp_path):                # B32
+    from outreach import llm
+    ctx, state = SimpleNamespace(**vars(CTX)), run.RunState()
+    lim = llm.Limiter(conn, "groq", 1, 100, 8000, 200_000, say=lambda t: state.stop.set())
+    lim.record(10)                                  # the minute is full: the next call must wait
+    ctx.client = llm.GroqProvider("gsk_FAKE", lim)
+
+    def steps(conn, ctx, on_step):
+        ctx.client.limiter.acquire(10)
+    t = datetime.now()
+    run.run_today(conn, ctx, state, tmp_path, NOW, steps=steps, keep_backups=False)
+    assert "stopped from the dashboard" in state.result and (datetime.now() - t).seconds < 10
