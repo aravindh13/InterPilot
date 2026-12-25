@@ -330,3 +330,18 @@ def test_an_unknown_zone_is_refused_in_plain_words(tmp_path, bad):
         load_settings(tmp_path / ".env", {})
 
 
+# ---------------------------------------------------------------- G23, G27
+
+def test_a_tamil_name_does_not_stop_a_command(monkeypatch):
+    import importlib
+    import io
+    import sys
+
+    import outreach
+    out = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")          # a pipe on Windows
+    monkeypatch.setattr(sys, "stdout", out)
+    importlib.reload(outreach)
+    print("\u0b95\u0bbe\u0bb0\u0bcd", file=sys.stdout, flush=True)
+    assert out.buffer.getvalue().startswith(b"????")
+
+

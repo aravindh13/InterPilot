@@ -308,14 +308,11 @@ def build_ctx(settings, conn: sqlite3.Connection, with_client: bool) -> RunCtx:
 
 
 def main(argv: list[str] | None = None) -> None:
-    import sys
-
     from outreach.config import ROOT, ConfigError, load_settings
     from outreach.log import log
     from outreach.pitches import PitchError
     from outreach.strategy import StrategyError
 
-    sys.stdout.reconfigure(errors="replace")
     p = argparse.ArgumentParser(prog="python -m outreach.run")
     p.add_argument("file", nargs="?", type=Path, help="import this file first (optional)")
     p.add_argument("--source", choices=sorted(find.MAPPINGS), help="needed with FILE")
