@@ -466,3 +466,7 @@ def test_start_with_windows_works_in_a_folder_with_other_letters(tmp_path):     
     assert lines.index("chcp 65001 >nul") < next(i for i, x in enumerate(lines) if root.name in x)
 
 
+def test_start_bat_installs_again_when_the_packages_changed():                      # B31
+    text = (Path(send.__file__).parents[1] / "start.bat").read_text(encoding="utf-8")
+    assert 'fc /b pyproject.toml ".venv\\installed"' in text
+    assert text.index("pip install") < text.index('copy /y pyproject.toml ".venv\\installed"')
