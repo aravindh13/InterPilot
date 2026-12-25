@@ -100,7 +100,7 @@ def seed(conn, n=1, *, status="passed", score=8, warnings=None, body=BODY, versi
                 "(?, ?, 'test', 'written', ?)", (f"Co{i}", f"co{i}.example", score)).lastrowid
             kid = conn.execute(
                 "INSERT INTO contacts (company_id, name, email, source_url, rank) VALUES "
-                "(?, 'A B', ?, ?, 1)",
+                "(?, 'Anu B', ?, ?, 1)",
                 (cid, f"a@co{i}.example", f"https://co{i}.example/team")).lastrowid
             mid = conn.execute(
                 "INSERT INTO mails (contact_id, kind, subject, body, status, warnings, "

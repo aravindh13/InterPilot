@@ -11,6 +11,8 @@ a contact, even if it was rejected or cancelled (UNIQUE contact_id + kind).
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from outreach.check import first_name
+
 WORKING_DAYS = 4
 TEXT = ("Just following up on my note below. I'd still love to hear if a paid internship could "
         "work. If not, no problem at all.")
@@ -46,10 +48,10 @@ def due(conn: sqlite3.Connection, now: datetime, need_id: bool = True) -> list[d
 
 def text_for(first: dict, name: str) -> str:
     """Signed with the name only: the quoted first mail already has the links."""
-    who = (first["contact_name"] or "").split()
+    who = first_name(first["contact_name"])
     when = datetime.fromisoformat(first["sent_at"]).strftime("%d %b %Y")
     quoted = "\n".join(f"> {line}".rstrip() for line in first["body"].splitlines())
-    return (f"Hi {who[0] if who else first['company'] + ' team'},\n\n{TEXT}\n\n{name}\n\n"
+    return (f"Hi {who or first['company'] + ' team'},\n\n{TEXT}\n\n{name}\n\n"
             f"On {when} I wrote:\n{quoted}")
 
 

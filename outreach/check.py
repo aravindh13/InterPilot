@@ -252,6 +252,19 @@ def named(name: str, text: str) -> bool:
                                     text.lower()) is not None
 
 
+_TITLE = re.compile(r"(?:(?:dr|mr|mrs|ms|miss|prof|professor|shri|smt)(?:\.\s*|\s+)|"
+                    r"(?:er|ar|ca|adv|sri|col|capt|engr)\.\s*)", re.I)
+
+
+def first_name(name: str | None) -> str | None:
+    """The name for "Hi ...,": no title and no initial ("Dr. S. Asha Rao" -> "Asha"). None when
+    only those are left: then the greeting is for the team."""
+    rest = re.sub(r"[(),]", " ", name or "").strip()
+    while m := _TITLE.match(rest):
+        rest = rest[m.end():].strip()
+    return next((w for w in rest.split() if any(len(p) > 1 for p in w.split("."))), None)
+
+
 def like_a_name(word: str, text: str) -> bool:
     """This single word is written like a name: a capital letter inside a sentence ("at Precision
     we"). "a precision part", "Design matters" and a Title Written Like This are normal words."""

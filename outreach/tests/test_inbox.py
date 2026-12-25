@@ -178,7 +178,7 @@ def test_follow_up_is_due_on_the_4th_working_day_not_before(conn):
     f = conn.execute("SELECT * FROM mails WHERE id = ?", (fid,)).fetchone()
     assert f["kind"] == "followup" and f["status"] == "passed" and f["subject"] == "Re: Paid intern"
     assert f["thread_id"] == "T1" and f["profile_version"] == "v1"
-    assert f["body"].startswith("Hi A,\n\nJust following up on my note below. I'd still love to "
+    assert f["body"].startswith("Hi Anu,\n\nJust following up on my note below. I'd still love to "
                                 "hear if a paid internship could work. If not, no problem at all."
                                 "\n\nAsha Rao\n\nOn 21 Dec 2026 I wrote:\n> ")
 

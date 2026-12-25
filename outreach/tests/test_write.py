@@ -1766,3 +1766,15 @@ def test_a_released_company_gets_new_answers_not_the_saved_ones(conn):          
     client = Router([mail()], [verdict()])
     go(conn, client)
     assert client.kinds[0] == "writer" and company(conn, cid)["stage"] == "written"
+
+
+@pytest.mark.parametrize("name, first", [
+    ("Dr. Asha Rao", "Asha"), ("Dr.Asha Rao", "Asha"), ("Prof. (Dr.) S. Kumar", "Kumar"),
+    ("Mrs Priya N", "Priya"), ("K.R. Meena", "Meena"), ("Miss Anya", "Anya"), ("Er. Ravi", "Ravi"),
+    ("Drishti Shah", "Drishti"), ("Sri Harsha", "Sri"), ("Msizi", "Msizi"), ("Jo Li", "Jo"),
+    ("\u0bb0\u0bb5\u0bbf \u0b95\u0bc1\u0bae\u0bbe\u0bb0\u0bcd", "\u0bb0\u0bb5\u0bbf"), ("Dr.", None), ("S.", None), (None, None)])
+def test_the_greeting_has_no_title_and_no_initial(name, first):                     # B28
+    from outreach import check, followup
+    assert check.first_name(name) == first
+    mail = {"contact_name": name, "company": "Vorna", "body": "x", "sent_at": "2026-12-21T10:00:00+05:30"}
+    assert followup.text_for(mail, "Me").startswith(f"Hi {first or 'Vorna team'},")
