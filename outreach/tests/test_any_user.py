@@ -1,12 +1,16 @@
 """Rules that must work for any field, city and name (docs/GENERALIZE.md). Invented data only."""
 
+import json
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
 import pytest
 import yaml
 
-from outreach import (approve, check, contact, db, pitches, read, scout, setup_check, strategy,
-                      write)
+from outreach import (approve, autosend, check, contact, db, pitches, read, scout, send,
+                      setup_check, strategy, write)
 from outreach.clean import address_city, make_rules, norm_city
-from outreach.config import ROOT, Settings
+from outreach.config import LOCAL, ROOT, ConfigError, Settings, load_settings
 from outreach.tests import test_strategy
 from outreach.tests.fakes import BODY, seed
 
@@ -281,3 +285,48 @@ def test_lm_studio_without_a_model_is_not_done(tmp_path):
     lm = {"llm_provider": "lmstudio"}
     assert "LM Studio" in missing(tmp_path, JOB, **lm)["ai"]
     assert "ai" not in missing(tmp_path, JOB, **lm, lmstudio_model="some/model")
+
+
+# ---------------------------------------------------------------- G10: the user's time zone
+
+@pytest.fixture
+def zone():
+    before = LOCAL.zone
+
+    def use(name):
+        LOCAL.zone = ZoneInfo(name)
+        return Settings(time_zone=name)
+    yield use
+    LOCAL.zone = before
+
+
+def test_the_sending_window_and_the_day_are_in_the_users_zone(zone):
+    now = datetime(2026, 12, 21, 4, 30, tzinfo=timezone.utc)        # 10:00 in India, 05:30 in Berlin
+    assert send.window_problem(zone("Asia/Kolkata"), now) is None
+    assert "05:30" in send.window_problem(zone("Europe/Berlin"), now)
+    assert "Sunday" in send.window_problem(zone("America/New_York"), now)       # still Sunday there
+
+
+@pytest.mark.parametrize("computer, start, first", [
+    ("Asia/Kolkata", "2026-12-22T09:40:00", "Monday"), ("Europe/Berlin", "2026-12-22T05:10:00", "Monday"),
+    ("America/Los_Angeles", "2026-12-21T20:10:00", "Sunday")])
+def test_the_windows_task_starts_at_the_same_moment(zone, monkeypatch, tmp_path, computer, start, first):
+    monkeypatch.setattr(autosend, "get_localzone", lambda: ZoneInfo(computer))
+    s, now = zone("Asia/Kolkata"), datetime(2026, 12, 21, 10, 0, tzinfo=LOCAL)
+    xml = autosend.task_xml(tmp_path, s, now)
+    assert f"<StartBoundary>{start}</StartBoundary>" in xml and f"<DaysOfWeek><{first} />" in xml
+    assert xml.count("day />") == 5
+    note = autosend.zone_note(s, now)
+    assert note is None if computer == "Asia/Kolkata" else "Asia/Kolkata" in note
+    answer = json.dumps({"args": autosend.ARGS, "state": "Ready", "next": start[:16].replace("T", " "), "last": "", "result": 0})
+    seen = autosend.Windows(tmp_path, lambda a: (0, answer)).status()
+    assert seen["next"] == "2026-12-22 09:40" and seen["last"] is None          # shown in the user's time
+
+
+@pytest.mark.parametrize("bad", ["Mars/Base", "IST please", "../etc/passwd"])
+def test_an_unknown_zone_is_refused_in_plain_words(tmp_path, bad):
+    (tmp_path / ".env").write_text(f"TIME_ZONE={bad}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="like Asia/Kolkata"):
+        load_settings(tmp_path / ".env", {})
+
+

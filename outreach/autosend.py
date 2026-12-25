@@ -16,7 +16,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from tzlocal import get_localzone
+
 from outreach import settings_edit
+from outreach.config import LOCAL
 
 TASK = "InternPilot send"
 ARGS = "-m outreach.send --scheduled"
@@ -25,7 +28,7 @@ XML = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>InternPilot Auto-send: approved mails, weekdays, with every guard of outreach.send</Description></RegistrationInfo>
   <Triggers><CalendarTrigger><StartBoundary>{start}</StartBoundary><Enabled>true</Enabled>
-    <ScheduleByWeek><DaysOfWeek><Monday /><Tuesday /><Wednesday /><Thursday /><Friday /></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>
+    <ScheduleByWeek><DaysOfWeek>{days}</DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>
   </CalendarTrigger></Triggers>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -76,8 +79,26 @@ def start_at(settings, now: datetime) -> datetime:
     return at if at > now else at + timedelta(days=1)
 
 
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def zone_note(settings, now: datetime) -> str | None:
+    """Windows runs on the computer's clock: say so when the user's zone is another one."""
+    mine, here = now.astimezone(LOCAL), now.astimezone(get_localzone())
+    if mine.utcoffset() == here.utcoffset():
+        return None
+    return (f"InternPilot uses the time in {settings.time_zone} (now {mine:%H:%M}), but the clock of this "
+            f"computer says {here:%H:%M}. Mails go out by the time in {settings.time_zone}.")
+
+
 def task_xml(root: Path, settings, now: datetime) -> str:
-    return XML.format(start=start_at(settings, now).isoformat(), args=ARGS,
+    # ponytail: worked out for today. If only one of the two zones changes its clock (summer time),
+    # the task starts an hour off until Auto-send is switched on again; send.py keeps the window.
+    at = start_at(settings, now)
+    here = at.astimezone(get_localzone()).replace(tzinfo=None)      # Windows wants its own clock
+    shift = (here.date() - at.date()).days
+    days = "".join(f"<{_DAYS[(i + shift) % 7]} />" for i in range(5))
+    return XML.format(start=here.isoformat(), days=days, args=ARGS,
                       python=escape(str(Path(root) / ".venv" / "Scripts" / "pythonw.exe")),
                       root=escape(str(root)))
 
@@ -104,9 +125,16 @@ class Windows:
         except ValueError:
             raise TaskError("Windows Task Scheduler gave an answer I cannot read") from None
         n = d.get("result")
+
+        def mine(t):        # the clock of Windows -> the user's zone
+            try:
+                at = datetime.strptime(t or "", "%Y-%m-%d %H:%M").replace(tzinfo=get_localzone())
+            except ValueError:
+                return None
+            return f"{at.astimezone(LOCAL):%Y-%m-%d %H:%M}"
         return {"found": True, "ours": "--scheduled" in (d.get("args") or ""),
                 "disabled": d.get("state") == "Disabled",
-                "next": d.get("next") or None, "last": d.get("last") or None,
+                "next": mine(d.get("next")), "last": mine(d.get("last")),
                 "result": RESULTS.get(n, f"Windows code {n}")}
 
     def on(self, settings, now: datetime) -> None:

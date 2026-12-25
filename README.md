@@ -89,7 +89,7 @@ These rules are in the code. No setting can change them.
 - **The AI cannot send, and it cannot add links.** Code adds the resume, LinkedIn and GitHub links.
   There are never more than three.
 - **Few mails.** At most 25 a day, with a slow start of 5, then 10, then 15. Only Monday to Friday,
-  between 9:00 and 18:00 on your computer's clock.
+  between 9:00 and 18:00 in your time zone (Settings, Sending; India by default).
 - **Never twice.** One first mail per person and one follow-up. Nothing more after a reply or a no.
 - **It stops by itself** when too many mails bounce, or when Gmail reports a problem.
 

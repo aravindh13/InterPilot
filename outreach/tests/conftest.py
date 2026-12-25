@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 import pytest
 import tzlocal
 
-# Before outreach is imported: the tests give the same result in every country.
+# The clock of the computer (outreach.autosend): the same result in every country. The user's
+# time zone is Asia/Kolkata by default.
 tzlocal.get_localzone = lambda: ZoneInfo("Asia/Kolkata")
 
 

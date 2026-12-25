@@ -134,9 +134,12 @@
   {{ form_open('/settings/sending', d.base) }}
     <div class="form">
       <label class="field">New mails a day (1 to 25)<input type="number" name="DAILY_NEW_LIMIT" min="1" max="25" value="{{ s.daily_new_limit }}"></label>
-      <label class="field">Send from (this computer's time)<input type="time" name="SEND_START" value="{{ s.send_start.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
+      <label class="field">Your time zone<input name="TIME_ZONE" value="{{ s.time_zone }}" list="zones"></label>
+      <datalist id="zones">{% for z in d.zones %}<option value="{{ z }}">{% endfor %}</datalist>
+      <label class="field">Send from (time in your zone)<input type="time" name="SEND_START" value="{{ s.send_start.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
       <label class="field">Until<input type="time" name="SEND_END" value="{{ s.send_end.strftime('%H:%M') }}" min="{{ d.limits[0].strftime('%H:%M') }}" max="{{ d.limits[1].strftime('%H:%M') }}"></label>
     </div>
+    {% if d.zone_note %}<p class="msgline">{{ d.zone_note }}</p>{% endif %}
     {{ tick('FOLLOW_UPS', 'One follow-up after 4 working days without a reply', s.follow_ups) }}
     <h3>Signature</h3><p><small>Your name is always there. A mail has at most 3 links: your resume and 2 of these. With all three on, the portfolio is left out. A change needs your approval of unsent mails again.</small></p>
     {{ tick('SIGN_PHONE', 'Phone', s.sign_phone) }}{{ tick('SIGN_LINKEDIN', 'LinkedIn', s.sign_linkedin) }}{{ tick('SIGN_GITHUB', 'GitHub', s.sign_github) }}{{ tick('SIGN_PORTFOLIO', 'Portfolio', s.sign_portfolio) }}

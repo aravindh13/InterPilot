@@ -424,3 +424,16 @@ def test_an_ai_save_says_when_lm_studio_does_not_answer(web, monkeypatch):      
     saved(web.post("/settings/ai", base=web.base("env"), LLM_PROVIDER="groq", SCOUT_PROVIDER="lmstudio",
                    LMSTUDIO_MODEL="some/model"))
     assert "LM Studio is not running" in web.get("/settings/ai").text
+
+
+def test_the_time_zone_is_chosen_in_settings(web):                                     # G10
+    form = dict(base=web.base("env"), DAILY_NEW_LIMIT="5", SEND_START="09:30", SEND_END="11:30")
+    before = web.files()
+    refused(web, before, web.post("/settings/sending", TIME_ZONE="Mars/Base", **form), "Asia/Kolkata")
+    try:
+        saved(web.post("/settings/sending", TIME_ZONE="Europe/Berlin", **form))
+        page = web.get("/settings/sending").text
+        assert 'value="Europe/Berlin"' in page and "clock of this computer" in page
+        assert "Europe/Berlin" in web.get("/setup").text
+    finally:
+        load_settings(None, {})

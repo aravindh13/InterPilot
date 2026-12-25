@@ -4,16 +4,13 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from tzlocal import get_localzone
-
-from outreach.config import ROOT
+from outreach.config import LOCAL, ROOT      # LOCAL: the user's time zone
 
 LOG_PATH = ROOT / "out" / "log.jsonl"
-LOCAL = get_localzone()         # the time zone of this computer: windows, limits and logs use it
 
 
 def local_text(utc: str) -> str:
-    """SQLite's datetime('now') is UTC: the same moment on the clock of this computer."""
+    """SQLite's datetime('now') is UTC: the same moment in the user's time zone."""
     t = datetime.fromisoformat(utc)
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(LOCAL).strftime(
         "%Y-%m-%d %H:%M:%S")

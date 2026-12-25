@@ -2,6 +2,7 @@
 
 import sqlite3
 from types import SimpleNamespace
+from zoneinfo import available_timezones
 
 import yaml
 from fastapi import Request
@@ -51,7 +52,8 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
                 lines.append(f"{r['updated']} unsent mails got the new resume link, "
                              f"{r['approval_removed']} of them need your approval again.")
             a, b = before.settings, now.settings
-            if b.auto_send and (a.send_start, a.send_end) != (b.send_start, b.send_end):
+            if b.auto_send and (a.time_zone, a.send_start, a.send_end) != (
+                    b.time_zone, b.send_start, b.send_end):
                 try:
                     windows.on(b, clock())              # the task starts at the new time
                     lines.append("The Auto-send task has the new time.")
@@ -146,7 +148,8 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
                                ("Strategy and resume", "LLM_PROVIDER", "STRATEGY_MODEL",
                                 s.llm_provider, "suggests target fields and profile changes")],
                     "keys": [(k, getattr(s, a) is not None) for k, a in edit.KEYS.items()]}
-        return {"base": edit.base_of(root, "env"), "limits": SEND_LIMITS, "locked": edit.LOCKED,
+        return {"base": edit.base_of(root, "env"), "limits": SEND_LIMITS,
+                "zones": sorted(available_timezones()), "zone_note": autosend.zone_note(s, clock()), "locked": edit.LOCKED,
                 "missing": setup_check.missing(s, root)}
 
     @app.get("/settings/{tab}", response_class=HTMLResponse)
@@ -184,6 +187,7 @@ def add(app, *, templates, paths, page, msg, conn_of, get_settings, clock, start
         try:
             return page(request, conn, "setup.html", "setup", title="Setup", gone=gone,
                         steps=setup_check.STEPS, s=s, flash=flash, g=gmail_ctx(),
+                        zone_note=autosend.zone_note(s, clock()),
                         files=paths.profile.exists() and edit.path_of(root, "env").exists())
         finally:
             conn.close()

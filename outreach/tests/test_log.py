@@ -38,18 +38,20 @@ def test_token_counts_shown_keys_masked(tmp_path):
     assert FAKE_KEY not in path.read_text(encoding="utf-8")
 
 
-def test_the_clock_is_the_one_of_this_computer(monkeypatch):
-    import importlib.util
-    from zoneinfo import ZoneInfo
+def test_the_clock_is_the_users_time_zone(tmp_path):                                 # G10
+    from datetime import datetime, timezone
 
-    import tzlocal
-
-    from outreach import log
-    monkeypatch.setattr(tzlocal, "get_localzone", lambda: ZoneInfo("Europe/Berlin"))
-    spec = importlib.util.spec_from_file_location("log_again", log.__file__)
-    again = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(again)
-    assert again.LOCAL.key == "Europe/Berlin"
+    from outreach.config import LOCAL
+    utc = datetime(2026, 12, 21, 20, 0, tzinfo=timezone.utc)
+    try:
+        for zone, text in (("Europe/Berlin", "2026-12-21T21:00:00+01:00"), ("Asia/Kolkata", "2026-12-22T01:30:00+05:30")):
+            (tmp_path / ".env").write_text(f"TIME_ZONE={zone}\n", encoding="utf-8")
+            load_settings(tmp_path / ".env", {})
+            assert utc.astimezone(LOCAL).isoformat() == text        # at once, without a restart
+            assert datetime.fromisoformat(text).astimezone(LOCAL) == utc
+        assert load_settings(None, {}).time_zone == "Asia/Kolkata"
+    finally:
+        load_settings(None, {})
 
 
 def test_secrets_inside_lists_are_masked(tmp_path):                                 # B29

@@ -100,3 +100,5 @@ These open bugs also hit other users and are fixed there: B9 (log in again), B12
 | G9 | fixed | `0577a11` |
 | G11 | fixed | `d9d6dda` |
 | G21 | fixed | `d9d6dda` |
+| G20 | fixed | `e99cf90` |
+| G25 | fixed | `e99cf90` |

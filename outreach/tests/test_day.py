@@ -267,7 +267,7 @@ def test_the_task_runs_send_with_all_guards_on_weekdays(win):
     def get(tag):
         return x.find(f".//t:{tag}", ns).text
     assert get("Arguments") == "-m outreach.send --scheduled"
-    assert get("StartBoundary") == "2026-12-22T09:40:00+05:30"
+    assert get("StartBoundary") == "2026-12-22T09:40:00"
     assert [d.tag.split("}")[1] for d in x.find(".//t:DaysOfWeek", ns)] == [
         "Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
     assert get("DisallowStartIfOnBatteries") == "false" and get("MultipleInstancesPolicy") == "IgnoreNew"
@@ -369,7 +369,7 @@ def test_the_auto_send_switch_on_the_page(web):
     assert load_settings(web.root / ".env", {}).auto_send
     # a new window moves the task
     web.post("/settings/sending", base=web.base("env"), SEND_START="14:00", SEND_END="16:00")
-    assert "T14:10:00+05:30" in web.tasks.xml
+    assert "T14:10:00<" in web.tasks.xml
     page = web.post("/windows/autosend/off").text
     assert ">off<" in page and web.tasks.args is None
     assert web.post("/windows/mode/on").status_code == 404

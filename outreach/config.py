@@ -3,9 +3,10 @@
 import os
 import re
 from collections.abc import Mapping
-from datetime import time
+from datetime import time, tzinfo
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 from dotenv import dotenv_values
@@ -35,6 +36,22 @@ NOT_UTF8 = ("{} has letters saved in an old Windows encoding: open it in Notepad
             "Save as, Encoding UTF-8")
 
 
+class _Zone(tzinfo):
+    """The user's time zone (TIME_ZONE, India by default). load_settings sets it, so one object
+    is right everywhere and a new zone counts at once, without a restart."""
+    zone = ZoneInfo("Asia/Kolkata")
+
+    def utcoffset(self, dt): return self.zone.utcoffset(dt)
+    def dst(self, dt): return self.zone.dst(dt)
+    def tzname(self, dt): return self.zone.tzname(dt)
+
+    def fromutc(self, dt):
+        return self.zone.fromutc(dt.replace(tzinfo=self.zone)).replace(tzinfo=self)
+
+
+LOCAL = _Zone()
+
+
 class Settings(BaseModel):
     model_config = {"extra": "ignore", "frozen": True}
 
@@ -44,7 +61,8 @@ class Settings(BaseModel):
     region: list[str] = []      # empty: clean stops and says so
     remote: bool = True         # keep remote companies outside those cities too
     daily_new_limit: int = Field(default=5, ge=1, le=25)  # 25 a day is the hard cap
-    send_start: time = time(9, 30)      # local time, Monday to Friday, inside SEND_LIMITS
+    time_zone: str = "Asia/Kolkata"     # sending window, dates and follow-ups use it (LOCAL)
+    send_start: time = time(9, 30)      # time in that zone, Monday to Friday, inside SEND_LIMITS
     send_end: time = time(11, 30)
     follow_ups: bool = True
     auto_send: bool = False     # may the Windows task send? Set by the Auto-send switch
@@ -109,6 +127,15 @@ class Settings(BaseModel):
     def _empty_is_none(cls, v):
         return None if v is None or str(v).strip() == "" else v
 
+    @field_validator("time_zone")
+    @classmethod
+    def _known_zone(cls, v):
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise ValueError("write a time zone like Asia/Kolkata or Europe/Berlin") from None
+        return v
+
     @field_validator("send_start", "send_end", mode="before")
     @classmethod
     def _clock(cls, v):
@@ -159,12 +186,14 @@ def load_settings(env_file: Path | None = ROOT / ".env",
     values = {k.lower(): v for k, v in raw.items()
               if k.upper() in names and v is not None and str(v).strip() != ""}
     try:
-        return Settings(**values)
+        settings = Settings(**values)
     except ValidationError as e:
         # include_input=False: a bad value (maybe a key) is never echoed back
         lines = [f"{'.'.join(map(str, err['loc'])).upper()}: {err['msg']}"
                  for err in e.errors(include_input=False, include_url=False)]
         raise ConfigError("Bad setting in .env:\n  " + "\n  ".join(lines)) from None
+    LOCAL.zone = ZoneInfo(settings.time_zone)
+    return settings
 
 
 def load_profile(path: Path = ROOT / "private" / "profile.yaml") -> dict:

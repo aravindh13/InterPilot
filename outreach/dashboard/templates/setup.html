@@ -49,5 +49,9 @@
   <p>One or two sentences per project, in your own words. They go into mails word for word.</p><a class="btn" href="/settings/pitches">Write my pitches</a></div>
 <div class="card">{{ head('cities', '7. Cities') }}
   <p>Where to look for companies.</p><a class="btn" href="/settings/targets">Choose cities</a></div>
+<div class="card"><h2>Your time zone <span class="chip ok">{{ s.time_zone }}</span></h2>
+  <p>Mails go out in the sending hours of this time zone, Monday to Friday. India is the default.</p>
+  {% if zone_note %}<p class="msgline">{{ zone_note }}</p>{% endif %}
+  <a class="btn" href="/settings/sending">Change it</a></div>
 {% endif %}
 {% endblock %}

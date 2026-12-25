@@ -69,7 +69,7 @@ _SUPPORT = ("skills", "projects", "experience")
 ITEMS = {"projects": (PROJECT, "name"), "experience": (JOB, "company")}
 
 PROVIDERS = ("anthropic", "groq", "lmstudio")
-SENDING = {"DAILY_NEW_LIMIT", "SEND_START", "SEND_END", "FOLLOW_UPS", "SIGN_PHONE",
+SENDING = {"DAILY_NEW_LIMIT", "TIME_ZONE", "SEND_START", "SEND_END", "FOLLOW_UPS", "SIGN_PHONE",
            "SIGN_LINKEDIN", "SIGN_GITHUB", "SIGN_PORTFOLIO"}
 SWITCHES = {"FOLLOW_UPS", "SIGN_PHONE", "SIGN_LINKEDIN", "SIGN_GITHUB", "SIGN_PORTFOLIO", "REMOTE"}
 KEYS = {"ANTHROPIC_API_KEY": "anthropic_api_key", "GROQ_API_KEY": "groq_api_key"}
@@ -80,7 +80,7 @@ LOCKED = [
     ("Proof for facts", "every fact about a company needs an exact quote and a link"),
     ("Your approval", "in review mode no mail goes without your yes"),
     ("25 mails a day", "the cap, and the slow start of 5, 10, then 15 a day"),
-    ("Monday to Friday", f"and never outside {SEND_LIMITS[0]:%H:%M}-{SEND_LIMITS[1]:%H:%M} by this computer's clock"),
+    ("Monday to Friday", f"and never outside {SEND_LIMITS[0]:%H:%M}-{SEND_LIMITS[1]:%H:%M} in your time zone"),
     ("Do-not-contact list", "do_not_contact in private/profile.yaml and private/contacted.csv"),
     ("One first mail per person", "and one follow-up, never after a reply or a no"),
     ("Stop on bounces", "sending pauses by itself above 5% bounces")]
