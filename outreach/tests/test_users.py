@@ -2,6 +2,7 @@
 and 4 users with bad input. Fake AI, websites, DNS and Gmail (users.py); nothing real is sent."""
 
 import hashlib
+import html
 import re
 from datetime import timedelta
 
@@ -101,6 +102,68 @@ def test_from_setup_to_the_follow_up(person):
     assert p.send(monday, p.inbox(answered)).sent == [fid] and p.gmail.last["thread_id"] == "t2"
     assert p.send(monday + timedelta(days=1), p.inbox(answered)).sent == []     # never a second time
     assert p.follow_ups(monday + timedelta(days=30)) == [] and p.gmail.calls == 3
+
+
+# ---------------------------------------------------------------- the dashboard, for 2 users
+
+@pytest.mark.parametrize("person, other", [("2_web_pune", "6_design_bengaluru"),
+                                           ("6_design_bengaluru", "2_web_pune")], indirect=["person"])
+def test_the_pages_show_this_user_and_nobody_else(person, other):
+    from outreach.tests.users import load
+    p, them = person, load(other, "profile.yaml")
+    assert "Make my files" in p.web.get("/setup").text                      # an empty folder
+    p.set_up()
+    p.pipeline()
+    urls = ["/", "/setup", "/review", "/companies", "/profile", "/results", "/resume",
+            *(f"/settings/{t}" for t in ("profile", "projects", "pitches", "targets", "sending", "ai"))]
+    pages = {u: p.web.get(u) for u in urls}
+    assert {r.status_code for r in pages.values()} == {200}
+    whole = html.unescape(" ".join(r.text for r in pages.values()))
+    assert author_words(whole) == [] and "INVENTEDINVENTED" not in whole    # the key is only "set"
+    not_ours = [them["name"], *(x["name"] for x in them["projects"]), them["code_only"]["email"]]
+    assert [w for w in not_ours if w in whole] == []
+    assert "Everything is ready" in pages["/setup"].text
+    for x in p.profile["projects"]:
+        assert x["name"] in pages["/settings/projects"].text
+    first = p.mails()[0]
+    assert all(line in html.unescape(pages["/review"].text) for line in first["body"].split("\n") if line)
+    if "github" not in p.profile:
+        assert "GitHub:" not in pages["/review"].text and "Portfolio: " in pages["/review"].text
+
+    # Settings: a refused save says why, changes nothing and does not reload the form
+    before = files_of(p), (p.root / ".env").read_bytes()
+    for url, form, why in (
+            ("/settings/sending", {"DAILY_NEW_LIMIT": "100"}, "25"),
+            ("/settings/sending", {"MODE": "auto"}, "cannot be changed here"),
+            ("/settings/cities", {"REGION": ""}, "city"),
+            ("/settings/pitch", {"item": p.profile["projects"][0]["name"],
+                                 "text": "I sold this to 900 shops."}, "")):
+        tab = {"cities": "targets", "pitch": "pitches"}.get(url.split("/")[-1], "sending")
+        r = p.web.post(url, headers=HX, data={"base": p.base(f"/settings/{tab}"), **form})
+        assert "Not saved" in r.text and why in r.text, r.text
+        assert not {"hx-redirect", "hx-refresh"} & set(r.headers)
+    assert (files_of(p), (p.root / ".env").read_bytes()) == before
+
+    # a good save, then Undo
+    p.post("/settings/sending", base=p.base("/settings/sending"), DAILY_NEW_LIMIT="7")
+    assert p.settings().daily_new_limit == 7
+    p.post("/settings/undo")
+    assert p.settings().daily_new_limit == 5
+
+    # Review: a refused edit gives the typed text back; a strange link cannot be approved
+    url, text = f"/review/{first['id']}", f"Subject: {first['subject']}\n\n{first['body']}"
+
+    def do(what, page, **form):
+        seen = re.search(r'name="seen" value="([^"]+)"', page.text)[1]
+        return p.web.post(f"{url}/{what}", headers=HX, data={"seen": seen, **form})
+    r = do("edit", pages["/review"], text="typed-by-hand, no subject")
+    assert "typed-by-hand" in r.text and p.mails()[0]["body"] == first["body"]
+    r = do("edit", r, text=text + "\n\nhttps://evil.example/x")
+    assert "a link that code did not add" in r.text or "4 links" in r.text
+    assert do("approve", r, red_ok="yes") and p.mails()[0]["status"] == "passed"
+    r = do("edit", p.web.get("/review"), text=text)
+    do("approve", r)
+    assert (p.mails()[0]["status"], p.mails()[0]["body"], p.gmail.calls) == ("approved", first["body"], 0)
 
 
 # ---------------------------------------------------------------- bad input: a clear no, no change
