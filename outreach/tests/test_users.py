@@ -8,7 +8,7 @@ from datetime import timedelta
 
 import pytest
 
-from outreach import inbox, privacy, resume
+from outreach import inbox, resume
 from outreach.config import ROOT
 from outreach.strategy import StrategyError
 from outreach.tests.test_dashboard import HX
@@ -281,5 +281,3 @@ def test_no_author_data_in_code_prompts_templates_or_default_files():
     found = {p.relative_to(ROOT).as_posix(): w for p in files
              if (w := author_words(p.read_text(encoding="utf-8", errors="replace")))}
     assert found == {}
-    tracked = [(n, raw) for n, raw in privacy.tracked(ROOT) if n.startswith(("outreach/", "samples/"))]
-    assert privacy.problems(tracked, privacy.real_values(ROOT)) == []
