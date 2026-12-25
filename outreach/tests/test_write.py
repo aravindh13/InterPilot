@@ -919,6 +919,20 @@ def test_a_contradicting_checker_answer_is_broken(name, kw, expect):
     assert check.broken(chk(), SCR) is None
 
 
+def test_an_extra_line_about_the_hard_part_does_not_hold_a_good_mail(conn):                 # B36
+    """Seen in a real run: the options already say it, so an extra "supported" says nothing new."""
+    extra = {"part": "hard_part", "status": "supported", "proof": PROOF, "reason": None}
+    out = chk(parts=good_parts() + [extra])
+    assert check.broken(out, SCR) is None and J(out).result == "pass"
+    add(conn)
+    go(conn, Router(writer=[mail()], checker=[verdict(parts=good_parts() + [extra])]))
+    (m,) = mails(conn)
+    assert m["status"] == "passed"
+    assert [p["part"] for p in json.loads(m["claims_json"])] == ["topic", "opener", "hard_part"]
+    no = {**extra, "status": "not_supported", "reason": "invented"}          # still a contradiction
+    assert "parts must be" in check.broken(chk(parts=good_parts() + [no]), SCR)
+
+
 def test_the_checker_must_answer_for_every_option_it_was_shown():
     out = chk()
     out.options = out.options[:2]

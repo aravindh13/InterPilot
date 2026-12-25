@@ -653,7 +653,9 @@ def ask_checker(client, item: CheckerInput, model: str, budget: llm.Budget) -> l
 
 
 def broken(out: CheckerOutput, scr: Screen) -> str | None:
-    """An answer that contradicts itself is not an opinion about the mail: ask once more."""
+    """An answer that contradicts itself is not an opinion about the mail: ask once more. An extra
+    "hard_part: supported" is dropped first: the options already say it."""
+    out.parts = [p for p in out.parts if p.part != "hard_part" or p.status == "not_supported"]
     seen = [p.part for p in out.parts]
     if sorted(seen) != sorted(PARTS):
         return f"parts must be {', '.join(PARTS)} once each, got {', '.join(seen) or 'none'}"
