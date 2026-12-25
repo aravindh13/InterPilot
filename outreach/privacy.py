@@ -20,6 +20,7 @@ from dotenv import dotenv_values
 
 from outreach.config import KEY_FIELDS, ROOT
 
+# career-ops and maps-scraper: other projects in the author's folder, kept out of git the same way.
 PRIVATE_PATH = re.compile(
     r"(^|/)(private|out|\.venv|tools|career-ops|maps-scraper)/|(^|/)\.env(?!\.example$)(\.|$)|"
     r"\.(db|sqlite3?|pdf|log)$|(^|/)[^/]*(token|credentials|client_secret)[^/]*\.json$|"

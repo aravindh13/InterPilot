@@ -103,3 +103,4 @@ These open bugs also hit other users and are fixed there: B9 (log in again), B12
 | G20 | fixed | `e99cf90` |
 | G25 | fixed | `e99cf90` |
 | G10 | fixed | `081a64a` |
+| G23 | fixed | `678616d` |

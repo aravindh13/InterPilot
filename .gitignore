@@ -1,5 +1,6 @@
 .env
 private/
+# two folders on the author's computer (other projects); no harm for anyone else
 career-ops/
 maps-scraper/
 out/
